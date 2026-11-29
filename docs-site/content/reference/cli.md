@@ -134,7 +134,7 @@ Ask a question and stream the answer
 | `--stop-when` | string | Progressive stop condition: done or timeout (defaults to done in progressive mode) |
 | `--system-message, -m` | string | System message/instructions for the LLM (overrides config) |
 | `--text, -t` | bool | Output plain text instead of rendered markdown |
-| `--timeout` | duration | Set a hard deadline for the run (used by progressive execution for finalization budget) |
+| `--timeout` | duration | Set a hard deadline for the run; outside --progressive, reaching it is an error (progressive uses it as the finalization budget) |
 | `--tools` | string | Enable local tools (comma-separated, or 'all'): spawn_script (includes wait_script,cancel_script),read_file,write_file,edit_file,shell,grep,glob,view_image,show_media,image_generate,ask_user,spawn_agent (includes wait_agent,continue_agent,cancel_agent,list_agents),queue_agent,wait_for_jobs |
 | `--user` | string | Attribute new user turns to this name (display-only; not sent to the model) |
 | `--write-dir` | stringArray | Directories for write_file/edit_file tools (repeatable) |

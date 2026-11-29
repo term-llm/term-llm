@@ -142,7 +142,16 @@ func (e *askStreamingExecution) run() (askExecutionResult, error) {
 			_ = e.store.UpdateStatus(context.Background(), e.session.ID, session.StatusInterrupted)
 			_ = e.store.SetCurrent(context.Background(), e.session.ID)
 		}
+		// Unlike a user stop, hitting the --timeout deadline is a failure the
+		// caller must be able to see.
+		var timeoutErr error
+		if errors.Is(e.ctx.Err(), context.DeadlineExceeded) {
+			timeoutErr = fmt.Errorf("timed out after %s", e.flags.Timeout)
+		}
 		if e.flags.JSON && result.jsonFinalPending {
+			if timeoutErr != nil {
+				_ = e.jsonEmit.emit("error", map[string]any{"message": timeoutErr.Error()})
+			}
 			if err := EmitFinal(e.jsonEmit, result.stats, result.jsonTotalTokens); err != nil {
 				return result, fmt.Errorf("emit final: %w", err)
 			}
@@ -150,7 +159,7 @@ func (e *askStreamingExecution) run() (askExecutionResult, error) {
 		}
 		result.skipFinalization = true
 		result.interrupted = true
-		return result, nil
+		return result, timeoutErr
 	}
 	var streamErr error
 	interrupted := func(err error) bool {
