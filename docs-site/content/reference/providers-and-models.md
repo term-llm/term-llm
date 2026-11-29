@@ -163,7 +163,7 @@ Use `term-llm config path` to locate configuration. Native OAuth uses [`credenti
 | `grok-bin` | `grok-bin` | oauth; install the Grok Build CLI and log in | grok-bin (upstream listing) |
 | `cursor-bin` | `cursor-bin` | oauth; `CURSOR_API_KEY`; run cursor-agent login or set CURSOR_API_KEY | cursor-bin (upstream listing) |
 | `agy-bin` | `agy-bin` | oauth; install agy and complete its login | agy-bin (upstream listing) |
-| `vibe-bin` | `vibe-bin` | oauth; install Mistral Vibe and sign in with vibe | curated (local catalog) |
+| `vibe-bin` | `vibe-bin` | oauth; install Mistral Vibe and sign in with vibe | vibe-bin (upstream listing) |
 | `ollama` | `ollama` | none; `OLLAMA_HOST`; set OLLAMA_HOST or add providers.ollama to config.yaml | ollama (upstream listing) |
 | `vllm` | `vllm` | none; add providers.vllm (base_url) to config.yaml | compatible (upstream listing) |
 | `bedrock` | `bedrock` | aws | curated (local catalog) |

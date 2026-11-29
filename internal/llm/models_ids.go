@@ -53,6 +53,12 @@ var cachedProviderModels = map[string]func(string) []string{
 		}
 		return nil
 	},
+	"vibe-bin": func(provider string) []string {
+		if ids := clibin.GetCachedVibeBinModels(); len(ids) > 0 {
+			return ids
+		}
+		return nil
+	},
 	"cursor-bin": func(provider string) []string {
 		if ids := clibin.GetCachedCursorBinModels(); len(ids) > 0 {
 			return ids

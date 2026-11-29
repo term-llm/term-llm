@@ -51,12 +51,13 @@ type vibeACPProcess struct {
 	stderrMu   sync.Mutex
 	stderrTail []string
 
-	capabilities acp.AgentCapabilities
-	sessionID    string
-	mcpEndpoint  cliMCPEndpoint
-	model        string
-	wireAudit    *cliwire.Server
-	stopOnce     sync.Once
+	capabilities  acp.AgentCapabilities
+	sessionID     string
+	configOptions json.RawMessage
+	mcpEndpoint   cliMCPEndpoint
+	model         string
+	wireAudit     *cliwire.Server
+	stopOnce      sync.Once
 }
 
 // vibeUsageCounters are Vibe's cumulative session token counters. Input
@@ -715,6 +716,7 @@ func (p *VibeBinProvider) startVibeACPProcess(ctx context.Context, debug bool, m
 			return nil, errVibeResumeUnavailable
 		}
 		process.sessionID = resumeID
+		process.configOptions = loaded.ConfigOptions
 		if err := checkVibeModel(loaded.ConfigOptions, p.vibeSelectedModel(model)); err != nil {
 			return nil, err
 		}
@@ -727,6 +729,7 @@ func (p *VibeBinProvider) startVibeACPProcess(ctx context.Context, debug bool, m
 		if process.sessionID == "" {
 			return nil, fmt.Errorf("create Vibe ACP session: empty session ID")
 		}
+		process.configOptions = session.ConfigOptions
 		if err := checkVibeModel(session.ConfigOptions, p.vibeSelectedModel(model)); err != nil {
 			return nil, err
 		}
@@ -747,33 +750,21 @@ func (p *VibeBinProvider) startVibeACPProcess(ctx context.Context, debug bool, m
 // checkVibeModel verifies that Vibe actually selected the requested model:
 // an unknown VIBE_ACTIVE_MODEL alias would otherwise silently run on another.
 func checkVibeModel(raw json.RawMessage, model string) error {
-	if model == "" || len(raw) == 0 {
+	if model == "" {
 		return nil
 	}
-	var options []struct {
-		ID           string `json:"id"`
-		CurrentValue string `json:"currentValue"`
-		Options      []struct {
-			Value string `json:"value"`
-		} `json:"options"`
-	}
-	if err := json.Unmarshal(raw, &options); err != nil {
+	option, ok := parseVibeModelOptions(raw)
+	if !ok || option.CurrentValue == "" || option.CurrentValue == model {
 		return nil
 	}
-	for _, option := range options {
-		if option.ID != "model" || option.CurrentValue == "" || option.CurrentValue == model {
-			continue
-		}
-		available := make([]string, 0, len(option.Options))
-		for _, value := range option.Options {
-			available = append(available, value.Value)
-		}
-		return &UserFacingProviderError{
-			Summary: fmt.Sprintf("Vibe does not offer model %q", model),
-			Detail:  "Available Vibe models: " + strings.Join(available, ", "),
-		}
+	available := make([]string, 0, len(option.Options))
+	for _, choice := range option.Options {
+		available = append(available, choice.Value)
 	}
-	return nil
+	return &UserFacingProviderError{
+		Summary: fmt.Sprintf("Vibe does not offer model %q", model),
+		Detail:  "Available Vibe models: " + strings.Join(available, ", "),
+	}
 }
 
 func isVibeNotSignedIn(err error) bool {

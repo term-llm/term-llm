@@ -25,6 +25,7 @@ const (
 	agyBinCompletionRefreshTimeout    = 5 * time.Second
 	grokBinCompletionRefreshTimeout   = 5 * time.Second
 	claudeBinCompletionRefreshTimeout = 5 * time.Second
+	vibeBinCompletionRefreshTimeout   = 5 * time.Second
 	ollamaCompletionRefreshTimeout    = 2 * time.Second
 	zenCompletionRefreshTimeout       = 2 * time.Second
 	endpointCompletionRefreshTimeout  = 2 * time.Second
@@ -35,6 +36,7 @@ var (
 	refreshAgyBinModelsForCompletion    = clibin.RefreshAgyBinModelsIfStale
 	refreshGrokBinModelsForCompletion   = clibin.RefreshGrokBinModelsIfStale
 	refreshClaudeBinModelsForCompletion = clibin.RefreshClaudeBinModelsIfStale
+	refreshVibeBinModelsForCompletion   = clibin.RefreshVibeBinModelsIfStale
 	refreshOllamaModelsForCompletion    = ollama.RefreshOllamaModelsIfStale
 	refreshZenModelsForCompletion       = responsesproviders.RefreshZenModelsIfStale
 	refreshEndpointModelsForCompletion  = llm.RefreshEndpointModelsIfStale
@@ -74,6 +76,7 @@ func refreshProviderCompletionCaches(toComplete string, cfg *config.Config) {
 	refreshGrokBinCompletionCache(toComplete, cfg)
 	refreshDelegatedCompletionCache(toComplete, cfg)
 	refreshClaudeBinCompletionCache(toComplete, cfg)
+	refreshVibeBinCompletionCache(toComplete, cfg)
 	refreshOllamaCompletionCache(toComplete, cfg)
 	refreshZenCompletionCache(toComplete, cfg)
 	refreshEndpointCompletionCache(toComplete, cfg)
@@ -157,6 +160,10 @@ func refreshGrokBinCompletionCache(toComplete string, cfg *config.Config) {
 
 func refreshClaudeBinCompletionCache(toComplete string, cfg *config.Config) {
 	refreshCLIBinCompletionCache(toComplete, cfg, config.ProviderTypeClaudeBin, claudeBinCompletionRefreshTimeout, refreshClaudeBinModelsForCompletion)
+}
+
+func refreshVibeBinCompletionCache(toComplete string, cfg *config.Config) {
+	refreshCLIBinCompletionCache(toComplete, cfg, config.ProviderTypeVibeBin, vibeBinCompletionRefreshTimeout, refreshVibeBinModelsForCompletion)
 }
 
 // refreshCLIBinCompletionCache refreshes a local CLI's model catalog when

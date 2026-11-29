@@ -202,7 +202,10 @@ var modelListerConstructors = map[providerspec.ModelListing]modelListerConstruct
 		return clibin.NewAgyBinProvider(providerCfg.Model, providerCfg.Env), nil
 	},
 	providerspec.ModelListingClaudeBin: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		return claudeBinModelLister{list: clibin.NewClaudeBinProvider(providerCfg.Model, providerCfg.Env).ListModels, providerName: providerName}, nil
+		return liveCLIBinModelLister{list: clibin.NewClaudeBinProvider(providerCfg.Model, providerCfg.Env).ListModels, providerName: providerName}, nil
+	},
+	providerspec.ModelListingVibeBin: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
+		return liveCLIBinModelLister{list: clibin.NewVibeBinProvider(providerCfg.Model, providerCfg.Env).ListModels, providerName: providerName}, nil
 	},
 	providerspec.ModelListingCompatible: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
 		return newOpenAICompatibleModelLister(providerName, providerCfg)
@@ -259,14 +262,15 @@ func newAnthropicModelLister(providerCfg config.ProviderConfig) (ModelLister, er
 	return provider, nil
 }
 
-// claudeBinModelLister asks Claude Code for its live catalog and falls back to
-// the last cached or curated list when the CLI is missing or cannot answer.
-type claudeBinModelLister struct {
+// liveCLIBinModelLister asks a companion CLI (claude-bin, vibe-bin) for its
+// live catalog and falls back to the last cached or curated list when the CLI
+// is missing or cannot answer.
+type liveCLIBinModelLister struct {
 	list         func(context.Context) ([]core.ModelInfo, error)
 	providerName string
 }
 
-func (l claudeBinModelLister) ListModels(ctx context.Context) ([]core.ModelInfo, error) {
+func (l liveCLIBinModelLister) ListModels(ctx context.Context) ([]core.ModelInfo, error) {
 	models, err := l.list(ctx)
 	if err == nil {
 		return models, nil

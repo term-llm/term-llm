@@ -113,6 +113,7 @@ const (
 	ModelListingCursorBin  ModelListing = "cursor-bin"
 	ModelListingAgyBin     ModelListing = "agy-bin"
 	ModelListingClaudeBin  ModelListing = "claude-bin"
+	ModelListingVibeBin    ModelListing = "vibe-bin"
 	ModelListingOllama     ModelListing = "ollama"
 	ModelListingCompatible ModelListing = "compatible"
 )
@@ -370,8 +371,8 @@ var specs = []Spec{
 		Credential:  CredentialOAuth, Setup: "install agy and complete its login",
 	},
 	{
-		Name: "vibe-bin", FixedToolBridge: true, CredentialLabel: "Mistral Vibe CLI sign-in (no key needed)", Aliases: []string{"vibe cli", "mistral vibe"}, Type: TypeVibeBin, ModelListing: ModelListingCurated, Availability: AvailabilityVibeBin, Wizard: WizardSpec{Order: 18, Label: "Mistral Vibe CLI - Vibe subscription", Hint: "install Mistral Vibe and sign in with 'vibe'"},
-		Defaults:    []DefaultField{{"model", "mistral-large-4-0-3"}, {"fast_model", "zai-glm-5-3-flash"}},
+		Name: "vibe-bin", FixedToolBridge: true, ModelListTimeoutSeconds: 90, CredentialLabel: "Mistral Vibe CLI sign-in (no key needed)", Aliases: []string{"vibe cli", "mistral vibe"}, Type: TypeVibeBin, ModelListing: ModelListingVibeBin, Availability: AvailabilityVibeBin, Wizard: WizardSpec{Order: 18, Label: "Mistral Vibe CLI - Vibe subscription", Hint: "install Mistral Vibe and sign in with 'vibe'"},
+		Defaults:    []DefaultField{{"model", "mistral-large-4-0"}, {"fast_model", "zai-glm-5-3-flash"}},
 		Description: "Mistral Vibe subscription through the local vibe-acp CLI",
 		Credential:  CredentialOAuth, Setup: "install Mistral Vibe and sign in with vibe",
 	},

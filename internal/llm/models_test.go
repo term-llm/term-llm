@@ -195,7 +195,7 @@ func TestAllListedModelsHaveContextLimits(t *testing.T) {
 		// agy-bin models and limits are subscription/catalog dependent.
 		"gemini-3.6-flash": true, "gemini-3.5-flash": true, "gemini-3.1-pro": true,
 		// vibe-bin aliases are account-dependent and Vibe manages context itself.
-		"mistral-large-4-0-3": true, "mistral-medium-3.5": true, "glm-5-3": true, "zai-glm-5-3-flash": true,
+		"mistral-large-4-0": true, "mistral-medium-latest": true, "zai-glm-5-3": true, "zai-glm-5-3-flash": true, "deepseek-v4-1-flash-1017": true,
 		// OpenRouter routes among free models; limits come from the live catalog.
 		"openrouter/free": true,
 		// Copilot models with no known limits

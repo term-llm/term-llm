@@ -385,6 +385,11 @@ func resolveProviderModelEntries(provider string) []ModelEntry {
 		if models := clibin.GetCachedClaudeBinModelInfos(); len(models) > 0 {
 			return mergeLiveModelEntries(models, entries)
 		}
+	case "vibe-bin":
+		// Live subscription aliases override curated rows when cached.
+		if models := clibin.GetCachedVibeBinModelInfos(); len(models) > 0 {
+			return mergeLiveModelEntries(models, entries)
+		}
 	case "agy-bin":
 		if models := clibin.GetCachedAgyBinModelInfos(); len(models) > 0 {
 			return mergeLiveModelEntries(models, entries)

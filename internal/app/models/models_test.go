@@ -21,7 +21,7 @@ import (
 func TestSupportedModelListProviderTypesIncludesCLIProviders(t *testing.T) {
 	t.Parallel()
 	got := SupportedModelListProviderTypes()
-	for _, want := range []string{"agy-bin", "claude-bin", "cursor-bin", "grok-bin"} {
+	for _, want := range []string{"agy-bin", "claude-bin", "cursor-bin", "grok-bin", "vibe-bin"} {
 		if !slices.Contains(got, want) {
 			t.Fatalf("supported provider types %v missing %q", got, want)
 		}
@@ -33,7 +33,7 @@ func TestSupportedModelListProviderTypesIncludesCLIProviders(t *testing.T) {
 
 func TestClaudeBinModelListerFallsBackToCuratedList(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	lister := claudeBinModelLister{providerName: "claude-bin", list: func(context.Context) ([]core.ModelInfo, error) {
+	lister := liveCLIBinModelLister{providerName: "claude-bin", list: func(context.Context) ([]core.ModelInfo, error) {
 		return nil, errors.New("claude not installed")
 	}}
 	models, err := lister.ListModels(context.Background())
@@ -51,6 +51,26 @@ func TestClaudeBinModelListerFallsBackToCuratedList(t *testing.T) {
 	}
 	if opus == nil || !slices.Contains(opus.ReasoningEfforts, "max") {
 		t.Fatalf("fallback opus entry = %+v, want efforts including max", opus)
+	}
+}
+
+func TestVibeBinModelListerFallsBackToCuratedList(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	lister := liveCLIBinModelLister{providerName: "vibe-bin", list: func(context.Context) ([]core.ModelInfo, error) {
+		return nil, errors.New("vibe-acp not installed")
+	}}
+	models, err := lister.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	ids := make([]string, 0, len(models))
+	for _, m := range models {
+		ids = append(ids, m.ID)
+	}
+	for _, want := range []string{"mistral-large-4-0", "zai-glm-5-3-flash"} {
+		if !slices.Contains(ids, want) {
+			t.Fatalf("fallback models %v missing %q", ids, want)
+		}
 	}
 }
 

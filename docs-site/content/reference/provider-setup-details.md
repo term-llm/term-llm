@@ -38,7 +38,7 @@ Defaults and setup hints below come from the provider registry; credentials, pro
 | `grok-bin` | install the Grok Build CLI and log in | `grok-4.6` | `grok-composer-2.5-fast` |
 | `cursor-bin` | run cursor-agent login or set CURSOR_API_KEY | `auto-smart` | `composer-2.5` |
 | `agy-bin` | install agy and complete its login | `gemini-3.6-flash-high` | `gemini-3.6-flash-low` |
-| `vibe-bin` | install Mistral Vibe and sign in with vibe | `mistral-large-4-0-3` | `zai-glm-5-3-flash` |
+| `vibe-bin` | install Mistral Vibe and sign in with vibe | `mistral-large-4-0` | `zai-glm-5-3-flash` |
 | `ollama` | set OLLAMA_HOST or add providers.ollama to config.yaml | `qwen2.5-coder:7b` | `qwen2.5-coder:7b` |
 | `vllm` | add providers.vllm (base_url) to config.yaml | — | `Qwen/Qwen3.5-122B-A10B` |
 | `bedrock` | aws | — | `claude-haiku-4-5` |
@@ -627,7 +627,7 @@ term-llm serve web --provider vibe-bin
 
 term-llm does not read or copy Vibe's credential files; `vibe-acp` can reuse sign-ins stored in Vibe's OS keyring. An inherited `MISTRAL_API_KEY` is removed from the subprocess environment so it cannot silently override the CLI sign-in. If your Vibe sign-in was saved in `$VIBE_HOME/.env` (or `~/.vibe/.env`) because no OS keyring was available, it is **not imported**: configure that credential explicitly under `providers.<name>.env.MISTRAL_API_KEY`. Billing and quota follow the supplied credential; it may be the same credential used by your interactive Vibe CLI, not necessarily a separately billed API key.
 
-Model names are the Vibe aliases offered to your account, such as `vibe-bin:mistral-large-4-0-3` (the default), `vibe-bin:mistral-medium-3.5`, `vibe-bin:glm-5-3`, or `vibe-bin:zai-glm-5-3-flash`. An alias Vibe does not offer fails with the list it does offer. The model is chosen per process through `VIBE_ACTIVE_MODEL`, so it does not change the default model of your interactive `vibe` CLI. Vibe's default per-model thinking level is used; settings from your interactive Vibe configuration are not imported.
+Model names are the Vibe aliases offered to your account; `term-llm models --provider vibe-bin` lists the live catalog, such as `vibe-bin:mistral-large-4-0` (the default), `vibe-bin:mistral-medium-latest`, `vibe-bin:zai-glm-5-3`, or `vibe-bin:zai-glm-5-3-flash`. An alias Vibe does not offer fails with the list it does offer. The model is chosen per process through `VIBE_ACTIVE_MODEL`, so it does not change the default model of your interactive `vibe` CLI. Vibe's default per-model thinking level is used; settings from your interactive Vibe configuration are not imported.
 
 Vibe runs its own agent loop, but term-llm stays the owner of every executable tool: term-llm tools are exposed through a private, authenticated MCP server, Vibe's own tools (shell, file, process, subagent, connector) are switched off for the session, and any approval request for a non-term-llm tool is denied. Vibe always lists its built-in tools to the model, so smaller models occasionally try one of them first; the default Mistral Large follows the term-llm tool policy reliably.
 
