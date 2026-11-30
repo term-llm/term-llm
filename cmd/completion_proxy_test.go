@@ -42,6 +42,25 @@ func TestShellCompletionListsProxyOpenCodeGoModels(t *testing.T) {
 	}))
 	defer server.Close()
 
+	var catalogRequests atomic.Int32
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api.json" {
+			t.Errorf("unexpected catalog request to %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "" || r.Header.Get("x-api-key") != "" {
+			t.Error("scoped proxy credential leaked to public catalog")
+		}
+		if r.Header.Get("x-opencode-client") != "" {
+			t.Error("OpenCode Go client attribution leaked to public catalog")
+		}
+		catalogRequests.Add(1)
+		fmt.Fprint(w, `{"opencode-go":{"models":{"kimi-proxy-max":{"limit":{"output":32000}},"muse-proxy":{"limit":{"output":32000}}}}}`)
+	}))
+	defer catalog.Close()
+	t.Setenv("OPENCODE_CATALOG_BASE_URL", catalog.URL)
+
 	configHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 	configDir := filepath.Join(configHome, "term-llm")
@@ -86,6 +105,9 @@ proxy:
 	check("opencode-go:ki", "opencode-go:kimi-proxy-max\n:4")
 	if got := requests.Load(); got != 1 {
 		t.Errorf("cold and warm completion made %d model requests, want 1", got)
+	}
+	if got := catalogRequests.Load(); got != 1 {
+		t.Errorf("cold and warm completion made %d catalog requests, want 1", got)
 	}
 
 	// A separate cache proves the models command itself populates completion.
