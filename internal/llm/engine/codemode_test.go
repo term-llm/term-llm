@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/codemode"
@@ -262,4 +264,72 @@ func TestCodeModeSpawnAgentReceiptSurvivesOutputRedaction(t *testing.T) {
 		return
 	}
 	t.Fatal("missing nested terminal event")
+}
+
+func TestCodeModeCellReleasesImmediatelyAfterNormalChildCall(t *testing.T) {
+	e := newCodeEngine()
+	e.RegisterTool(codeTestTool{
+		name: "fast",
+		run: func(context.Context, json.RawMessage) (core.ToolOutput, error) {
+			return core.TextOutput("ok"), nil
+		},
+	})
+	for i := range 200 {
+		c := admitTestCell(t, e)
+		if _, err := c.Call(context.Background(), "fast", json.RawMessage(`{}`)); err != nil {
+			c.Close()
+			t.Fatalf("iter %d: call failed: %v", i, err)
+		}
+		c.Close()
+		// A normally completed child call must release its lease before Call returns,
+		// so Close clears codeModeCell immediately without racing the next admission.
+		next, err := e.admitCodeCell(context.Background(), "next", corestream.Sender{})
+		if err != nil {
+			t.Fatalf("iter %d: immediate re-admission failed: %v", i, err)
+		}
+		next.Close()
+	}
+}
+
+func TestExecuteToolWithCancellationWaitsForLeaseCleanupBeforeReturning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newCodeEngine()
+		finishEntered := make(chan struct{})
+		allowFinish := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseFinish := func() { releaseOnce.Do(func() { close(allowFinish) }) }
+		defer releaseFinish()
+
+		lease := &nestedLease{
+			parent: "outer",
+			finish: func() {
+				close(finishEntered)
+				<-allowFinish
+			},
+		}
+		ctx := context.WithValue(context.Background(), nestedContextKey{}, lease)
+		tool := codeTestTool{
+			name: "fast",
+			run: func(context.Context, json.RawMessage) (core.ToolOutput, error) {
+				return core.TextOutput("ok"), nil
+			},
+		}
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			out, err, panicVal := e.executeToolWithCancellation(ctx, tool, json.RawMessage(`{}`))
+			if err != nil || panicVal != nil || out.Content != "ok" {
+				t.Errorf("unexpected result: out=%+v err=%v panic=%v", out, err, panicVal)
+			}
+		}()
+		<-finishEntered
+		synctest.Wait()
+		select {
+		case <-returned:
+			t.Fatal("executeToolWithCancellation returned before lease.done completed")
+		default:
+		}
+		releaseFinish()
+		<-returned
+	})
 }

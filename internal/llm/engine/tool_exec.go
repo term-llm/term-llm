@@ -140,17 +140,22 @@ func (e *Engine) executeToolWithCancellation(ctx context.Context, tool core.Tool
 	}
 	results := make(chan toolExecutionResult, 1)
 	go func() {
+		var result toolExecutionResult
+		// Deliver the result only after cleanup (including lease.done) has
+		// completed, so callers observe a settled tool lease as soon as
+		// <-results returns.
+		defer func() {
+			results <- result
+		}()
 		if lease != nil {
 			defer lease.done()
 		}
 		defer release()
 		defer e.actualSteeringToolDone()
-		result := toolExecutionResult{}
 		defer func() {
 			if r := recover(); r != nil {
 				result.panicValue = r
 			}
-			results <- result
 		}()
 		result.output, result.err = tool.Execute(ctx, args)
 	}()
