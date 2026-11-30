@@ -42,9 +42,11 @@ const rollbackTimeout = 5 * time.Second
 // acquisition; this function does not add an unbounded retry loop.
 //
 // Cleanup uses a short context independent of ctx, so cancellation cannot skip
-// rollback. If rollback cannot be confirmed, database/sql's Raw hook returns
-// driver.ErrBadConn, which tells the pool to discard rather than reuse the
-// connection.
+// rollback. Likewise, once fn succeeds and ctx is still active, COMMIT runs
+// without cancellation so a late deadline cannot turn a completed SQLite commit
+// into a false error with a failed rollback. If rollback cannot be confirmed,
+// database/sql's Raw hook returns driver.ErrBadConn, which tells the pool to
+// discard rather than reuse the connection.
 func WithImmediateMigrationTx(ctx context.Context, db *sql.DB, fn func(Executor) error) (err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -75,7 +77,10 @@ func WithImmediateMigrationTx(ctx context.Context, db *sql.DB, fn func(Executor)
 	if callbackErr := fn(connExecutor{ctx: ctx, conn: conn}); callbackErr != nil {
 		return callbackErr
 	}
-	if _, commitErr := conn.ExecContext(ctx, "COMMIT"); commitErr != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, commitErr := conn.ExecContext(context.WithoutCancel(ctx), "COMMIT"); commitErr != nil {
 		return fmt.Errorf("commit migration transaction: %w", commitErr)
 	}
 	committed = true

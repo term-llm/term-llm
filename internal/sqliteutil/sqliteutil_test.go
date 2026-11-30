@@ -3,8 +3,10 @@ package sqliteutil
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +71,82 @@ func TestWithImmediateMigrationTxCancellationRollsBack(t *testing.T) {
 	}
 	if _, err := db.Exec("SELECT * FROM canceled"); err == nil {
 		t.Fatal("canceled transaction was not rolled back")
+	}
+}
+
+func TestWithImmediateMigrationTxExpiredContextBeforeCommitRollsBack(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "cancel-before-commit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	err = WithImmediateMigrationTx(ctx, db, func(exec Executor) error {
+		if _, err := exec.Exec("CREATE TABLE canceled_before_commit (id INTEGER)"); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if strings.Contains(err.Error(), "rollback migration transaction") {
+		t.Fatalf("unexpected rollback failure: %v", err)
+	}
+	if _, err := db.Exec("SELECT * FROM canceled_before_commit"); err == nil {
+		t.Fatal("transaction committed despite canceled context")
+	}
+	if err := WithImmediateMigrationTx(context.Background(), db, func(exec Executor) error {
+		_, err := exec.Exec("CREATE TABLE reused_after_cancel (id INTEGER)")
+		return err
+	}); err != nil {
+		t.Fatalf("subsequent migration failed: %v", err)
+	}
+}
+
+type commitCancelStubConn struct {
+	onCommit func()
+	queries  []string
+}
+
+func (c *commitCancelStubConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+func (c *commitCancelStubConn) Close() error                        { return nil }
+func (c *commitCancelStubConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
+func (c *commitCancelStubConn) ExecContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	c.queries = append(c.queries, query)
+	if query == "COMMIT" && c.onCommit != nil {
+		c.onCommit()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return driver.RowsAffected(0), nil
+}
+
+type commitCancelStubConnector struct{ conn *commitCancelStubConn }
+
+func (c commitCancelStubConnector) Connect(context.Context) (driver.Conn, error) { return c.conn, nil }
+func (c commitCancelStubConnector) Driver() driver.Driver                        { return nil }
+
+func TestWithImmediateMigrationTxCommitIgnoresMidCommitCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	conn := &commitCancelStubConn{onCommit: cancel}
+	db := sql.OpenDB(commitCancelStubConnector{conn: conn})
+	defer db.Close()
+
+	err := WithImmediateMigrationTx(ctx, db, func(exec Executor) error {
+		_, err := exec.Exec("INSERT INTO items VALUES (1)")
+		return err
+	})
+	if err != nil {
+		t.Fatalf("WithImmediateMigrationTx() error = %v, want nil", err)
+	}
+	want := []string{"BEGIN IMMEDIATE", "INSERT INTO items VALUES (1)", "COMMIT"}
+	if !slices.Equal(conn.queries, want) {
+		t.Fatalf("queries = %v, want %v", conn.queries, want)
 	}
 }
 
