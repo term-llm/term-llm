@@ -38,6 +38,7 @@ var (
 	refreshClaudeBinModelsForCompletion = clibin.RefreshClaudeBinModelsIfStale
 	refreshVibeBinModelsForCompletion   = clibin.RefreshVibeBinModelsIfStale
 	refreshOllamaModelsForCompletion    = ollama.RefreshOllamaModelsIfStale
+	refreshGeminiModelsForCompletion    = llm.RefreshGeminiModelsIfStale
 	refreshZenModelsForCompletion       = responsesproviders.RefreshZenModelsIfStale
 	refreshEndpointModelsForCompletion  = llm.RefreshEndpointModelsIfStale
 	refreshAnthropicModelsForCompletion = anthropic.RefreshAnthropicModelsIfStale
@@ -56,7 +57,8 @@ func ProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete string
 	if !strings.Contains(toComplete, ":") {
 		return completions, providerFlagCompletionDirective(cfg, toComplete)
 	}
-	// Keep expandable model choices open for the next completion stage.
+	// Keep expandable model choices open for the next completion stage. These
+	// lookups read local catalogs; don't refresh again to compute the directive.
 	for _, completion := range completions {
 		if len(llm.GetProviderCompletions(completion, false, cfg)) > 1 {
 			return completions, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
@@ -69,8 +71,11 @@ func ProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete string
 // being completed, skipping providers that cannot be selected so completion
 // never runs a CLI or network probe for them.
 func refreshProviderCompletionCaches(toComplete string, cfg *config.Config) {
-	if provider, _, completingModel := strings.Cut(toComplete, ":"); completingModel && !llm.ProviderSelectable(cfg, provider) {
-		return
+	if provider, _, ok := strings.Cut(toComplete, ":"); ok {
+		if !llm.ProviderSelectable(cfg, provider) {
+			return
+		}
+		refreshGeminiCompletionCache(provider, cfg)
 	}
 	refreshAgyBinCompletionCache(toComplete, cfg)
 	refreshGrokBinCompletionCache(toComplete, cfg)
@@ -141,7 +146,18 @@ func refreshDelegatedCompletionCache(toComplete string, cfg *config.Config) {
 	}
 }
 
+func refreshGeminiCompletionCache(provider string, cfg *config.Config) {
+	pc, ok := llm.GeminiDiscoveryTarget(cfg, provider)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), endpointCompletionRefreshTimeout)
+	defer cancel()
+	_ = refreshGeminiModelsForCompletion(ctx, pc)
+}
+
 func configModelCandidates(provider string, cfg *config.Config) []string {
+	refreshGeminiCompletionCache(provider, cfg)
 	refreshDelegatedCompletionCache(provider+":", cfg)
 	models := ollamaModelCompletions(provider, cfg)
 	if len(models) == 0 {
@@ -206,11 +222,14 @@ func refreshZenCompletionCache(toComplete string, cfg *config.Config) {
 		if strings.TrimSpace(providerCfg.BaseURL) != "" {
 			return
 		}
-		_ = cfg.ResolveProviderCredentials(provider)
-		providerCfg = cfg.Providers[provider]
 	}
 	if config.InferProviderType(provider, providerCfg.Type) != config.ProviderTypeZen {
 		return
+	}
+
+	if cfg != nil {
+		_ = cfg.ResolveProviderCredentials(provider)
+		providerCfg = cfg.Providers[provider]
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), zenCompletionRefreshTimeout)

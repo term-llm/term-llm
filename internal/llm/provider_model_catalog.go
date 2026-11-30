@@ -207,6 +207,17 @@ func filterProviderReasoningEfforts(cfg *config.Config, provider, model string, 
 // configuredProviderEffortProfileAllowed reports whether the provider-effort
 // profile (for example claude-bin-high) resolves to an allowed model.
 func configuredProviderEffortProfileAllowed(cfg *config.Config, provider, effort string) bool {
+	if cfg != nil {
+		// The parser selects an exact provider name, even when that provider
+		// is disabled. Never advertise it as a profile of another provider.
+		name := provider + "-" + effort
+		if _, configured := cfg.Providers[name]; configured {
+			return false
+		}
+		if _, builtin := config.BuiltinProvider(name); builtin {
+			return false
+		}
+	}
 	if cfg == nil || !providerModelsRestricted(cfg, provider) {
 		return true
 	}

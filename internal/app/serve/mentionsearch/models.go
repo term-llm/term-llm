@@ -1,6 +1,7 @@
 package mentionsearch
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -46,14 +47,21 @@ func mentionEffortProvider(reference, provider string) bool {
 	return ok && strings.EqualFold(id, provider)
 }
 
+// ModelCatalog is either an immediate answer (including an authoritative empty
+// list), or a refresh bound to the provider scope identified by SnapshotKey.
+type ModelCatalog struct {
+	Options     []mentions.ModelOption
+	SnapshotKey string
+	Refresh     func(context.Context) []mentions.ModelOption
+}
+
 func (s *Search) ModelOptions(host Host, provider string, live bool, now time.Time) ([]mentions.ModelOption, bool) {
-	// The picker endpoint's fresh upstream cache can answer without scheduling
-	// another refresh. Never wait for a constructor holding modelsMu.
-	if models := host.CachedMentionModels(provider, now); len(models) != 0 {
-		return llm.MentionModelOptions(host.MentionConfig(), provider, models), false
+	catalog := host.ResolveMentionCatalog(provider, now)
+	if catalog.Refresh == nil {
+		return catalog.Options, false
 	}
 	if live {
-		options, pending := s.mentionModels.Snapshot(provider, now, host.RefreshMentionModels)
+		options, pending := s.mentionModels.Snapshot(catalog.SnapshotKey, now, func(ctx context.Context, _ string) []mentions.ModelOption { return catalog.Refresh(ctx) })
 		if options != nil {
 			return options, pending
 		}

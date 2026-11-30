@@ -5,7 +5,6 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/mcp"
@@ -29,9 +28,7 @@ func (m *Model) handleIdleComposerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 	// Handle model picker (Ctrl+L)
 	if key.Matches(msg, m.keyMap.SwitchModel) {
 		m.hideMentionPopup()
-		history, _ := config.LoadModelHistory()
-		m.dialog.ShowModelPicker(m.providerKey+":"+m.modelName, GetAvailableProviders(m.config), config.ModelHistoryOrder(history))
-		return m, nil
+		return m, m.openModelPicker()
 	}
 
 	// Cycle reasoning effort (Ctrl+R) without disturbing the current draft.

@@ -114,7 +114,7 @@ func BuildListWith(cfg *config.Config, hasLocalCredentials func(string) bool) []
 			}
 			info := newInfo(cfg, name, spec, hasLocalCredentials)
 			info.EnvVar = ""
-			if llm.UsesDelegatedModelCatalog(cfg, name) {
+			if providerType == config.ProviderTypeGemini || llm.UsesDelegatedModelCatalog(cfg, name) {
 				info.Models = llm.ModelIDsForConfiguredProvider(cfg, name)
 			} else if len(provCfg.Models) > 0 {
 				info.Models = provCfg.Models

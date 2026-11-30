@@ -24,7 +24,11 @@ term-llm models --provider zen
 term-llm models --provider opencode-go --json
 ```
 
-`providers` describes term-llm's integrations and local configuration. It is not a connectivity or account-entitlement check. `models` queries the selected backend when its adapter supports discovery; the default provider is used when `--provider` is omitted. `gemini` and `bedrock` currently show curated model names rather than a live account catalog. Other adapters may use cached or fallback metadata when offline.
+`providers` describes term-llm's integrations and local configuration. It is not a connectivity or account-entitlement check. `models` queries the selected backend when its adapter supports discovery; the default provider is used when `--provider` is omitted. `gemini` queries Google’s `models.list` endpoint for models supporting `generateContent`; `bedrock` shows curated names. Other adapters may use cached or fallback metadata when offline.
+
+For example, `agy-bin:gemini-4-neon-high` and `gemini:gemini-4-neon-high` select Neon High through different backends. The latter calls the Gemini Developer API with model ID `gemini-4-neon` and `thinkingConfig.thinkingLevel: HIGH`. It uses your API key, not your Antigravity quota. Neon and Hydrogen expose `low`, `medium`, `high`, and `xhigh`; Carbon and Argon expose `low`, `medium`, and `high`. Google’s model list does not enumerate effort levels, so newly discovered IDs are selectable without speculative suffixes. With a named Gemini profile such as `work` configured for Carbon, `-p work-high` is valid; `-p work-xhigh` is rejected locally rather than turned into a nonexistent model ID. An explicit `providers.<name>.models` list takes precedence in the Web and terminal pickers. To inspect local Gemini choices without contacting Google, run `term-llm models -p gemini --stale`; the normal command still reports upstream errors.
+
+For Gemini model discovery, an omitted `base_url` may use `GEMINI_API_KEY`. A configured `base_url` requires its own `api_key` (for example, `${WORK_GEMINI_KEY}`) or a proxy-bound token. An unset key reference does not fall back to the ambient key. Pickers and completions read local `file://` keys, but skip unresolved deferred endpoints (including `file://`) and do not run commands, query SRV records, or unlock a vault. The explicit `models` command can resolve those sources; `--stale` does not query the models API. This rule concerns discovery, not inference.
 
 `term-llm providers` lists **configured** providers first, with where their setup came from: `config.yaml` (named under `providers:`), `default` (`default_provider`), `$ENV_VAR` (an API-key variable such as `OPENROUTER_API_KEY`), `signed in` (term-llm OAuth or a logged-in companion CLI), or `CLI installed` (`claude` on `PATH`). Built-ins that are not set up follow with the step that would set them up. The web UI provider picker and the chat `/model` picker show only configured providers.
 
@@ -149,7 +153,7 @@ Use `term-llm config path` to locate configuration. Native OAuth uses [`credenti
 | `openai` | `openai` | api_key; `OPENAI_API_KEY` | api_key (upstream listing) |
 | `chatgpt` | `chatgpt` | oauth; run term-llm auth login chatgpt | chatgpt (upstream listing) |
 | `grok` | `grok` | oauth; run term-llm auth login grok | grok (upstream listing) |
-| `gemini` | `gemini` | api_key; `GEMINI_API_KEY` | curated (local catalog) |
+| `gemini` | `gemini` | api_key; `GEMINI_API_KEY` | api_key (upstream listing) |
 | `openrouter` | `openrouter` | api_key; `OPENROUTER_API_KEY` | api_key (upstream listing) |
 | `xai` | `xai` | api_key; `XAI_API_KEY` | api_key (upstream listing) |
 | `venice` | `venice` | api_key; `VENICE_API_KEY` | api_key (upstream listing) |
@@ -982,7 +986,7 @@ The implemented adapters expose these native search routes:
 | `anthropic` | Anthropic web search and web fetch tools | Model and endpoint must accept the hosted tools. |
 | `openai`, `chatgpt` | Responses web search | URL reading can still use an external fetch tool. |
 | `xai` | Web and X search | Native search does not combine with ordinary client tool definitions in the same request. |
-| `gemini` | Google Search grounding | Thinking configuration is suppressed when native search or function tools are active in this adapter. |
+| `gemini` | Google Search grounding | Known thinking-level models can send an explicitly selected effort with function tools or Google Search. With no effort selected, tool use does not introduce a thinking level. |
 | `venice` | Venice web search | Independent of the external `search.provider`. |
 | `grok-bin` | Companion CLI search/fetch | Not the same as the `grok` subscription OAuth adapter. |
 | `bedrock` | Advertises the shared Anthropic native-tool path | Do not assume AWS accepts every Anthropic hosted tool/beta. Use external search if the endpoint rejects it. |

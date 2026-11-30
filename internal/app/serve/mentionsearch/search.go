@@ -13,7 +13,6 @@ import (
 	providers "github.com/term-llm/term-llm/internal/app/providers"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/config"
-	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/mentions"
 )
 
@@ -41,8 +40,7 @@ type Host interface {
 	MentionConfig() *config.Config
 	MentionProviders() []providers.Info
 	MentionSearchRoot(context.Context, string, string, string, bool, bool) (string, error)
-	CachedMentionModels(string, time.Time) []core.ModelInfo
-	RefreshMentionModels(context.Context, string) []mentions.ModelOption
+	ResolveMentionCatalog(provider string, now time.Time) ModelCatalog
 }
 
 type cacheEntry struct {

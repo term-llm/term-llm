@@ -293,7 +293,7 @@ func TestGeminiStreamRejectsTruncatedResponse(t *testing.T) {
 	}
 }
 
-func TestGeminiNativeProviderOmitsThinkingWithToolsAndBearerAuth(t *testing.T) {
+func TestGeminiNativeProviderOmitsImplicitThinkingWithToolsAndBearerAuth(t *testing.T) {
 	var gotBody []byte
 	var gotHeader http.Header
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -304,10 +304,9 @@ func TestGeminiNativeProviderOmitsThinkingWithToolsAndBearerAuth(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider := New("test-key", "gemini-test")
+	provider := New("test-key", "gemini-3-flash-preview")
 	provider.baseURL = server.URL
 	provider.client = server.Client()
-	provider.thinkingLevel = geminiThinkingLevelHigh
 	stream, err := provider.Stream(context.Background(), core.Request{
 		Messages: []core.Message{core.UserText("hi")},
 		Tools:    []core.ToolSpec{{Name: "probe", Description: "probe", Schema: map[string]any{"type": "object", "properties": map[string]any{}}}},
@@ -325,8 +324,7 @@ func TestGeminiNativeProviderOmitsThinkingWithToolsAndBearerAuth(t *testing.T) {
 		}
 	}
 	_ = stream.Close()
-	// The OpenCode Go allowances (thinking alongside tools, bearer auth)
-	// must stay opt-in; the native provider keeps its zero-value defaults.
+	// Bare native tool requests leave the thinking level to the API.
 	if strings.Contains(string(gotBody), "thinkingConfig") {
 		t.Fatalf("native Gemini sent thinkingConfig with tools: %s", gotBody)
 	}
@@ -747,10 +745,10 @@ func TestWithRequestConfigDoesNotMutateReceiver(t *testing.T) {
 	base := NewWithOptions("k", "gemini-3-flash-preview", Options{AllowThinkingWithTools: true})
 	budget := int32(512)
 	clone := base.WithRequestConfig("other", "", &budget, nil)
-	if base.Model() != "gemini-3-flash-preview" || base.thinkingLevel == "" || base.thinkingBudget != nil {
+	if base.Model() != "gemini-3-flash-preview" || base.thinking.level == "" || base.thinking.budget != nil {
 		t.Fatalf("receiver mutated: %+v", base)
 	}
-	if clone.Model() != "other" || clone.thinkingLevel != "" || clone.thinkingBudget == nil || !clone.allowThinkingWithTools {
+	if clone.Model() != "other" || clone.thinking.level != "" || clone.thinking.budget == nil || !clone.allowThinkingWithTools {
 		t.Fatalf("clone = %+v", clone)
 	}
 }

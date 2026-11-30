@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -15,28 +16,26 @@ import (
 
 // Provider implements core.Provider using the Google Gemini API.
 type Provider struct {
-	apiKey         string
-	model          string
-	thinkingLevel  geminiThinkingLevel // for Gemini 3+: MINIMAL, LOW, MEDIUM, HIGH
-	thinkingBudget *int32              // for Gemini 2.5: 0, 8192, etc.
-	baseURL        string
-	client         *http.Client
+	apiKey   string
+	model    string
+	thinking geminiThinkingConfig
+	baseURL  string
+	client   *http.Client
 	// extraHeaders supplies per-request headers for gateway-fronted
 	// deployments (OpenCode Go attribution and bearer auth).
 	extraHeaders func(ctx context.Context) map[string]string
 	// allowThinkingWithTools permits thinking config alongside function
 	// tools on models that accept the combination.
 	allowThinkingWithTools bool
+	fixedRequestConfig     bool
 	// clampOutputTokens caps the requested output budget for a model. Nil
 	// leaves the request unchanged.
 	clampOutputTokens func(requested int, model string) int
 }
 
-// ThinkingLevelForEffort maps a portable reasoning effort onto the
-// Gemini thinking level accepted by the generateContent API. Unknown
-// efforts, and "none" (Gemini has no portable off level — some models
-// reject MINIMAL), yield no explicit level and keep the model default.
-func ThinkingLevelForEffort(effort string) geminiThinkingLevel {
+// ThinkingLevelForEffort preserves the gateway mapping, where xhigh and max
+// alias HIGH. Native Gemini uses ReasoningEfforts for exact model-level support.
+func ThinkingLevelForEffort(effort string) ThinkingLevel {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
 	case "minimal":
 		return geminiThinkingLevelMinimal
@@ -53,29 +52,39 @@ func ThinkingLevelForEffort(effort string) geminiThinkingLevel {
 
 // geminiThinkingConfig holds thinking configuration for a Gemini model
 type geminiThinkingConfig struct {
-	level  geminiThinkingLevel // for Gemini 3
-	budget *int32              // for Gemini 2.5 (nil = no config)
+	explicit bool                // selected by a suffix or request effort, not a model default
+	level    geminiThinkingLevel // for Gemini 3+
+	budget   *int32              // for Gemini 2.5 (nil = no config)
 }
 
 // parseGeminiModelThinking extracts the base model name and determines thinking config.
-// Gemini 3 models use thinkingLevel (MINIMAL/LOW/MEDIUM/HIGH).
+// Known Gemini 3+ models use model-specific thinking levels.
 // Gemini 2.5 models use thinkingBudget (0 = disabled).
 func parseGeminiModelThinking(model string) (string, geminiThinkingConfig) {
-	hasThinkingSuffix := strings.HasSuffix(model, "-thinking")
-	baseModel := strings.TrimSuffix(model, "-thinking")
+	if base, effort := BaseModelAndEffort(model); effort != "" {
+		return base, geminiThinkingConfig{explicit: true, level: geminiThinkingLevel(strings.ToUpper(effort))}
+	}
+	baseModel, hasThinkingSuffix := strings.CutSuffix(model, "-thinking")
 
 	switch {
 	// Gemini 3 Flash - use minimal thinking by default and high with -thinking.
 	case strings.HasPrefix(baseModel, "gemini-3-flash") || (strings.HasPrefix(baseModel, "gemini-3.") && strings.Contains(baseModel, "flash")):
 		if hasThinkingSuffix {
-			return baseModel, geminiThinkingConfig{level: geminiThinkingLevelHigh}
+			return baseModel, geminiThinkingConfig{explicit: true, level: geminiThinkingLevelHigh}
+		}
+		// Unknown models and newer Flash generations need not support MINIMAL.
+		if !slices.Contains(ReasoningEfforts(baseModel), "minimal") {
+			return baseModel, geminiThinkingConfig{}
 		}
 		return baseModel, geminiThinkingConfig{level: geminiThinkingLevelMinimal}
 
-	// Gemini 3 Pro - only supports LOW and HIGH (not MINIMAL)
+	// Legacy Pro models default to LOW or opt in to HIGH with -thinking.
 	case strings.HasPrefix(baseModel, "gemini-3-pro") || (strings.HasPrefix(baseModel, "gemini-3.") && strings.Contains(baseModel, "pro")):
 		if hasThinkingSuffix {
-			return baseModel, geminiThinkingConfig{level: geminiThinkingLevelHigh}
+			return baseModel, geminiThinkingConfig{explicit: true, level: geminiThinkingLevelHigh}
+		}
+		if !slices.Contains(ReasoningEfforts(baseModel), "low") {
+			return baseModel, geminiThinkingConfig{}
 		}
 		return baseModel, geminiThinkingConfig{level: geminiThinkingLevelLow}
 
@@ -91,11 +100,11 @@ func parseGeminiModelThinking(model string) (string, geminiThinkingConfig) {
 }
 
 func (p *Provider) Name() string {
-	if p.thinkingLevel != "" {
-		return fmt.Sprintf("Gemini (%s, thinking=%s)", p.model, strings.ToLower(string(p.thinkingLevel)))
+	if p.thinking.level != "" {
+		return fmt.Sprintf("Gemini (%s, thinking=%s)", p.model, strings.ToLower(string(p.thinking.level)))
 	}
-	if p.thinkingBudget != nil {
-		return fmt.Sprintf("Gemini (%s, thinkingBudget=%d)", p.model, *p.thinkingBudget)
+	if p.thinking.budget != nil {
+		return fmt.Sprintf("Gemini (%s, thinkingBudget=%d)", p.model, *p.thinking.budget)
 	}
 	return fmt.Sprintf("Gemini (%s)", p.model)
 }
@@ -114,7 +123,10 @@ func (p *Provider) Capabilities() core.Capabilities {
 }
 
 func (p *Provider) Stream(ctx context.Context, req core.Request) (core.Stream, error) {
-	effectiveModel := core.ChooseModel(req.Model, p.model)
+	effectiveModel, thinking, err := p.requestThinking(req)
+	if err != nil {
+		return nil, err
+	}
 	return stream.New(ctx, func(ctx context.Context, send stream.Sender) (retErr error) {
 		var terminationReason string
 		defer func() {
@@ -132,16 +144,7 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (core.Stream, e
 			apiReq.SystemInstruction = &geminiContent{Role: geminiRoleUser, Parts: []*geminiPart{{Text: system}}}
 		}
 
-		generation := &geminiGenerationConfig{}
-		// Thinking is not supported together with search, and older models
-		// reject it alongside function tools.
-		if !req.Search && (len(req.Tools) == 0 || p.allowThinkingWithTools) {
-			if p.thinkingLevel != "" {
-				generation.ThinkingConfig = &geminiThinkingAPIConfig{ThinkingLevel: p.thinkingLevel}
-			} else if p.thinkingBudget != nil {
-				generation.ThinkingConfig = &geminiThinkingAPIConfig{ThinkingBudget: p.thinkingBudget}
-			}
-		}
+		generation := &geminiGenerationConfig{ThinkingConfig: thinking}
 		if req.TemperatureSet || req.Temperature != 0 {
 			temperature := req.Temperature
 			generation.Temperature = &temperature

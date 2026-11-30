@@ -2,6 +2,7 @@ package llm
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/config"
@@ -72,7 +73,16 @@ func wrapWithProviderModelPolicy(cfg *config.Config, name, model string, provide
 		model = providerPolicyModel(snapshot, name, model)
 		if effort = strings.TrimSpace(effort); effort != "" {
 			base, _ := BaseModelAndEffortForProvider(name, model)
-			if entry, ok := config.ModelConfigForProviderModel(snapshot, name, model); ok {
+			if config.InferProviderType(name, pc.Type) == config.ProviderTypeGemini {
+				// Compare the effective native selection, not an invented literal
+				// ID made by appending an effort to an unrelated request model.
+				var levels []string
+				base, levels = geminiProfileEfforts(snapshot, name, model)
+				effort = strings.ToLower(effort)
+				if !slices.Contains(levels, effort) {
+					return fmt.Errorf("cannot match reasoning effort %q on model %q against providers.%s.allowed_models", effort, model, name)
+				}
+			} else if entry, ok := config.ModelConfigForProviderModel(snapshot, name, model); ok {
 				base = trimDeclaredModelEffort(model, entry)
 			}
 			model = base + "-" + effort

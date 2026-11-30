@@ -10,9 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
 	"github.com/term-llm/term-llm/internal/providerspec"
@@ -325,5 +328,103 @@ func TestChatGPTContextReserveSummary(t *testing.T) {
 				t.Fatalf("got %q want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func runWorkModels(cfg *config.Config) error {
+	opts := Options{Provider: "work", LoadConfig: func() (*config.Config, error) { return cfg, nil }}
+	return opts.Run(nil, nil)
+}
+
+func TestRunGeminiModelsCachesNativeAliasList(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GEMINI_API_KEY", "env-key")
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			http.Error(w, "temporarily offline", http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path != "/native/v1beta/models" || r.Header.Get("x-goog-api-key") != "configured-key" || r.Header.Get("Authorization") != "" {
+			t.Error("expected native models endpoint with configured Gemini key")
+		}
+		fmt.Fprint(w, `{"models":[{"name":"models/live-only","supportedGenerationMethods":["generateContent"]}]}`)
+	}))
+	defer server.Close()
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"work": {Type: config.ProviderTypeGemini, BaseURL: server.URL + "/native/v1beta//", APIKey: "configured-key"}}}
+	// Passive refreshes share a cooldown, but the explicit models command must
+	// still contact the provider and populate the offline catalog.
+	if err := llm.RefreshGeminiModelsIfStale(t.Context(), cfg.Providers["work"]); err == nil || calls.Load() != 1 {
+		t.Fatalf("automatic refresh: calls=%d err=%v", calls.Load(), err)
+	}
+	if err := runWorkModels(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := llm.ModelIDsForConfiguredProvider(cfg, "work"); !slices.Contains(got, "live-only") {
+		t.Fatalf("alias offline catalog = %v, missing live-only", got)
+	}
+}
+
+func TestGeminiModelListerRequiresKey(t *testing.T) {
+	t.Setenv("GEMINI_API_KEY", "")
+	if _, err := newModelLister("gemini", config.ProviderTypeGemini, config.ProviderConfig{}, false); err == nil || !strings.Contains(err.Error(), "GEMINI_API_KEY") {
+		t.Fatalf("missing key error = %v", err)
+	}
+}
+
+func TestRunGeminiModelsSnapshotsCredential(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "key")
+	setKey := func(key string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(key), 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	setKey("first")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-goog-api-key") != "first" {
+			t.Error("wrong request credential")
+		}
+		setKey("second")
+		fmt.Fprint(w, `{"models":[{"name":"models/first-only","supportedGenerationMethods":["generateContent"]}]}`)
+	}))
+	defer server.Close()
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"work": {Type: config.ProviderTypeGemini, BaseURL: server.URL, APIKey: "file://" + path}}}
+	if err := runWorkModels(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := llm.ModelIDsForConfiguredProvider(cfg, "work"); len(got) != 0 {
+		t.Errorf("rotated credential got previous catalog: %v", got)
+	}
+	setKey("first")
+	if got := llm.ModelIDsForConfiguredProvider(cfg, "work"); !slices.Equal(got, []string{"first-only"}) {
+		t.Errorf("request credential catalog = %v", got)
+	}
+}
+
+func TestRunGeminiModelsCustomEndpointCredentials(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GEMINI_API_KEY", "fake-ambient")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-goog-api-key") != "fake-explicit" {
+			t.Error("wrong key")
+		}
+		fmt.Fprint(w, `{"models":[{"name":"models/from-file","supportedGenerationMethods":["generateContent"]}]}`)
+	}))
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "endpoint")
+	if err := os.WriteFile(path, []byte(srv.URL), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pc := config.ProviderConfig{Type: config.ProviderTypeGemini, BaseURL: srv.URL}
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"work": pc}}
+	if err := runWorkModels(cfg); err == nil {
+		t.Fatal("custom endpoint accepted ambient key")
+	}
+	pc.BaseURL, pc.APIKey = "file://"+path, "$(printf fake-explicit)"
+	cfg.Providers["work"] = pc
+	if err := runWorkModels(cfg); err != nil {
+		t.Fatal(err)
 	}
 }

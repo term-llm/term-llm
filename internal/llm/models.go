@@ -9,6 +9,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/providers/anthropic"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
+	"github.com/term-llm/term-llm/internal/llm/providers/gemini"
 	"github.com/term-llm/term-llm/internal/llm/providers/ollama"
 	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
 	rp "github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
@@ -119,6 +120,10 @@ var ProviderModels = map[string][]ModelEntry{
 		{ID: "openrouter/free"},
 	},
 	"gemini": {
+		{ID: "gemini-4-neon", InputLimit: 983_040, OutputLimit: 65_536},
+		{ID: "gemini-4-hydrogen", InputLimit: 983_040, OutputLimit: 65_536},
+		{ID: "gemini-4-carbon", InputLimit: 1_015_808, OutputLimit: 32_768},
+		{ID: "gemini-4-argon", InputLimit: 1_015_808, OutputLimit: 32_768},
 		{ID: "gemini-3.8-flash", InputLimit: 983_000, OutputLimit: 65_536},
 		{ID: "gemini-3.8-flash-thinking", InputLimit: 983_000, OutputLimit: 65_536},
 		{ID: "gemini-3-pro-preview", InputLimit: 936_000, OutputLimit: 65_536},
@@ -447,6 +452,8 @@ func defaultReasoningEffortsForProviderModel(provider, model string) []string {
 	nameLower := strings.ToLower(name)
 
 	switch providerType {
+	case "gemini":
+		return gemini.ReasoningEfforts(model)
 	case "openai":
 		if isGPT56Model(nameLower) {
 			return cloneEfforts(gpt56OpenAIEffortVariants)
@@ -848,8 +855,13 @@ func ConfiguredProviderReasoningEfforts(cfg *config.Config, provider string) []s
 	if !ok {
 		return nil
 	}
-	if entry, ok := config.ModelConfigForProviderModel(cfg, provider, pc.Model); ok && len(entry.ReasoningEfforts) > 0 {
+	model := strings.TrimSpace(pc.Model)
+	if entry, ok := config.ModelConfigForProviderModel(cfg, provider, model); ok && len(entry.ReasoningEfforts) > 0 {
 		return normalizeReasoningEfforts(entry.ReasoningEfforts)
+	}
+	if config.InferProviderType(provider, pc.Type) == config.ProviderTypeGemini {
+		_, levels := geminiProfileEfforts(cfg, provider, model)
+		return levels
 	}
 	if config.InferProviderType(provider, pc.Type) == config.ProviderTypeOllama {
 		return normalizeReasoningEfforts(ollama.CachedOllamaReasoningEfforts(pc.BaseURL, pc.Model))
@@ -861,6 +873,17 @@ func ConfiguredProviderReasoningEfforts(cfg *config.Config, provider string) []s
 	default:
 		return nil
 	}
+}
+
+// geminiProfileEfforts uses the upstream ID, not suffix guesses on a profile alias.
+func geminiProfileEfforts(cfg *config.Config, provider, model string) (string, []string) {
+	upstream := providerPolicyModel(cfg, provider, model)
+	base, _ := gemini.BaseModelAndEffort(upstream)
+	// Legacy -thinking is a selection, not a separate upstream model.
+	if legacy, ok := strings.CutSuffix(base, "-thinking"); ok && strings.HasPrefix(legacy, "gemini-3") && len(gemini.ReasoningEfforts(legacy)) > 0 {
+		base = legacy
+	}
+	return base, gemini.ReasoningEfforts(base)
 }
 
 // IsConfiguredProviderEffortPrefix reports whether completion is currently

@@ -70,6 +70,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/serve/liveprogress` — renders delegated-run events as templated voice progress notes.
 - `internal/app/serve/mcpweb` — provides MCP connection management, OAuth HTTP handling, and standalone tool hosting.
 - `internal/app/serve/mentionsearch` — serves composer file and model mention search with bounded caches.
+- `internal/app/serve/modelcatalog` — prepares provider-scoped discovery and model rows for Web pickers.
 - `internal/app/serve/modelswap` — holds the provider-independent rules for how a mid-conversation model switch attempt ends.
 - `internal/app/serve/notification` — owns notification HTTP attribution, presence, and cancellation.
 - `internal/app/serve/protocol` — encodes and parses the OSC 7770 markers that frame serve shell commands and output.

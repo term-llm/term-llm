@@ -9,6 +9,10 @@ import (
 
 // LocalDiscoveryModels returns configured and cached model facts without live discovery.
 func LocalDiscoveryModels(cfg *config.Config, provider string) []core.ModelInfo {
+	pc := providerConfigForCompletion(provider, false, cfg)
+	if config.InferProviderType(provider, pc.Type) == config.ProviderTypeGemini {
+		return appendDiscoveryIDs(nil, geminiDiscoveryIDs(cfg, provider, pc))
+	}
 	var models []core.ModelInfo
 	cached, _, delegated := DelegatedModelCatalog(cfg, provider)
 	models = append(models, cached...)

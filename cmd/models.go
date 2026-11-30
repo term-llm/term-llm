@@ -30,6 +30,7 @@ Examples:
   term-llm models --provider ollama     # list models from Ollama
   term-llm models --provider lmstudio   # list models from LM Studio
   term-llm models --provider chatgpt --refresh # fetch the latest ChatGPT catalog
+  term-llm models --provider gemini --stale # use local discovery without querying the models API
   term-llm models --json                # output as JSON`,
 	RunE: modelsOptions.Run,
 }
@@ -39,7 +40,10 @@ func init() {
 	modelsCmd.Flags().StringVarP(&modelsOptions.Provider, "provider", "p", "", "Provider to list models from ("+strings.Join(modelsapp.SupportedModelListProviderTypes(), ", ")+")")
 	modelsCmd.Flags().BoolVar(&modelsOptions.JSON, "json", false, "Output as JSON")
 	modelsCmd.Flags().BoolVar(&modelsOptions.Refresh, "refresh", false, "Force a fresh ChatGPT model catalog fetch (report fetch errors)")
+	modelsCmd.Flags().BoolVar(&modelsOptions.Stale, "stale", false, "Use local Gemini discovery (configured, cached, or built-in IDs); do not query the models API")
+	modelsCmd.MarkFlagsMutuallyExclusive("stale", "refresh")
 	modelsCmd.Flags().StringVar(&modelsOptions.Type, "type", "", "Venice media catalog: image, inpaint, video (uses image.venice credentials/root)")
+	modelsCmd.MarkFlagsMutuallyExclusive("stale", "type")
 	modelsCmd.RegisterFlagCompletionFunc("type", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return []string{"image", "inpaint", "video"}, cobra.ShellCompDirectiveNoFileComp
 	})

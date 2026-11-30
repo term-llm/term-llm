@@ -44,11 +44,8 @@ func (m *Model) cmdReload() (tea.Model, tea.Cmd) {
 
 func (m *Model) cmdModel(args []string) (tea.Model, tea.Cmd) {
 	if len(args) == 0 {
-		// Show model picker dialog with MRU ordering
-		history, _ := config.LoadModelHistory()
-		m.dialog.ShowModelPicker(m.providerKey+":"+m.modelName, GetAvailableProviders(m.config), config.ModelHistoryOrder(history))
 		m.setTextareaValue("")
-		return m, nil
+		return m, m.openModelPicker()
 	}
 
 	// Switch to specified model (format: provider:model or just model/alias)

@@ -15,6 +15,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/providers/anthropic"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
+	"github.com/term-llm/term-llm/internal/llm/providers/gemini"
 	"github.com/term-llm/term-llm/internal/llm/providers/ollama"
 	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
 	"github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
@@ -27,6 +28,7 @@ type Options struct {
 	Provider   string
 	JSON       bool
 	Refresh    bool
+	Stale      bool
 	LoadConfig func() (*config.Config, error)
 }
 
@@ -81,7 +83,7 @@ func (o *Options) Run(cmd *cobra.Command, args []string) error {
 
 	// Get provider config - handle built-in providers that may not be explicitly configured
 	providerCfg, configured := cfg.Providers[providerName]
-	if configured {
+	if configured && !o.Stale {
 		if err := cfg.ResolveProviderCredentials(providerName); err != nil {
 			return fmt.Errorf("provider %q: %w", providerName, err)
 		}
@@ -91,19 +93,17 @@ func (o *Options) Run(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Infer provider type - only use config type if provider is configured
-	var providerType config.ProviderType
-	if configured {
-		providerType = config.InferProviderType(providerName, providerCfg.Type)
-	} else {
-		providerType = config.InferProviderType(providerName, "")
-	}
+	providerType := config.InferProviderType(providerName, providerCfg.Type)
 	if err := config.ValidateProviderCompatibility(providerName, &providerCfg); err != nil {
 		return err
 	}
 
 	if o.Refresh && providerType != config.ProviderTypeChatGPT {
 		return fmt.Errorf("--refresh is only supported for ChatGPT model listings")
+	}
+
+	if o.Stale {
+		return o.runStale(cfg, providerName, providerType)
 	}
 
 	handled, err := handleUnsupportedModelListProvider(cfg, providerName, providerType, configured, o.JSON)
@@ -144,6 +144,26 @@ func (o *Options) Run(cmd *cobra.Command, args []string) error {
 		}
 		return fmt.Errorf("failed to list models: %w", err)
 	}
+	return o.writeModels(cfg, providerName, providerType, models)
+}
+
+func (o *Options) runStale(cfg *config.Config, providerName string, providerType config.ProviderType) error {
+	if providerType != config.ProviderTypeGemini {
+		return fmt.Errorf("--stale is only supported for Gemini model listings")
+	}
+	ids := llm.ModelIDsForConfiguredProvider(cfg, providerName)
+	if len(ids) == 0 {
+		return fmt.Errorf("no local Gemini models for %s; run without --stale to query the models API", providerName)
+	}
+	models := make([]core.ModelInfo, 0, len(ids))
+	for _, id := range ids {
+		models = append(models, core.ModelInfo{ID: id, InputPrice: -1, OutputPrice: -1, ReasoningEfforts: gemini.ReasoningEfforts(id)})
+	}
+	fmt.Fprintln(os.Stderr, "Using local Gemini discovery (configured, cached, or built-in IDs); availability not verified.")
+	return o.writeModels(cfg, providerName, providerType, models)
+}
+
+func (o *Options) writeModels(cfg *config.Config, providerName string, providerType config.ProviderType, models []core.ModelInfo) error {
 	models = llm.ProviderModelsForDiscovery(cfg, providerName, models)
 
 	if len(models) == 0 {
@@ -326,6 +346,7 @@ func newGrokModelLister(model, baseURL string) (ModelLister, error) {
 
 // apiKeyModelListers retain provider-specific endpoint and error semantics.
 var apiKeyModelListers = map[config.ProviderType]func(config.ProviderConfig) (ModelLister, error){
+	config.ProviderTypeGemini: newGeminiModelLister,
 	config.ProviderTypeOpenAI: func(providerCfg config.ProviderConfig) (ModelLister, error) {
 		apiKey, err := requiredModelListAPIKey(providerCfg.ResolvedAPIKey, "OPENAI_API_KEY", "openai")
 		if err != nil {

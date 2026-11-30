@@ -590,3 +590,51 @@ func TestUsageProviderFlagCompletionIncludesOpenRouter(t *testing.T) {
 		t.Fatalf("directive = %v", directive)
 	}
 }
+
+func TestGeminiCompletionPriming(t *testing.T) {
+	old := refreshGeminiModelsForCompletion
+	t.Cleanup(func() { refreshGeminiModelsForCompletion = old })
+	var calls int
+	refreshGeminiModelsForCompletion = func(ctx context.Context, pc config.ProviderConfig) error {
+		calls++
+		if _, ok := ctx.Deadline(); !ok || pc.BaseURL != "https://gateway.invalid" || pc.APIKey != "file://deferred" || pc.ResolvedAPIKey != "" {
+			t.Fatalf("unexpected refresh config/deadline: %+v", pc)
+		}
+		return fmt.Errorf("offline")
+	}
+	disabled := false
+	cfg := &config.Config{ProviderDiscovery: "config", Providers: map[string]config.ProviderConfig{
+		"work":   {Type: config.ProviderTypeGemini, APIKey: "file://deferred", BaseURL: "https://gateway.invalid"},
+		"pinned": {Type: config.ProviderTypeGemini, Models: []string{"only"}},
+		"off":    {Type: config.ProviderTypeGemini, Enabled: &disabled},
+		"other":  {Type: config.ProviderTypeOpenAICompat, Models: []string{"only"}},
+	}}
+	for _, s := range []string{"work", "work:g", "pinned:", "off:", "other:", "gemini:"} {
+		refreshProviderCompletionCaches(s, cfg)
+	}
+	if calls != 1 {
+		t.Fatalf("flag completion refreshed %d times", calls)
+	}
+	configModelCandidates("work", cfg)
+	if calls != 2 {
+		t.Fatalf("after config completion: %d refreshes", calls)
+	}
+}
+
+func TestGeminiConfigCompletionScopesCustomEndpoint(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GEMINI_API_KEY", "ambient-fixture")
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("completion contacted custom endpoint without an explicit discovery key")
+	}))
+	defer server.Close()
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{
+		"work": {Type: config.ProviderTypeGemini, BaseURL: server.URL, Model: "configured-model"},
+	}}
+	if err := cfg.ResolveProviderCredentials("work"); err != nil {
+		t.Fatal(err)
+	}
+	if got := configModelCandidates("work", cfg); !slices.Equal(got, []string{"configured-model"}) {
+		t.Fatalf("local completion = %v", got)
+	}
+}

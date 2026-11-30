@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/config"
@@ -42,8 +43,7 @@ func NewWithOptions(apiKey, model string, opts Options) *Provider {
 	p := &Provider{
 		apiKey:                 apiKey,
 		model:                  baseModel,
-		thinkingLevel:          thinkingCfg.level,
-		thinkingBudget:         thinkingCfg.budget,
+		thinking:               thinkingCfg,
 		baseURL:                geminiAPIBaseURL,
 		client:                 opts.Client,
 		extraHeaders:           opts.ExtraHeaders,
@@ -65,9 +65,9 @@ func NewWithOptions(apiKey, model string, opts Options) *Provider {
 // empty level and nil budget send no explicit thinking config.
 func (p *Provider) WithRequestConfig(model string, level ThinkingLevel, budget *int32, headers func(context.Context) map[string]string) *Provider {
 	clone := *p
+	clone.fixedRequestConfig = true
 	clone.model = model
-	clone.thinkingLevel = level
-	clone.thinkingBudget = budget
+	clone.thinking = geminiThinkingConfig{level: level, budget: budget}
 	clone.extraHeaders = headers
 	return &clone
 }
@@ -120,3 +120,11 @@ func (p *Provider) clampTokens(requested int, model string) int {
 
 // BaseURL returns the configured ".../models" endpoint root.
 func (p *Provider) BaseURL() string { return p.baseURL }
+
+// ModelsURL converts a configured API root to the Gemini model collection URL.
+func ModelsURL(base string) string {
+	if base = strings.TrimSpace(base); base != "" {
+		return strings.TrimRight(base, "/") + "/models"
+	}
+	return ""
+}

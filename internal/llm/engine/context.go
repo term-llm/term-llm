@@ -300,6 +300,7 @@ func (e *Engine) SetMaxToolOutputChars(n int) {
 // provider turn in an active agentic loop. This is intended for reasoning-effort
 // suffix changes while tools are running: the Engine cannot be replaced safely
 // mid-stream, but req.Model can be updated before the next provider.Stream call.
+// A model-only selection clears any separate effort from the preceding turn.
 func (e *Engine) QueueRequestModelSwitch(model string) {
 	e.QueueRequestRuntimeSwitch(model, "")
 }

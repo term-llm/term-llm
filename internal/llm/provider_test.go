@@ -10,11 +10,14 @@ func TestParseProviderModel(t *testing.T) {
 	// Create a config with some custom providers
 	cfg := &config.Config{
 		Providers: map[string]config.ProviderConfig{
-			"anthropic":  {Model: "claude-sonnet-4-6"},
-			"openai":     {Model: "gpt-5.2"},
-			"gemini":     {Model: "gemini-3-flash-preview"},
-			"openrouter": {Model: "x-ai/grok-code-fast-1"},
-			"zen":        {Model: "minimax-m2.5-free"},
+			"Team":         {Type: config.ProviderTypeGemini, Model: "gemini-4-carbon"},
+			"gemini-proxy": {Type: config.ProviderTypeOpenAICompat, Model: "Vendor/Flash"},
+			"Team-high":    {Type: config.ProviderTypeGemini},
+			"anthropic":    {Model: "claude-sonnet-4-6"},
+			"openai":       {Model: "gpt-5.2"},
+			"gemini":       {Model: "gemini-3-flash-preview"},
+			"openrouter":   {Model: "x-ai/grok-code-fast-1"},
+			"zen":          {Model: "minimax-m2.5-free"},
 			"cerebras": {
 				Type:    config.ProviderTypeOpenAICompat,
 				BaseURL: "https://api.cerebras.ai/v1",
@@ -82,6 +85,15 @@ func TestParseProviderModel(t *testing.T) {
 		{name: "natural model suffix is preserved", input: "natural_suffix-low", wantProvider: "natural_suffix", wantModel: "vendor/model-xhigh-low"},
 		{name: "built-in provider wins over configured prefix", input: "claude-bin", wantProvider: "claude-bin"},
 		{name: "configured provider effort suffix replaces model suffix", input: "openai-low", wantProvider: "openai", wantModel: "gpt-5.2-low"},
+		{name: "longest profile", input: "gemini-proxy-HiGh", wantProvider: "gemini-proxy", wantModel: "Vendor/Flash-high"},
+		{name: "effort case", input: "Team-HiGh", wantProvider: "Team", wantModel: "gemini-4-carbon-high"},
+		{name: "profile name case", input: "team-high", wantErr: true},
+		{name: "exact profile beats effort", input: "Team-high", wantProvider: "Team-high"},
+		{name: "implicit profile model", input: "Team-high-low", wantProvider: "Team-high", wantModel: config.DefaultProviderModel("gemini") + "-low"},
+		{name: "unsupported Gemini profile effort", input: "Team-xhigh", wantErr: true},
+		{name: "literal model case", input: "Team:gemini-4-carbon-XHIGH", wantProvider: "Team", wantModel: "gemini-4-carbon-XHIGH"},
+		{name: "only one shorthand", input: "Team-low:literal", wantErr: true},
+
 		{name: "invalid provider", input: "unknown:model", wantErr: true},
 	}
 

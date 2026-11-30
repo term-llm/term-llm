@@ -5,6 +5,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/llm/providers/gemini"
 	"github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
 )
 
@@ -93,6 +94,11 @@ func isModelOrEffortVariantForConfig(cfg *config.Config, provider, selected, bas
 				if entry.ID == base || entry.DisplayName() == base {
 					return configuredEffortVariant(cfg, provider, selected, base)
 				}
+			}
+			if config.InferProviderType(provider, pc.Type) == config.ProviderTypeGemini {
+				// Unknown Gemini IDs are literals, not families of portable efforts.
+				parsed, effort := gemini.BaseModelAndEffort(selected)
+				return effort != "" && parsed == base
 			}
 		}
 	}

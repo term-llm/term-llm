@@ -8,6 +8,10 @@ import (
 // ModelIDsForConfiguredProvider gives offline pickers the route-specific list
 // rather than unscoped type defaults for delegated OAuth providers.
 func ModelIDsForConfiguredProvider(cfg *config.Config, provider string) []string {
+	pc := providerConfigForCompletion(provider, false, cfg)
+	if config.InferProviderType(provider, pc.Type) == config.ProviderTypeGemini {
+		return geminiDiscoveryIDs(cfg, provider, pc)
+	}
 	if catalog, _, delegated := DelegatedModelCatalog(cfg, provider); delegated {
 		if explicit, ok := configuredCompletionModels(cfg, provider, false, cfg.Providers[provider]); ok {
 			return explicit
@@ -29,6 +33,9 @@ func discoveryEffortSplitter(cfg *config.Config, provider string) func(string) (
 
 func cachedCompletionCandidates(provider string, isImage bool, pc config.ProviderConfig, cfg *config.Config, getModelIDs func(string) []string) []string {
 	if !isImage {
+		if config.InferProviderType(provider, pc.Type) == config.ProviderTypeGemini {
+			return geminiDiscoveryIDs(cfg, provider, pc)
+		}
 		if models, _, delegated := DelegatedModelCatalog(cfg, provider); delegated {
 			return delegatedModelIDs(models, pc.Model)
 		}

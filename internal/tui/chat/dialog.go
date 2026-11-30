@@ -33,15 +33,16 @@ const (
 
 // DialogModel handles modal dialogs
 type DialogModel struct {
-	dialogType DialogType
-	items      []DialogItem
-	filtered   []DialogItem
-	cursor     int
-	query      string
-	title      string
-	width      int
-	height     int
-	styles     *ui.Styles
+	pickerGeneration uint64
+	dialogType       DialogType
+	items            []DialogItem
+	filtered         []DialogItem
+	cursor           int
+	query            string
+	title            string
+	width            int
+	height           int
+	styles           *ui.Styles
 
 	// Directory approval specific
 	dirApprovalPath    string

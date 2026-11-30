@@ -147,6 +147,10 @@ func (m *Model) dispatchFeatureUpdate(message tea.Msg, cmds *[]tea.Cmd) (tea.Mod
 	case shareDoneMsg:
 		return handledUpdate(m.handleShareDone(msg))
 
+	case geminiPickerRefreshedMsg:
+		m.updateModelPicker(msg)
+		return m, nil, true
+
 	case chatGPTModelsLoadedMsg:
 		return handledUpdate(m.applyChatGPTModelsLoaded(msg))
 

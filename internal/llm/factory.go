@@ -2,6 +2,7 @@ package llm
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -49,22 +50,13 @@ func ParseProviderModel(s string, cfg *config.Config) (string, string, error) {
 		model = strings.TrimSpace(parts[1])
 	}
 
-	// Allow hidden debug provider (not in built-in list)
-	if provider == "debug" {
+	// Exact names take precedence over effort profiles (e.g. claude-bin).
+	if _, builtin := config.BuiltinProvider(provider); builtin || provider == "debug" {
 		return provider, model, nil
 	}
-
-	// Check if provider is configured or is a built-in type
 	if cfg != nil {
 		if _, ok := cfg.Providers[provider]; ok {
 			return provider, model, nil
-		}
-		// Exact built-in names win over effort-prefix interpretation. This avoids
-		// a configured provider such as "claude" shadowing "claude-bin".
-		for _, name := range config.GetBuiltInProviderNames() {
-			if provider == name {
-				return provider, model, nil
-			}
 		}
 		if len(parts) == 1 {
 			if baseProvider, baseModel, effort, configured, supported := parseConfiguredProviderEffort(provider, cfg); configured {
@@ -73,67 +65,51 @@ func ParseProviderModel(s string, cfg *config.Config) (string, string, error) {
 				}
 				return baseProvider, baseModel + "-" + effort, nil
 			}
-			baseProvider, effort := opencompat.ParseModelEffort(provider)
-			if effort != "" {
-				if providerCfg, ok := cfg.Providers[baseProvider]; ok {
-					baseModel, _ := opencompat.ParseModelEffort(strings.TrimSpace(providerCfg.Model))
-					if baseModel == "" {
-						return "", "", fmt.Errorf("provider %q has no configured model for effort suffix %q", baseProvider, effort)
+			// Profiles without declared capabilities retain the standard effort suffixes.
+			if i := strings.LastIndexByte(provider, '-'); i >= 0 {
+				name := provider[:i]
+				_, effort := opencompat.ParseModelEffort(strings.ToLower(provider[i:]))
+				if pc, ok := cfg.Providers[name]; ok && effort != "" {
+					base, _ := opencompat.ParseModelEffort(strings.TrimSpace(pc.Model))
+					if base == "" {
+						return "", "", fmt.Errorf("provider %q has no configured model for effort suffix %q", name, effort)
 					}
-					return baseProvider, baseModel + "-" + effort, nil
+					return name, base + "-" + effort, nil
 				}
 			}
-		}
-	}
-
-	// Also accept built-in provider type names
-	for _, name := range config.GetBuiltInProviderNames() {
-		if provider == name {
-			return provider, model, nil
 		}
 	}
 
 	return "", "", fmt.Errorf("unknown provider: %s", provider)
 }
 
-// parseConfiguredProviderEffort resolves an effort-suffixed configured provider
-// name using the selected model's explicit capability metadata. The configured
-// result distinguishes an unsupported declared suffix from an unrelated name so
-// callers can reject hidden aliases instead of falling back to global defaults.
+// parseConfiguredProviderEffort selects the longest exact provider prefix before
+// interpreting its suffix; a shorter profile's capabilities are irrelevant.
 func parseConfiguredProviderEffort(value string, cfg *config.Config) (provider, model, effort string, configured, supported bool) {
 	if cfg == nil {
-		return "", "", "", false, false
+		return
 	}
-	var providerNames []string
 	for name := range cfg.Providers {
-		if strings.HasPrefix(value, name+"-") {
-			providerNames = append(providerNames, name)
+		if len(name) > len(provider) && strings.HasPrefix(value, name+"-") {
+			provider = name
 		}
 	}
-	// Prefer the longest configured provider name when names share a prefix.
-	sort.Slice(providerNames, func(i, j int) bool { return len(providerNames[i]) > len(providerNames[j]) })
-	for _, name := range providerNames {
-		pc := cfg.Providers[name]
-		entry, ok := config.ModelConfigForProviderModel(cfg, name, pc.Model)
-		if !ok || len(entry.ReasoningEfforts) == 0 {
-			continue
-		}
-		candidateEffort := strings.TrimPrefix(value, name+"-")
-		baseModel := strings.TrimSpace(pc.Model)
-		for _, declared := range entry.ReasoningEfforts {
-			declared = strings.ToLower(strings.TrimSpace(declared))
-			if declared == "" {
-				continue
-			}
-			if strings.EqualFold(candidateEffort, declared) {
-				baseModel = trimDeclaredModelEffort(baseModel, entry)
-				if baseModel == "" {
-					return name, "", declared, true, false
-				}
-				return name, baseModel, declared, true, true
-			}
-		}
-		return name, baseModel, candidateEffort, true, false
+	if provider == "" {
+		return
+	}
+	pc := cfg.Providers[provider]
+	model = strings.TrimSpace(pc.Model)
+	effort = strings.ToLower(value[len(provider)+1:])
+	if entry, ok := config.ModelConfigForProviderModel(cfg, provider, model); ok && len(entry.ReasoningEfforts) > 0 {
+		model = trimDeclaredModelEffort(model, entry)
+		supported = effort != "" && model != "" && slices.ContainsFunc(entry.ReasoningEfforts, func(declared string) bool {
+			return strings.EqualFold(strings.TrimSpace(declared), effort)
+		})
+		return provider, model, effort, true, supported
+	}
+	if config.InferProviderType(provider, pc.Type) == config.ProviderTypeGemini {
+		base, levels := geminiProfileEfforts(cfg, provider, model)
+		return provider, base, effort, true, slices.Contains(levels, effort)
 	}
 	return "", "", "", false, false
 }

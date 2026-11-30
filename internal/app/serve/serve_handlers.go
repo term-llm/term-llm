@@ -29,6 +29,7 @@ import (
 	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
 	"github.com/term-llm/term-llm/internal/app/serve/authorship"
 	"github.com/term-llm/term-llm/internal/app/serve/browserauth"
+	"github.com/term-llm/term-llm/internal/app/serve/modelcatalog"
 	"github.com/term-llm/term-llm/internal/app/serve/servepath"
 	"github.com/term-llm/term-llm/internal/app/serve/uiasset"
 	"github.com/term-llm/term-llm/internal/app/serve/webagents"
@@ -2546,56 +2547,7 @@ func (s *serveServer) handleModels(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
-	models = llm.DiscoveryModelCatalog(s.cfgRef, effectiveName, models)
-
-	items := make([]map[string]any, 0, len(models))
-	for _, m := range models {
-		id := m.ID
-		item := map[string]any{
-			"id":      m.ID,
-			"object":  "model",
-			"created": m.Created,
-			"owned_by": func() string {
-				if m.OwnedBy != "" {
-					return m.OwnedBy
-				}
-				return "term-llm"
-			}(),
-		}
-		if modelConfig, ok := config.ModelConfigForProviderModel(s.cfgRef, effectiveName, m.ID); ok {
-			if alias := strings.TrimSpace(modelConfig.Alias); alias != "" {
-				item["display_name"] = alias
-			}
-		}
-		if m.InputLimit > 0 {
-			item["input_limit"] = m.InputLimit
-		}
-		if m.InputPrice > 0 || m.OutputPrice > 0 {
-			item["input_price"] = m.InputPrice
-			item["output_price"] = m.OutputPrice
-		}
-		if len(m.ReasoningEfforts) > 0 {
-			item["reasoning_efforts"] = m.ReasoningEfforts
-		}
-		if m.DefaultReasoningEffort != "" {
-			item["default_reasoning_effort"] = m.DefaultReasoningEffort
-		}
-		item["alias"] = llm.IsMovingModelAlias(s.cfgRef, effectiveName, id)
-		if len(m.ServiceTiers) > 0 {
-			item["service_tiers"] = append([]core.ModelServiceTier(nil), m.ServiceTiers...)
-		}
-		if len(m.AdditionalSpeedTiers) > 0 {
-			item["additional_speed_tiers"] = append([]string(nil), m.AdditionalSpeedTiers...)
-		}
-		reasoningModes := m.ReasoningModes
-		if len(reasoningModes) == 0 && llm.SupportsReasoningMode(effectiveName, id) {
-			reasoningModes = []string{"standard", "pro"}
-		}
-		if len(reasoningModes) > 0 {
-			item["reasoning_modes"] = reasoningModes
-		}
-		items = append(items, item)
-	}
+	items := modelcatalog.Rows(s.cfgRef, effectiveName, models)
 
 	writeJSONConditional(w, r, http.StatusOK, map[string]any{
 		"object": "list",

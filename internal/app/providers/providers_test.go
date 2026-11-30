@@ -9,6 +9,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
+	"github.com/term-llm/term-llm/internal/llm/core"
 )
 
 func TestWriteProvidersText_SplitsConfiguredFromSetupHints(t *testing.T) {
@@ -150,4 +151,23 @@ func TestOptionsDefaultsAreZero(t *testing.T) {
 	if (Options{}) != (Options{}) || (Options{}).stdout() != os.Stdout {
 		t.Fatal("zero Options must default to stdout with all filters off")
 	}
+}
+
+func TestGeminiAliasPickerUsesCachedModels(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	pc := config.ProviderConfig{Type: config.ProviderTypeGemini, APIKey: "fixture", BaseURL: "https://gemini.invalid/custom", Model: "pin"}
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"work": pc}}
+	_, key, err := llm.GeminiDiscoveryScope(pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := llm.WriteGeminiCatalog(key, []core.ModelInfo{{ID: "from-gateway"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range BuildListWith(cfg, nil) {
+		if p.Name == "work" && slices.Equal(p.Models, []string{"pin", "from-gateway"}) {
+			return
+		}
+	}
+	t.Fatal("custom Gemini catalog missing from provider picker")
 }

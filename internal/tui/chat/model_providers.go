@@ -1,6 +1,7 @@
 package chat
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -14,10 +15,7 @@ type ProviderInfo = llm.ProviderInfo
 // replace it to avoid depending on the developer's machine.
 var providerHasLocalCredentials = llm.DefaultProviderCredentials.Has
 
-// GetAvailableProviders returns configured providers with their models in
-// consistent order: the same set the web UI picker and `term-llm providers`
-// treat as configured under provider_discovery (see
-// config.ProviderConfiguredVia).
+// GetAvailableProviders returns the same configured providers as the web picker.
 func GetAvailableProviders(cfg *config.Config) []ProviderInfo {
 	return llm.AvailableProviders(cfg, providerHasLocalCredentials)
 }
@@ -27,4 +25,42 @@ func cachedOAuthPickerModels(cfg *config.Config, provider string) ([]core.ModelI
 		return models, fresh, nil
 	}
 	return responsesproviders.CachedChatGPTModels()
+}
+
+type geminiPickerRefreshedMsg struct {
+	recent     []string
+	generation uint64
+}
+
+func (m *Model) openModelPicker() tea.Cmd {
+	m.dialog.pickerGeneration++
+	history, _ := config.LoadModelHistory()
+	recent := config.ModelHistoryOrder(history)
+	m.dialog.ShowModelPicker(m.providerKey+":"+m.modelName, GetAvailableProviders(m.config), recent)
+	refresh := llm.GeminiPickerRefresh(m.config)
+	if refresh == nil {
+		return nil
+	}
+	msg := geminiPickerRefreshedMsg{recent: recent, generation: m.dialog.pickerGeneration}
+	parent := m.rootContext()
+	return func() tea.Msg {
+		refresh(parent)
+		return msg
+	}
+}
+
+func (m *Model) updateModelPicker(msg geminiPickerRefreshedMsg) {
+	d := m.dialog
+	if d.Type() != DialogModelPicker || msg.generation != d.pickerGeneration {
+		return
+	}
+	query, selected := d.query, d.Selected()
+	d.ShowModelPicker(m.providerKey+":"+m.modelName, GetAvailableProviders(m.config), msg.recent)
+	d.SetQuery(query)
+	for i, row := range d.filtered {
+		if selected != nil && row.ID == selected.ID {
+			d.cursor = i
+			break
+		}
+	}
 }

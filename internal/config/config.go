@@ -1648,6 +1648,7 @@ func (c *Config) GetActiveProviderConfig() *ProviderConfig {
 
 // needsLazyResolve checks if a value requires expensive resolution (1Password, files, commands, SRV)
 func needsLazyResolve(value string) bool {
+	value = strings.TrimSpace(value) // match ResolveValue before deciding whether resolution is safe
 	return strings.HasPrefix(value, "op://") ||
 		strings.HasPrefix(value, "srv://") ||
 		strings.HasPrefix(value, "file://") ||

@@ -9,12 +9,34 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/app/runtime"
+	"github.com/term-llm/term-llm/internal/app/serve/modelcatalog"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
 )
 
 func (s *serveServer) listModels(ctx context.Context, queryProvider string, fallback bool) ([]core.ModelInfo, string, error) {
+	if queryProvider == "" {
+		queryProvider = s.cfgRef.DefaultProvider
+	}
+	if catalog, ok := modelcatalog.ResolveGemini(s.cfgRef, queryProvider); ok {
+		if err := llm.ProviderUnavailableError(s.cfgRef, queryProvider); err != nil {
+			return nil, "", err
+		}
+		if s.cfgRef.ProviderProxyUnavailable(queryProvider) {
+			return nil, "", errors.New("Gemini proxy route unavailable")
+		}
+		select {
+		case <-s.shutdownCh:
+			return nil, "", context.Canceled
+		default:
+		}
+		models := s.listGeminiModels(ctx, queryProvider, catalog)
+		if fallback && len(models) == 0 {
+			models = llm.LocalDiscoveryModels(s.cfgRef, queryProvider)
+		}
+		return models, queryProvider, nil
+	}
 	provider, effectiveName, err := s.getModelsProvider(queryProvider)
 	if err != nil {
 		return nil, "", err
@@ -59,23 +81,36 @@ func (s *serveServer) listModels(ctx context.Context, queryProvider string, fall
 	return models, effectiveName, nil
 }
 
-const serveModelsCacheTTL = 15 * time.Minute
-
-type serveModelsCacheEntry struct {
-	models    []core.ModelInfo
-	expiresAt time.Time
+// listGeminiModels returns authoritative local rows or the scope's live rows.
+// Unlike the generic cache, an expired success is kept as a fallback during an
+// outage. Entries are replaced wholesale, never mutated in place.
+func (s *serveServer) listGeminiModels(ctx context.Context, name string, catalog modelcatalog.Gemini) []core.ModelInfo {
+	if catalog.Key == "" {
+		return catalog.Local
+	}
+	s.modelsMu.Lock()
+	rows, fresh := s.modelsCache.Snapshot(catalog.RowsKey(), time.Now())
+	s.modelsMu.Unlock()
+	if !fresh {
+		listed, err := catalog.Refresh(ctx)
+		if err == nil {
+			s.setCachedModelsForProvider(catalog.RowsKey(), listed)
+			return listed
+		}
+		s.verboseLog("ListModels(%q) failed: %v", name, err)
+	}
+	return slices.Clone(rows)
 }
 
 func (s *serveServer) getCachedModelsForProvider(name string) []core.ModelInfo {
 	s.modelsMu.Lock()
 	defer s.modelsMu.Unlock()
 
-	if entry, ok := s.modelsCache[name]; ok {
-		if time.Now().Before(entry.expiresAt) {
-			return slices.Clone(entry.models)
-		}
-		delete(s.modelsCache, name)
+	if rows, fresh := s.modelsCache.Snapshot(name, time.Now()); fresh {
+		return slices.Clone(rows)
 	}
+	// Only scoped Gemini rows are retained for stale-on-error refreshes.
+	delete(s.modelsCache, name)
 	return nil
 }
 
@@ -92,13 +127,7 @@ func (s *serveServer) setCachedModelsForProvider(name string, models []core.Mode
 		return
 	default:
 	}
-	if s.modelsCache == nil {
-		s.modelsCache = make(map[string]serveModelsCacheEntry)
-	}
-	s.modelsCache[name] = serveModelsCacheEntry{
-		models:    slices.Clone(models),
-		expiresAt: time.Now().Add(serveModelsCacheTTL),
-	}
+	s.modelsCache.Store(name, models, time.Now())
 }
 
 func (s *serveServer) getModelsProvider(name string) (core.Provider, string, error) {
