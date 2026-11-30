@@ -210,3 +210,91 @@ func TestStagePromptPartsRejectsInvalidInputs(t *testing.T) {
 		t.Fatal("accepted empty mimeType")
 	}
 }
+
+func TestStagePromptPartsRestoresAfterAgyInvisibleUnicodeStripping(t *testing.T) {
+	home := t.TempDir()
+	pngB64 := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake-png"))
+	textBefore := "known \x1b[31mFAIL\x1b[0m \U0001f9d1\u200d\U0001f4bb \u200b\ufeff\x00 "
+	strippedBefore := "known [31mFAIL[0m \U0001f9d1\U0001f4bb  "
+	textAfter := "\nexplain this \x1b[32moutput\x1b[0m"
+	strippedAfter := "\nexplain this [32moutput[0m"
+	parts := []PromptPart{
+		{Text: textBefore},
+		{InlineData: &PromptInlineData{MIMEType: "image/png", Data: pngB64}},
+		{Text: textAfter},
+	}
+
+	fallback := textBefore + "[image]" + textAfter
+	if _, err := StagePromptParts(home, parts, fallback); err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(stagedPromptPartsPayload{Fallback: fallback, Parts: parts})
+	hash := fmt.Sprintf("%x", sha256.Sum256(encoded))
+	strippedWire := promptPartsEnvelope(hash, strippedBefore+"[image]"+strippedAfter)
+
+	t.Run("full unwrapped and wrapped with metadata", func(t *testing.T) {
+		metadata := "\n<ADDITIONAL_METADATA>\ntime=now\n</ADDITIONAL_METADATA>"
+		for _, wrapped := range []bool{false, true} {
+			input := strippedWire
+			wantFirst, wantLast := textBefore, textAfter
+			if wrapped {
+				input = userRequestOpen + strippedWire + userRequestClose + metadata
+				wantFirst = userRequestOpen + textBefore
+				wantLast = textAfter + userRequestClose + metadata
+			}
+			out, _, err := processGenerationRequestWithPrompts(promptBody(input), "", home, false, maxRequestBody)
+			if err != nil {
+				t.Fatalf("wrapped=%v full stripped multimodal prompt rejected: %v", wrapped, err)
+			}
+			got := decodePartsForUserTurn(t, out, 0)
+			if len(got) != 3 || got[0]["text"] != wantFirst || got[2]["text"] != wantLast {
+				t.Fatalf("wrapped=%v multimodal parts not restored losslessly: %#v", wrapped, got)
+			}
+			inline := got[1]["inlineData"].(map[string]any)
+			if inline["mimeType"] != "image/png" || inline["data"] != pngB64 {
+				t.Fatalf("wrapped=%v inlineData mismatch: %#v", wrapped, inline)
+			}
+		}
+	})
+
+	t.Run("truncated and mid-rune fallback after invisible stripping", func(t *testing.T) {
+		longFallback := textBefore + "🌍 " + strings.Repeat("shell \x1b[33mwarn\x1b[0m line\n", 100)
+		strippedLongFallback := strippedBefore + "🌍 " + strings.Repeat("shell [33mwarn[0m line\n", 100)
+		if _, err := StagePromptParts(home, parts, longFallback); err != nil {
+			t.Fatal(err)
+		}
+		longEncoded, _ := json.Marshal(stagedPromptPartsPayload{Fallback: longFallback, Parts: parts})
+		longHash := fmt.Sprintf("%x", sha256.Sum256(longEncoded))
+		stripped := userRequestOpen + promptPartsEnvelope(longHash, strippedLongFallback) + userRequestClose
+		globe := strings.Index(stripped, "🌍")
+		for _, cutIdx := range []int{globe + 2, 180} {
+			truncated := strings.ToValidUTF8(stripped[:cutIdx], "\ufffd") + "\n<truncated 2500 bytes>"
+			out, _, err := processGenerationRequestWithPrompts(promptBody(truncated), "", home, false, maxRequestBody)
+			if err != nil {
+				t.Fatalf("cutIdx=%d truncated stripped multimodal prompt rejected: %v", cutIdx, err)
+			}
+			got := decodePartsForUserTurn(t, out, 0)
+			if len(got) != 3 || got[0]["text"] != userRequestOpen+textBefore || got[2]["text"] != textAfter+userRequestClose {
+				t.Fatalf("cutIdx=%d truncated multimodal parts not restored: %#v", cutIdx, got)
+			}
+			inline := got[1]["inlineData"].(map[string]any)
+			if inline["mimeType"] != "image/png" || inline["data"] != pngB64 {
+				t.Fatalf("cutIdx=%d inlineData mismatch: %#v", cutIdx, inline)
+			}
+		}
+	})
+
+	t.Run("rejects tampered stripped fallback", func(t *testing.T) {
+		stripped := userRequestOpen + strippedWire + userRequestClose
+		for name, bad := range map[string]string{
+			"mutated full":      strings.Replace(stripped, "known", "WRONG", 1),
+			"mutated truncated": strings.Replace(stripped[:120], "known", "WRONG", 1) + "\n<truncated 50 bytes>",
+		} {
+			t.Run(name, func(t *testing.T) {
+				if _, _, err := processGenerationRequestWithPrompts(promptBody(bad), "", home, false, maxRequestBody); err == nil {
+					t.Fatalf("case %q unexpectedly accepted", name)
+				}
+			})
+		}
+	})
+}

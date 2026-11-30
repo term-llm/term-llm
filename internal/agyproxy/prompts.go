@@ -17,11 +17,13 @@ const (
 )
 
 // StagePrompt persists a UTF-8 user prompt in the private agy home and returns
-// its transport envelope. The proxy removes the envelope and restores even
-// truncated copies from this content-addressed store on every generation,
-// including native resumes. Files must persist for the lifetime of the home.
-// Prompts above 128 MiB are rejected; the forwarded JSON request has its own
-// 128 MiB limit, so JSON escaping and history can impose a lower effective limit.
+// its transport envelope. The proxy removes the envelope and restores the exact
+// staged bytes — including truncated copies and runes agy strips from user text
+// such as ANSI ESC or invisible Unicode — from this content-addressed store on
+// every generation, including native resumes. Files must persist for the lifetime
+// of the home. Prompts above 128 MiB are rejected; the forwarded JSON request has
+// its own 128 MiB limit, so JSON escaping and history can impose a lower
+// effective limit.
 func StagePrompt(home, prompt string) (string, error) {
 	if len(prompt) > maxPromptSize {
 		return "", errors.New("stage agy prompt: prompt exceeds 128 MiB limit")

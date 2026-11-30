@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -21,8 +22,12 @@ var (
 	promptTruncation = regexp.MustCompile(`\n<truncated ([0-9]+) bytes>\z`)
 )
 
+func promptEnvelopeOpen(hash string) string {
+	return `<term_llm_prompt sha256="` + hash + `">` + "\n"
+}
+
 func promptEnvelope(hash, prompt string) string {
-	return `<term_llm_prompt sha256="` + hash + `">` + "\n" + prompt + promptClose
+	return promptEnvelopeOpen(hash) + prompt + promptClose
 }
 
 // expandStagedPrompts scans every historical user turn on every generation.
@@ -118,37 +123,132 @@ func expandStagedPromptText(text, home string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	wire := promptEnvelope(match[1], original)
-	if strings.HasPrefix(payload, wire) {
-		tail := payload[len(wire):]
-		if prefix == "" && tail == "" {
-			return original, true, nil
-		}
-		if prefix != "" && validPromptMetadataTail(tail) {
-			return prefix + original + tail, true, nil
-		}
-		// A cut may land just after the intact envelope but before the
-		// USER_REQUEST closing tag; authenticate that prefix below too.
+	env := stagedEnvelope{
+		openTag:  promptEnvelopeOpen(match[1]),
+		closeTag: promptClose,
+		body:     original,
+		label:    "staged prompt",
+	}
+	tail, err := env.authenticate(prefix, payload)
+	if err != nil {
+		return "", false, err
+	}
+	return prefix + original + tail, true, nil
+}
+
+type stagedEnvelope struct {
+	openTag, closeTag, body, label string
+}
+
+// authenticate checks payload (after an optional USER_REQUEST opening tag)
+// against the staged envelope, allowing agy's exact RemoveInvisibleUnicode
+// projection before any truncation cut. The truncation byte count is checked
+// for positivity only (not reconciled against omitted bytes). It returns the
+// validated tail shape to reattach when restoring the exact staged content.
+func (e stagedEnvelope) authenticate(prefix, payload string) (string, error) {
+	if tail, ok := e.matchFull(prefix, payload, e.body); ok {
+		return tail, nil
 	}
 	cut := promptTruncation.FindStringSubmatchIndex(payload)
 	if cut == nil {
-		return "", false, errors.New("staged prompt payload does not match staged file")
+		if clean := stripAgyInvisible(e.body); len(clean) < len(e.body) {
+			if tail, ok := e.matchFull(prefix, payload, clean); ok {
+				return tail, nil
+			}
+		}
+		return "", fmt.Errorf("%s payload does not match staged file", e.label)
 	}
 	omitted, err := strconv.ParseUint(payload[cut[2]:cut[3]], 10, 64)
 	if err != nil || omitted == 0 {
-		return "", false, errors.New("invalid staged prompt truncation count")
+		return "", fmt.Errorf("invalid %s truncation count", e.label)
 	}
-	expected := wire
-	if prefix != "" {
-		expected += userRequestClose
+	captured, wrapped := payload[:cut[0]], prefix != ""
+	// promptPrefixMatches inspects at most len(captured) bytes plus one full
+	// rune (utf8.UTFMax) after a stripped trailing U+FFFD, so bounding the
+	// projected output avoids allocating multi-MiB wire copies.
+	limit := len(captured) + utf8.UTFMax
+	if !promptPrefixMatches(e.boundedPrefix(wrapped, limit, false), captured) &&
+		!promptPrefixMatches(e.boundedPrefix(wrapped, limit, true), captured) {
+		return "", fmt.Errorf("truncated %s prefix does not match staged file", e.label)
 	}
-	if !promptPrefixMatches(expected, payload[:cut[0]]) {
-		return "", false, errors.New("truncated staged prompt prefix does not match staged file")
+	if wrapped {
+		return userRequestClose, nil
 	}
-	if prefix != "" {
-		return prefix + original + userRequestClose, true, nil
+	return "", nil
+}
+
+func (e stagedEnvelope) matchFull(prefix, payload, body string) (string, bool) {
+	rest, ok := strings.CutPrefix(payload, e.openTag)
+	if !ok {
+		return "", false
 	}
-	return original, true, nil
+	rest, ok = strings.CutPrefix(rest, body)
+	if !ok {
+		return "", false
+	}
+	tail, ok := strings.CutPrefix(rest, e.closeTag)
+	if !ok {
+		return "", false
+	}
+	if prefix == "" && tail == "" {
+		return "", true
+	}
+	if prefix != "" && validPromptMetadataTail(tail) {
+		return tail, true
+	}
+	// A cut may land just after the intact envelope but before the
+	// USER_REQUEST closing tag; let truncation verification handle it.
+	return "", false
+}
+
+// boundedPrefix builds the expected envelope prefix up to limit bytes (or up to
+// limit+utf8.UTFMax-1 when a multi-byte rune straddles limit during stripping).
+func (e stagedEnvelope) boundedPrefix(wrapped bool, limit int, strip bool) string {
+	var b strings.Builder
+	maxWire := len(e.openTag) + len(e.body) + len(e.closeTag) + len(userRequestClose)
+	b.Grow(min(limit, maxWire) + utf8.UTFMax - 1)
+	write := func(s string) {
+		if rem := limit - b.Len(); rem > 0 {
+			b.WriteString(s[:min(len(s), rem)])
+		}
+	}
+	write(e.openTag)
+	if strip {
+		for _, r := range e.body {
+			if b.Len() >= limit {
+				break
+			}
+			if agyKeepsUserRune(r) {
+				b.WriteRune(r)
+			}
+		}
+	} else {
+		write(e.body)
+	}
+	write(e.closeTag)
+	if wrapped {
+		write(userRequestClose)
+	}
+	return b.String()
+}
+
+func stripAgyInvisible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if agyKeepsUserRune(r) {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+// agyKeepsUserRune matches agy 1.5.20's user-message filter
+// (utils.RemoveInvisibleUnicode / serializers.removeInvisibleUnicode), which
+// runs over the wrapped user message before truncation and keeps only runes
+// satisfying unicode.IsGraphic || unicode.IsSpace. Note that this uses the
+// host Go toolchain's Unicode tables; mismatches across Unicode versions fail
+// closed rather than permitting arbitrary deletions.
+func agyKeepsUserRune(r rune) bool {
+	return unicode.IsGraphic(r) || unicode.IsSpace(r)
 }
 
 // validPromptMetadataTail permits only agy's known metadata blocks after the

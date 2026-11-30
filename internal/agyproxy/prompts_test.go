@@ -349,3 +349,161 @@ func TestPromptRejectsAppendedUserContext(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptRestorationAfterAgyInvisibleUnicodeStripping(t *testing.T) {
+	// Literal agy 1.5.20 wire fixture (no shared predicate with production):
+	// agy's RemoveInvisibleUnicode keeps unicode.IsGraphic || unicode.IsSpace
+	// and drops ASCII non-space controls, Cf format characters, PUA (e.g. Nerd
+	// Font U+E0B0), and Unicode tag characters (U+E0067).
+	literalOriginal := "known\t\r\n" +
+		"\u0085\u00a0\u2028\u2029\ufffd❤️" +
+		"\x1b[31mFAIL\x1b[0m" +
+		"\x00\x07\x08\x7f" +
+		"\u00ad\u200b\U0001f9d1\u200d\U0001f4bb\u202e\ufeff\ue0b0\U000e0067" +
+		" 用户 🌍\n"
+	literalStripped := "known\t\r\n" +
+		"\u0085\u00a0\u2028\u2029\ufffd❤️" +
+		"[31mFAIL[0m" +
+		"\U0001f9d1\U0001f4bb" +
+		" 用户 🌍\n"
+	literalHash := fmt.Sprintf("%x", sha256.Sum256([]byte(literalOriginal)))
+	literalStrippedWire := promptEnvelope(literalHash, literalStripped)
+
+	t.Run("literal agy 1.5.20 wire fixture full unwrapped and wrapped with metadata", func(t *testing.T) {
+		home := t.TempDir()
+		stageTestPrompt(t, home, literalOriginal)
+		metadata := "\n<ADDITIONAL_METADATA>\nThe current local time is: now\n</ADDITIONAL_METADATA>"
+		for _, wrapped := range []bool{false, true} {
+			input, want := literalStrippedWire, literalOriginal
+			if wrapped {
+				input = userRequestOpen + literalStrippedWire + userRequestClose + metadata
+				want = userRequestOpen + literalOriginal + userRequestClose + metadata
+			}
+			out, _, err := processGenerationRequestWithPrompts(promptBody(input), "", home, false, maxRequestBody)
+			if err != nil {
+				t.Fatalf("wrapped=%v: %v", wrapped, err)
+			}
+			if got := promptTexts(t, out)[0]; got != want {
+				t.Fatalf("wrapped=%v: exact original not restored: got %q want %q", wrapped, got, want)
+			}
+		}
+	})
+
+	t.Run("all-invisible prompt", func(t *testing.T) {
+		home := t.TempDir()
+		original := "\x1b\x00\u200b\u200d\ufeff"
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(original)))
+		stageTestPrompt(t, home, original)
+		input := userRequestOpen + promptEnvelope(hash, "") + userRequestClose
+		out, _, err := processGenerationRequestWithPrompts(promptBody(input), "", home, false, maxRequestBody)
+		if err != nil {
+			t.Fatalf("all-invisible prompt rejected: %v", err)
+		}
+		if got := promptTexts(t, out)[0]; got != userRequestOpen+original+userRequestClose {
+			t.Fatalf("got %q want %q", got, userRequestOpen+original+userRequestClose)
+		}
+	})
+
+	t.Run("truncated after invisible stripping", func(t *testing.T) {
+		home := t.TempDir()
+		original := literalOriginal + strings.Repeat("vitest \x1b[32mok\x1b[0m line\n", 10000) + "TAIL INSTRUCTION"
+		strippedOriginal := literalStripped + strings.Repeat("vitest [32mok[0m line\n", 10000) + "TAIL INSTRUCTION"
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(original)))
+		stageTestPrompt(t, home, original)
+		strippedWire := promptEnvelope(hash, strippedOriginal)
+		for _, wrapped := range []bool{false, true} {
+			stripped, want := strippedWire, original
+			if wrapped {
+				stripped = userRequestOpen + strippedWire + userRequestClose
+				want = userRequestOpen + original + userRequestClose
+			}
+			cut := stripped[:192000] + "\n<truncated 123456 bytes>"
+			out, _, err := processGenerationRequestWithPrompts(promptBody(cut), "", home, false, maxRequestBody)
+			if err != nil {
+				t.Fatalf("wrapped=%v truncated: %v", wrapped, err)
+			}
+			if got := promptTexts(t, out)[0]; got != want {
+				t.Fatalf("wrapped=%v truncated: restored length=%d want=%d", wrapped, len(got), len(want))
+			}
+		}
+	})
+
+	t.Run("exhaustive byte cuts after invisible stripping", func(t *testing.T) {
+		home := t.TempDir()
+		original := "ASCII \x1b[31m用户 \U0001f9d1\u200d\U0001f4bb 🌍 \ufffd\ufffd🌍\x1b[0m tail"
+		strippedOriginal := "ASCII [31m用户 \U0001f9d1\U0001f4bb 🌍 \ufffd\ufffd🌍[0m tail"
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(original)))
+		stageTestPrompt(t, home, original)
+		strippedWire := promptEnvelope(hash, strippedOriginal)
+		for _, wrapped := range []bool{false, true} {
+			text, want := strippedWire, original
+			if wrapped {
+				text, want = userRequestOpen+strippedWire+userRequestClose, userRequestOpen+original+userRequestClose
+			}
+			for cut := strings.Index(text, "ASCII"); cut < len(text); cut++ {
+				for _, captured := range []string{text[:cut], strings.ToValidUTF8(text[:cut], "\ufffd")} {
+					out, _, err := processGenerationRequestWithPrompts(promptBody(captured+"\n<truncated 12345 bytes>"), "", home, false, maxRequestBody)
+					if err != nil {
+						t.Fatalf("wrapped=%v cut=%d: %v", wrapped, cut, err)
+					}
+					if promptTexts(t, out)[0] != want {
+						t.Fatalf("wrapped=%v cut=%d: prompt changed", wrapped, cut)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("mixed raw and stripped history forwarded through Server.forward", func(t *testing.T) {
+		home := t.TempDir()
+		rawOrig := "unstripped follow-up \x1b[32mok\x1b[0m \U0001f9d1\u200d\U0001f4bb"
+		rawWire := stageTestPrompt(t, home, rawOrig)
+		stageTestPrompt(t, home, literalOriginal)
+		body := promptBody(
+			userRequestOpen+literalStrippedWire+userRequestClose,
+			userRequestOpen+rawWire+userRequestClose,
+		)
+		transport := &http.Transport{}
+		t.Cleanup(transport.CloseIdleConnections)
+		called := false
+		transport.RegisterProtocol("https", roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			called = true
+			out, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := promptTexts(t, out)
+			if got[0] != userRequestOpen+literalOriginal+userRequestClose || got[1] != userRequestOpen+rawOrig+userRequestClose {
+				t.Fatalf("mixed history mismatch: %#v", got)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("ok"))}, nil
+		}))
+		server := &Server{transport: transport, promptRoot: home}
+		rec := httptest.NewRecorder()
+		server.forward(rec, httptest.NewRequest(http.MethodPost, "https://"+CloudCodeHost+generationPath, bytes.NewReader(body)))
+		if !called || rec.Code != http.StatusOK {
+			t.Fatalf("called=%v code=%d body=%s", called, rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("still rejects tampering and partial stripping", func(t *testing.T) {
+		home := t.TempDir()
+		wire := stageTestPrompt(t, home, literalOriginal)
+		stripped := userRequestOpen + literalStrippedWire + userRequestClose
+		cases := map[string]string{
+			"mutated full":         strings.Replace(stripped, "known", "WRONG", 1),
+			"mutated truncated":    strings.Replace(stripped[:140], "known", "WRONG", 1) + "\n<truncated 50 bytes>",
+			"dropped graphic char": strings.Replace(stripped, "FAIL", "FAL", 1),
+			"unverified suffix":    stripped + "\nextra user instructions",
+			"partial strip":        strings.Replace(userRequestOpen+wire+userRequestClose, "\x1b[31m", "[31m", 1),
+			"bogus truncation":     stripped + "\n<truncated 1 bytes>",
+		}
+		for name, text := range cases {
+			t.Run(name, func(t *testing.T) {
+				if _, _, err := processGenerationRequestWithPrompts(promptBody(text), "", home, false, maxRequestBody); err == nil {
+					t.Fatalf("case %q unexpectedly accepted", name)
+				}
+			})
+		}
+	})
+}

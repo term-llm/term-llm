@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -39,8 +38,12 @@ type stagedPromptPartsPayload struct {
 	Parts    []PromptPart `json:"parts"`
 }
 
+func promptPartsEnvelopeOpen(hash string) string {
+	return `<term_llm_prompt_parts sha256="` + hash + `">` + "\n"
+}
+
 func promptPartsEnvelope(hash, fallback string) string {
-	return `<term_llm_prompt_parts sha256="` + hash + `">` + "\n" + fallback + promptPartsClose
+	return promptPartsEnvelopeOpen(hash) + fallback + promptPartsClose
 }
 
 // StagePromptParts persists an ordered multimodal user prompt (text and inline
@@ -179,36 +182,15 @@ func expandStagedPromptParts(text, home string) ([]any, int, bool, error) {
 	if err != nil {
 		return nil, 0, false, err
 	}
-	wire := promptPartsEnvelope(match[1], staged.Fallback)
-	if strings.HasPrefix(body, wire) {
-		tail := body[len(wire):]
-		if prefix == "" && tail == "" {
-			parts, size := buildExpandedGeminiParts("", staged.Parts, "")
-			return parts, size, true, nil
-		}
-		if prefix != "" && validPromptMetadataTail(tail) {
-			parts, size := buildExpandedGeminiParts(prefix, staged.Parts, tail)
-			return parts, size, true, nil
-		}
+	env := stagedEnvelope{
+		openTag:  promptPartsEnvelopeOpen(match[1]),
+		closeTag: promptPartsClose,
+		body:     staged.Fallback,
+		label:    "staged prompt parts",
 	}
-	cut := promptTruncation.FindStringSubmatchIndex(body)
-	if cut == nil {
-		return nil, 0, false, errors.New("staged prompt parts payload does not match staged file")
-	}
-	omitted, err := strconv.ParseUint(body[cut[2]:cut[3]], 10, 64)
-	if err != nil || omitted == 0 {
-		return nil, 0, false, errors.New("invalid staged prompt parts truncation count")
-	}
-	expected := wire
-	if prefix != "" {
-		expected += userRequestClose
-	}
-	if !promptPrefixMatches(expected, body[:cut[0]]) {
-		return nil, 0, false, errors.New("truncated staged prompt parts prefix does not match staged file")
-	}
-	tail := ""
-	if prefix != "" {
-		tail = userRequestClose
+	tail, err := env.authenticate(prefix, body)
+	if err != nil {
+		return nil, 0, false, err
 	}
 	parts, size := buildExpandedGeminiParts(prefix, staged.Parts, tail)
 	return parts, size, true, nil

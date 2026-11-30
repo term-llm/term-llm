@@ -110,3 +110,26 @@ func BenchmarkGenerationArtifactPipeline(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkAuthenticateTruncatedStagedPrompt(b *testing.B) {
+	const targetBytes = 8 << 20
+	line := "vitest \x1b[31mFAIL\x1b[0m \U0001f9d1\u200d\U0001f4bb src/test.ts\n"
+	strippedLine := "vitest [31mFAIL[0m \U0001f9d1\U0001f4bb src/test.ts\n"
+	original := strings.Repeat(line, targetBytes/len(line))
+	hash := strings.Repeat("a", 64)
+	env := stagedEnvelope{
+		openTag:  promptEnvelopeOpen(hash),
+		closeTag: promptClose,
+		body:     original,
+		label:    "staged prompt",
+	}
+	stripped := env.openTag + strings.Repeat(strippedLine, (256<<10)/len(strippedLine))
+	payload := stripped[:192000] + "\n<truncated 8000000 bytes>"
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := env.authenticate(userRequestOpen, payload); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
