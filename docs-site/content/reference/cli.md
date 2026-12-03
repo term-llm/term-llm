@@ -1077,7 +1077,7 @@ List available models from a provider
 | Flag | Type | Description |
 |---|---|---|
 | `--json` | bool | Output as JSON |
-| `--provider, -p` | string | Provider to list models from (agy-bin, anthropic, chatgpt, claude-bin, copilot, cursor-bin, gemini, grok, grok-bin, nearai, obscurify, ollama, openai, openai_compatible, opencode-go, openrouter, sambanova, venice, vibe-bin, vllm, xai, zen) |
+| `--provider, -p` | string | Provider to list models from (agy-bin, anthropic, chatgpt, claude-bin, copilot, cursor-bin, gemini, grok, grok-bin, nearai, obscurify, ollama, openai, openai_compatible, opencode-go, openrouter, sambanova, trustedrouter, venice, vibe-bin, vllm, xai, zen) |
 | `--refresh` | bool | Force a fresh ChatGPT model catalog fetch (report fetch errors) |
 | `--stale` | bool | Use local Gemini discovery (configured, cached, or built-in IDs); do not query the models API |
 | `--type` | string | Venice media catalog: image, inpaint, video (uses image.venice credentials/root) |
