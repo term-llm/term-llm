@@ -309,6 +309,7 @@ const (
 	requestSessionIDHeader        = "X-Term-LLM-Session-ID"
 	legacyRequestSessionIDHeader  = "session_id"
 	requestDraftIDHeader          = "X-Term-LLM-Draft-ID"
+	requestReplaceHistoryHeader   = "X-Term-LLM-Replace-History"
 	requestPushSubscriptionHeader = "X-Term-LLM-Push-Subscription-ID"
 )
 

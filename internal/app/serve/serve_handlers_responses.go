@@ -48,6 +48,7 @@ type resolvedResponsesRequest struct {
 	previousDurable    bool
 	freshConversation  bool
 	durableRuntime     bool
+	protectHistory     bool
 	uiStream           bool
 	idempotencyKey     string
 	idempotencyScope   string
@@ -154,6 +155,7 @@ func (s *serveServer) handleResponses(w http.ResponseWriter, r *http.Request) {
 		previousDurable:    resolved.previousDurable,
 		freshConversation:  req.PreviousResponseID == "",
 		durableRuntime:     resolved.branched,
+		protectHistory:     resolved.protectHistory,
 		uiStream:           branchUsesFirstPartyUIStream(r, resolved.branched),
 		idempotencyKey:     admission.runIdempotencyKey,
 		idempotencyScope:   admission.draftID,
@@ -174,6 +176,7 @@ type resolvedResponsesSession struct {
 	previousResponseID string
 	previousDurable    bool
 	branched           bool
+	protectHistory     bool
 }
 
 func (s *serveServer) validateResponsesAdmissionRequest(w http.ResponseWriter, r *http.Request, ctx context.Context, req *responsesCreateRequest, inputMessages []core.Message, replaceHistory *bool) (bool, bool, bool) {
@@ -344,6 +347,7 @@ func (s *serveServer) resolveResponsesSession(w http.ResponseWriter, r *http.Req
 	previousDurable := false
 	resolvedPreviousResponseID := req.PreviousResponseID
 	branched := false
+	protectHistory := false
 	if req.PreviousResponseID != "" {
 		if req.Branch {
 			idempotencyKey := strings.TrimSpace(req.IdempotencyKey)
@@ -408,6 +412,9 @@ func (s *serveServer) resolveResponsesSession(w http.ResponseWriter, r *http.Req
 			sessionID = session.NewID()
 		}
 		w.Header().Set("x-session-id", sessionID)
+		// A lone message must not silently replace an existing conversation
+		// (see rejectHistoryReplace).
+		protectHistory = sessionID == admission.headerSessionID && !*replaceHistory && !replaceHistoryRequested(r)
 		// External Responses semantics: the input replaces this ID's conversation.
 		*replaceHistory = !branchnotes.AwaitsFirstTurn(ctx, s.store, sessionID)
 	}
@@ -416,6 +423,7 @@ func (s *serveServer) resolveResponsesSession(w http.ResponseWriter, r *http.Req
 		previousResponseID: resolvedPreviousResponseID,
 		previousDurable:    previousDurable,
 		branched:           branched,
+		protectHistory:     protectHistory,
 	}, false
 }
 
@@ -515,6 +523,9 @@ func (s *serveServer) prepareResolvedResponseAdmission(w http.ResponseWriter, r 
 			s.streamResponseRunEvents(ctx, w, run, 0)
 			return serveWorkspaceBinding{}, func() {}, true
 		}
+	}
+	if rr.protectHistory && s.rejectHistoryReplace(w, ctx, sessionID) {
+		return serveWorkspaceBinding{}, func() {}, true
 	}
 	// Read-only idempotent replays above do not prepare or execute a runtime.
 	if err := s.checkLinkedSessionMCP(ctx, sessionID); err != nil {

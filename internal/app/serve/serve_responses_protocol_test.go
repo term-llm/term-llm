@@ -1361,7 +1361,7 @@ func TestHandleResponses_FreshConversationReusedSessionIDUpdatesPersistedModelAn
 		t.Fatalf("first status = %d", code)
 	}
 
-	code, resp2 := doResponsesWithHeader(t, srv, `{"input":"restart","model":"second-model","reasoning_effort":"low"}`, "reuse-model-effort")
+	code, resp2 := doResponsesReplacingHistory(t, srv, `{"input":"restart","model":"second-model","reasoning_effort":"low"}`, "reuse-model-effort")
 	if code != http.StatusOK {
 		t.Fatalf("fresh status = %d", code)
 	}

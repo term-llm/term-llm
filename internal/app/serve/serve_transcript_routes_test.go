@@ -1063,10 +1063,25 @@ func doResponsesFirstParty(t *testing.T, srv *serveServer, bodyJSON string, sess
 // doResponsesWithHeader sends a non-streaming /v1/responses request with a session_id header.
 func doResponsesWithHeader(t *testing.T, srv *serveServer, bodyJSON, sessionID string) (int, map[string]any) {
 	t.Helper()
+	return doResponsesWithHeaders(t, srv, bodyJSON, sessionID, nil)
+}
+
+// doResponsesReplacingHistory posts to an existing session without a
+// previous_response_id and explicitly asks to replace its conversation.
+func doResponsesReplacingHistory(t *testing.T, srv *serveServer, bodyJSON, sessionID string) (int, map[string]any) {
+	t.Helper()
+	return doResponsesWithHeaders(t, srv, bodyJSON, sessionID, map[string]string{requestReplaceHistoryHeader: "true"})
+}
+
+func doResponsesWithHeaders(t *testing.T, srv *serveServer, bodyJSON, sessionID string, headers map[string]string) (int, map[string]any) {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(bodyJSON))
 	req.Header.Set("Content-Type", "application/json")
 	if sessionID != "" {
 		req.Header.Set("session_id", sessionID)
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
 	rr := httptest.NewRecorder()
 	srv.handleResponses(rr, req)
@@ -2822,7 +2837,7 @@ func TestHandleResponses_FreshConversationReusedSessionIDUpdatesPersistedProvide
 		t.Fatalf("first request status = %d, want 200", code)
 	}
 
-	code, resp2 := doResponsesWithHeader(t, srv, `{"input":"fresh","provider":"other"}`, "provider-reuse")
+	code, resp2 := doResponsesReplacingHistory(t, srv, `{"input":"fresh","provider":"other"}`, "provider-reuse")
 	if code != http.StatusOK {
 		t.Fatalf("fresh provider request status = %d, want 200", code)
 	}
@@ -2927,7 +2942,7 @@ func TestHandleResponses_FreshConversationWithoutProviderUsesDefaultNotPersisted
 		t.Fatalf("first response text = %q, want %q", got, "other runtime 1 response 1")
 	}
 
-	code, resp = doResponsesWithHeader(t, srv, `{"input":"fresh"}`, "provider-default-reuse")
+	code, resp = doResponsesReplacingHistory(t, srv, `{"input":"fresh"}`, "provider-default-reuse")
 	if code != http.StatusOK {
 		t.Fatalf("fresh default request status = %d, want 200", code)
 	}

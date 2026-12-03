@@ -82,6 +82,89 @@ func TestServeContinuesExistingUnsafeSessionID(t *testing.T) {
 	}
 }
 
+func TestServeResponsesWithoutPreviousResponseIDKeepsExistingHistory(t *testing.T) {
+	post := func(t *testing.T, input string, headers map[string]string) (*httptest.ResponseRecorder, *mockprovider.MockProvider, *session.SQLiteStore) {
+		t.Helper()
+		store, err := session.NewSQLiteStore(session.Config{Enabled: true, Path: filepath.Join(t.TempDir(), "sessions.db")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.Close() })
+		existing := &session.Session{ID: "existing-chat", Provider: "mock", ProviderKey: "mock", Model: "chat-model"}
+		if err := store.Create(context.Background(), existing); err != nil {
+			t.Fatal(err)
+		}
+		for _, msg := range []core.Message{core.UserText("first question"), core.AssistantText("first answer")} {
+			if err := store.AddMessage(context.Background(), existing.ID, session.NewMessage(existing.ID, msg, -1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		provider := mockprovider.NewMockProvider("mock").AddTextResponse("ok")
+		manager := newServeSessionManager(time.Minute, 10, func(context.Context) (*serveRuntime, error) {
+			return &serveRuntime{provider: provider, providerKey: "mock", engine: engine.NewEngine(provider, nil), defaultModel: "mock-model", store: store}, nil
+		})
+		t.Cleanup(manager.Close)
+		srv := &serveServer{sessionMgr: manager, store: store}
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(input))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(requestSessionIDHeader, existing.ID)
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		rr := httptest.NewRecorder()
+		srv.handleResponses(rr, req)
+		return rr, provider, store
+	}
+
+	t.Run("single message is rejected", func(t *testing.T) {
+		rr, provider, store := post(t, `{"input":"hello"}`, nil)
+		if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "previous_response_id") {
+			t.Fatalf("status/body = %d %s, want 409 asking for previous_response_id", rr.Code, rr.Body.String())
+		}
+		if len(provider.Requests) != 0 {
+			t.Fatalf("provider requests = %d, want 0", len(provider.Requests))
+		}
+		messages, err := store.GetMessages(context.Background(), "existing-chat", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(messages) != 2 {
+			t.Fatalf("persisted messages = %d, want the original 2", len(messages))
+		}
+		sess, err := store.Get(context.Background(), "existing-chat")
+		if err != nil || sess == nil || sess.Model != "chat-model" {
+			t.Fatalf("session = %+v, err = %v, want model chat-model", sess, err)
+		}
+	})
+
+	t.Run("explicit opt-in replaces", func(t *testing.T) {
+		rr, provider, store := post(t, `{"input":"hello"}`, map[string]string{requestReplaceHistoryHeader: "true"})
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status/body = %d %s", rr.Code, rr.Body.String())
+		}
+		if len(provider.Requests) != 1 {
+			t.Fatalf("provider requests = %d, want 1", len(provider.Requests))
+		}
+		messages, err := store.GetMessages(context.Background(), "existing-chat", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(messages) != 2 || messages[0].TextContent != "hello" {
+			t.Fatalf("persisted messages = %+v, want the new exchange only", messages)
+		}
+	})
+
+	t.Run("full transcript still replaces", func(t *testing.T) {
+		rr, provider, _ := post(t, `{"input":[{"type":"message","role":"user","content":"a"},{"type":"message","role":"assistant","content":"b"},{"type":"message","role":"user","content":"c"}]}`, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status/body = %d %s", rr.Code, rr.Body.String())
+		}
+		if len(provider.Requests) != 1 {
+			t.Fatalf("provider requests = %d, want 1", len(provider.Requests))
+		}
+	})
+}
+
 func TestHubLegacySessionNumberRoutes(t *testing.T) {
 	store, err := session.NewSQLiteStore(session.Config{Enabled: true, Path: filepath.Join(t.TempDir(), "sessions.db")})
 	if err != nil {
