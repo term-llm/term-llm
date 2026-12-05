@@ -461,6 +461,8 @@ var keySpecs = []KeySpec{
 	optional("search.keenable.api_key", sensitive()),
 	optional("search.sofya.base_url"),
 	optional("search.sofya.api_key", sensitive()),
+	optional("search.specstream.base_url"),
+	optional("search.specstream.api_key", sensitive()),
 
 	def("classify.default_provider", "typesafe"),
 	optional("classify.providers.typesafe.type"),

@@ -14,7 +14,7 @@ import (
 
 func TestFactoryBaseURLRequests(t *testing.T) {
 	for _, trailing := range []string{"", "/"} {
-		for _, provider := range []string{"exa", "perplexity", "parallel", "tavily", "brave", "google", "youcom", "youcom-keyless", "keenable", "keenable-keyless", "sofya", "duckduckgo"} {
+		for _, provider := range []string{"exa", "perplexity", "parallel", "tavily", "brave", "google", "youcom", "youcom-keyless", "keenable", "keenable-keyless", "sofya", "specstream", "duckduckgo"} {
 			t.Run(provider+trailing, func(t *testing.T) {
 				query := "café & x=?/# +雪"
 				called := 0
@@ -30,6 +30,8 @@ func TestFactoryBaseURLRequests(t *testing.T) {
 						suffix = ""
 					case "youcom-keyless":
 						suffix = "/agents/search"
+					case "specstream":
+						suffix = "/web-search"
 					case "duckduckgo":
 						suffix = "/lite/"
 					}
@@ -37,7 +39,7 @@ func TestFactoryBaseURLRequests(t *testing.T) {
 						t.Errorf("path=%s", r.URL.Path)
 					}
 					switch provider {
-					case "brave", "google", "duckduckgo":
+					case "brave", "google", "specstream", "duckduckgo":
 						if r.URL.Query().Get("q") != query {
 							t.Errorf("query=%q", r.URL.RawQuery)
 						}
@@ -64,6 +66,10 @@ func TestFactoryBaseURLRequests(t *testing.T) {
 					}
 					if strings.HasPrefix(provider, "youcom") {
 						fmt.Fprint(w, `{"results":{"web":[],"news":[]}}`)
+						return
+					}
+					if provider == "specstream" {
+						fmt.Fprint(w, `{"data":{"sources":[],"answer":null}}`)
 						return
 					}
 					fmt.Fprint(w, `{"results":[],"web":{"results":[]},"items":[]}`)
@@ -100,6 +106,8 @@ func TestFactoryBaseURLRequests(t *testing.T) {
 					cfg.Search.Keenable.BaseURL = raw
 				case "sofya":
 					cfg.Search.Sofya = config.SearchSofyaConfig{APIKey: "test", BaseURL: raw}
+				case "specstream":
+					cfg.Search.SpecStream = config.SearchSpecStreamConfig{APIKey: "test", BaseURL: raw}
 				case "duckduckgo":
 					cfg.Search.DuckDuckGo.BaseURL = raw
 				}
