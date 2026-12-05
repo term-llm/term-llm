@@ -22,14 +22,14 @@ term-llm ask "latest node.js version" -s
 term-llm exec "install latest docker" -s
 ```
 
-## Force native or external behavior
+## Override search routing
 
 ```bash
 term-llm ask "latest news" -s --native-search
 term-llm ask "latest news" -s --no-native-search
 ```
 
-Use this when you want consistency, debugging clarity, or to work around a provider’s native search behavior.
+`--native-search` overrides settings that force external search. It uses native search when the model provider supports it and falls back to external `web_search` otherwise (for example, on OpenRouter). It does not disable external page fetching (`read_url`), which is decided separately. Use `--no-native-search` to force external search.
 
 ## Default providers
 
