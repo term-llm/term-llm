@@ -17,6 +17,35 @@ The extension builder can inspect the app's actual source, write extension files
 
 Extensions affect the web process, not only the browser that enabled them. Other clients see changes when they reload. The settings panel shows whether the enabled list comes from config or boot flags.
 
+## Install from GitHub
+
+Any GitHub repository with an `extension.yaml` at its root, or in a subdirectory, can be installed:
+
+```bash
+term-llm extensions install term-llm/term-llm/examples/extensions/dracula
+term-llm extensions install owner/repo@v1.2.0              # a branch, tag or commit
+term-llm extensions install owner/repo/themes/dracula      # a subdirectory
+term-llm extensions install https://github.com/owner/repo/tree/main/themes/dracula
+term-llm extensions install owner/repo --name glow         # choose the extension ID
+```
+
+term-llm resolves the ref to an exact commit, downloads that commit's archive and shows the title, source, commit, file count and whether the extension contains JavaScript before asking to install. It does not run `git` or anything from the repository. Only the manifest, supported assets, and Markdown, text and license files are kept; links and hidden files are not. The same file-count and size limits as the extension scanner apply, and the files are validated before they are moved into place. The ID defaults to the subdirectory name, or the repository name without a `term-llm-` prefix.
+
+Installed extensions start disabled. Enable them in Settings like any other extension. Install refuses an ID that the enabled list (`extensions.yaml`, or `serve.extensions` when that file does not exist) already names, so nothing turns on without you choosing it.
+
+```bash
+term-llm extensions                   # list extensions, their status and source
+term-llm extensions update dracula    # show changed files, then ask to update
+term-llm extensions update --all
+term-llm extensions update dracula --ref v2.0.0
+term-llm extensions rollback dracula  # restore the version the last update replaced
+term-llm extensions remove dracula    # also removes it from the enabled list
+```
+
+Extensions never update on their own. An update lists the files it adds, changes and removes relative to the installed copy, including any local edits, and asks again before turning a CSS-only extension into one that runs JavaScript; `--yes` does not approve that, so unattended updates need `--allow-js` as well. Files in the installed copy that are not extension files, such as local build output, are listed and left in the rollback copy. The replaced version is kept in `.previous/` for one rollback; running `rollback` again returns to the newer version. `install`, `update` and `remove` ask for confirmation; pass `--yes` to skip it, which is required without a terminal.
+
+Install records live in `extensions/extensions.lock.json`. Extensions you made yourself have no record, and `update` and `remove` refuse to touch them. Set `GITHUB_TOKEN` for private repositories and higher GitHub API rate limits; `GITHUB_API_URL` points at another API root, and the token is only sent to it over HTTPS or loopback. A running `term-llm serve web` picks up changes after **Rescan files** in Settings.
+
 ## Directory and manifest
 
 By default, extensions live in `$XDG_CONFIG_HOME/term-llm/extensions`, or `~/.config/term-llm/extensions` when XDG_CONFIG_HOME is unset:
@@ -24,6 +53,7 @@ By default, extensions live in `$XDG_CONFIG_HOME/term-llm/extensions`, or `~/.co
 ```text
 extensions/
   extensions.yaml       # ordered enabled list
+  extensions.lock.json  # where installed extensions came from
   dracula/
     extension.yaml
     style.css

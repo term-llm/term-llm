@@ -1,0 +1,109 @@
+package cmd
+
+import (
+	"bufio"
+	"os"
+
+	"github.com/spf13/cobra"
+	extensionsapp "github.com/term-llm/term-llm/internal/app/extensions"
+	"github.com/term-llm/term-llm/internal/terminalpolicy"
+)
+
+var extensionsOptions extensionsapp.Options
+
+var extensionsCmd = &cobra.Command{
+	Use:   "extensions",
+	Short: "Install and manage web extensions",
+	Long: `Install, update, roll back, remove and list web UI extensions.
+
+Extensions install from GitHub at an exact commit and never update on their
+own. Installed extensions start disabled; enable them in Settings → Extensions.
+Any repository with an extension.yaml at its root, or in a subdirectory, works.
+
+Sources:
+  owner/repo                    default branch, repository root
+  owner/repo@v1.2.0             a branch, tag or commit
+  owner/repo/path/to/extension  a subdirectory
+  https://github.com/owner/repo/tree/<ref>/<path>
+
+Examples:
+  term-llm extensions                                   # list extensions
+  term-llm extensions install term-llm/term-llm/examples/extensions/dracula
+  term-llm extensions install owner/repo --name glow    # choose the ID
+  term-llm extensions update dracula                    # review and update
+  term-llm extensions update --all
+  term-llm extensions rollback dracula                  # undo the last update
+  term-llm extensions remove dracula
+
+Set GITHUB_TOKEN for private repositories and higher GitHub rate limits.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return extensionsOpts(cmd).List()
+	},
+}
+
+var extensionsListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List extensions and where they came from",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return extensionsOpts(cmd).List()
+	},
+}
+
+var extensionsInstallCmd = &cobra.Command{
+	Use:   "install <source>",
+	Short: "Install an extension from GitHub",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return extensionsOpts(cmd).Install(cmd.Context(), args[0])
+	},
+}
+
+var extensionsUpdateCmd = &cobra.Command{
+	Use:   "update [id...]",
+	Short: "Review and apply updates to installed extensions",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return extensionsOpts(cmd).Update(cmd.Context(), args)
+	},
+}
+
+var extensionsRollbackCmd = &cobra.Command{
+	Use:   "rollback <id>",
+	Short: "Restore the version an extension's last update replaced",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return extensionsOpts(cmd).Rollback(args[0])
+	},
+}
+
+var extensionsRemoveCmd = &cobra.Command{
+	Use:   "remove <id>",
+	Short: "Remove an installed extension",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return extensionsOpts(cmd).Remove(args[0])
+	},
+}
+
+func extensionsOpts(cmd *cobra.Command) extensionsapp.Options {
+	opts := extensionsOptions
+	opts.In = bufio.NewReader(cmd.InOrStdin())
+	opts.Out = cmd.OutOrStdout()
+	opts.Interactive = terminalpolicy.Interactive(os.Stdin, os.Stdout)
+	return opts
+}
+
+func init() {
+	extensionsCmd.PersistentFlags().StringVar(&extensionsOptions.Dir, "dir", "", "Extensions directory (default: serve.extensions_dir or <config dir>/extensions)")
+	extensionsInstallCmd.Flags().StringVar(&extensionsOptions.Name, "name", "", "Extension ID to install as (default: derived from the source)")
+	extensionsInstallCmd.Flags().BoolVarP(&extensionsOptions.Yes, "yes", "y", false, "Install without asking for confirmation")
+	extensionsUpdateCmd.Flags().StringVar(&extensionsOptions.Ref, "ref", "", "Switch the tracked branch, tag or commit")
+	extensionsUpdateCmd.Flags().BoolVar(&extensionsOptions.All, "all", false, "Update every installed extension")
+	extensionsUpdateCmd.Flags().BoolVarP(&extensionsOptions.Yes, "yes", "y", false, "Apply updates without asking for confirmation")
+	extensionsUpdateCmd.Flags().BoolVar(&extensionsOptions.AllowJS, "allow-js", false, "Approve updates that add JavaScript to a CSS-only extension")
+	extensionsRemoveCmd.Flags().BoolVarP(&extensionsOptions.Yes, "yes", "y", false, "Remove without asking for confirmation")
+
+	extensionsCmd.AddCommand(extensionsListCmd, extensionsInstallCmd, extensionsUpdateCmd, extensionsRollbackCmd, extensionsRemoveCmd)
+	rootCmd.AddCommand(extensionsCmd)
+}
