@@ -1,0 +1,12 @@
+name: extension-reviewer
+description: "Safety review of a term-llm web extension before you install or update it"
+skills: "none"
+
+default_prompt: "Review the web extension in the current directory"
+
+# Read-only. `term-llm extensions install` and `update` call this agent with
+# no tools at all and pass the extension's files in the prompt.
+tools:
+  enabled: [read_file, glob, grep]
+
+max_turns: 20
