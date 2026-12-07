@@ -24,6 +24,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/ask` — implements the `term-llm ask` command: prompt input, model execution and persistence.
 - `internal/app/auth` — implements `term-llm auth` login, status and logout for OAuth providers.
 - `internal/app/chat` — runs the interactive `term-llm chat` TUI: orchestration, sessions, handover and reload.
+- `internal/app/extensions` — implements `term-llm extensions`: installing, updating, rolling back, removing and listing web extensions.
 - `internal/app/image` — implements image operation validation and request preparation.
 - `internal/app/memory` — implements the `term-llm memory` command family.
 - `internal/app/models` — implements `term-llm models`, listing and caching provider model catalogs.
@@ -63,6 +64,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/serve/branchnotes` — owns conversation branch endpoints, web path-note jobs and branch context preparation helpers.
 - `internal/app/serve/browserauth` — owns shared browser passkey authentication and native-client handoff for Web and Hub hosts.
 - `internal/app/serve/commitops` — owns web Git commit workflows, operations and publish endpoints.
+- `internal/app/serve/extinstall` — holds the web Settings install flow's pending plans, approval rules and JSON views.
 - `internal/app/serve/filechanges` — serves session file-change history and Git diff endpoints.
 - `internal/app/serve/hub` — provides shared Hub configuration, authentication, protocol and dashboard helpers.
 - `internal/app/serve/hubhost` — hosts the Hub HTTP control plane, proxy, and reverse-node transport.

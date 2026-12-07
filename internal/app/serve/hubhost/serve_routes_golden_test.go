@@ -31,11 +31,12 @@ import (
 // enumerate a ServeMux's registered patterns or its middleware chain.
 func TestServeRoutesGolden(t *testing.T) {
 	sources := map[string]string{
-		"web":        "../serve_http.go",
-		"hub":        "serve_hub_auth.go",
-		"passkey":    "../browserauth/serve_hub_passkey.go",
-		"widgets":    "../serve_widgets.go",
-		"extensions": "../serve_extensions.go",
+		"web":               "../serve_http.go",
+		"hub":               "serve_hub_auth.go",
+		"passkey":           "../browserauth/serve_hub_passkey.go",
+		"widgets":           "../serve_widgets.go",
+		"extensions":        "../serve_extensions.go",
+		"extension-install": "../extinstall/http.go",
 	}
 	var routes, outer []string
 	labels := hubAuthMatrix(t)
@@ -94,8 +95,8 @@ func TestServeRoutesGolden(t *testing.T) {
 			return true
 		})
 	}
-	if len(routes) != 113 {
-		t.Fatalf("route count = %d, want 113", len(routes))
+	if len(routes) != 120 {
+		t.Fatalf("route count = %d, want 120", len(routes))
 	}
 	sort.Strings(routes)
 	sort.Strings(outer)

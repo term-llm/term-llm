@@ -26,6 +26,66 @@ export interface ExtensionStatus {
   disabled: boolean;
   config_revision: string;
   config_path: string;
+  /** Install records for extensions installed from GitHub, keyed by ID. */
+  installed?: Record<string, InstalledExtension>;
+  installed_error?: string;
+  /** Set by a change that succeeded with a caveat. */
+  warning?: string;
+}
+
+export interface InstalledExtension {
+  source: string;
+  commit: string;
+  has_js: boolean;
+  official: boolean;
+  previous_commit?: string;
+}
+
+export interface ExtensionFinding {
+  rule: string;
+  label: string;
+  severity: 'high' | 'medium' | 'low';
+  file: string;
+  line: number;
+  excerpt: string;
+}
+
+export interface ExtensionConcern {
+  severity: string;
+  file: string;
+  line: number;
+  what: string;
+}
+
+/** A downloaded, checked install or update waiting for approval. */
+export interface ExtensionPlan {
+  plan_id?: string;
+  id: string;
+  title?: string;
+  description?: string;
+  source: string;
+  commit: string;
+  current_commit?: string;
+  official: boolean;
+  has_js: boolean;
+  adds_js: boolean;
+  up_to_date: boolean;
+  file_count: number;
+  size: number;
+  changes?: { added: string[]; changed: string[]; removed: string[]; dropped: string[] };
+  findings: ExtensionFinding[];
+  review_recommended: boolean;
+  reviewed: boolean;
+  review?: {
+    model: string;
+    summary: string;
+    concerns: ExtensionConcern[];
+    incomplete: boolean;
+    omitted?: string[];
+  };
+  review_error?: string;
+  review_unavailable: boolean;
+  risky: boolean;
 }
 
 // Only the recovery override is browser-local. Enabled extensions belong to the server.

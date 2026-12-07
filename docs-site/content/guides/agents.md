@@ -54,6 +54,7 @@ term-llm ships with these built-in agents:
 | `web-researcher` | Information gathering with web search. |
 | `widget-builder` | Builds, edits, and debugs local Web UI widget applications. |
 | `extension-builder` | Personalizes the web interface with local CSS/JavaScript extensions and config. |
+| `extension-reviewer` | Reviews a web extension's code for safety; `term-llm extensions install` and `update` use it. |
 | `reviewer` | Code review with git-aware inspection tools. |
 | `shell` | General shell command helper. |
 | `sysadmin` | Diagnoses and administers the local host with host facts and host-wide reads. |

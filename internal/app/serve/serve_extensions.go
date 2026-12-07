@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/term-llm/term-llm/internal/app/serve/extinstall"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/extensions"
@@ -30,6 +31,7 @@ type serveExtensions struct {
 	flagSet              bool
 	disabled             bool
 	activationGeneration string
+	install              extinstall.Service
 }
 type extensionSettingsState struct {
 	directory string
@@ -38,6 +40,8 @@ type extensionSettingsState struct {
 	data      []byte
 	enabled   []string
 	source    string
+
+	configEnabled []string // serve.extensions, for the install flow
 }
 
 func newServeExtensions(dir string, ids []string, flagSet, disabled bool) (*serveExtensions, error) {
@@ -56,6 +60,7 @@ func newServeExtensions(dir string, ids []string, flagSet, disabled bool) (*serv
 		return nil, err
 	}
 	e := &serveExtensions{manager: extensions.NewManager(), configPath: p, directoryFlag: dir, enabledFlag: append([]string{}, ids...), flagSet: flagSet, disabled: disabled}
+	e.install.Host = e
 	if err = e.reload(); err != nil {
 		return nil, fmt.Errorf("%w (use --disable-extensions to start without extensions)", err)
 	}
@@ -105,6 +110,7 @@ func (e *serveExtensions) settingsState() (extensionSettingsState, error) {
 	state.path = filepath.Join(state.directory, extensions.SettingsFile)
 	state.source = "config"
 	state.enabled = append([]string{}, c.Extensions...)
+	state.configEnabled = c.Extensions
 	exists := false
 	if !e.disabled && !e.flagSet {
 		state.data, exists, err = extensions.ReadSettings(state.directory)
@@ -249,6 +255,7 @@ func (s *serveServer) registerExtensionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/extensions/reload", s.auth(s.cors(s.handleExtensionsReload)))
 	mux.HandleFunc("/admin/extensions/config", s.auth(s.cors(s.handleExtensionsConfig)))
 	mux.HandleFunc("/extensions/", s.auth(s.handleExtensionAsset))
+	s.extensions.install.Register(mux, s.auth, s.cors)
 }
 func (s *serveServer) handleExtensionsStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -339,3 +346,15 @@ func (s *serveServer) handleExtensionAsset(w http.ResponseWriter, r *http.Reques
 		_, _ = w.Write(data)
 	}
 }
+
+// InstallTarget, Mutate and StatusJSON make serveExtensions the Settings install flow's host.
+func (e *serveExtensions) InstallTarget() (extinstall.Target, error) {
+	state, err := e.settingsState()
+	return extinstall.Target{Dir: state.directory, ConfigEnabled: state.configEnabled, Enabled: state.enabled, FlagControlled: state.source == "command-line"}, err
+}
+func (e *serveExtensions) Mutate(fn func() error) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return errors.Join(fn(), e.reloadLocked())
+}
+func (e *serveExtensions) StatusJSON() any { return e.status() }

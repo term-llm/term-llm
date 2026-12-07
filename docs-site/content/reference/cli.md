@@ -571,6 +571,58 @@ Translate natural language to CLI commands
 | `--write-dir` | stringArray | Directories for write_file/edit_file tools (repeatable) |
 | `--yolo` | bool | Auto-approve all tool operations (for CI/container use, bypasses all prompts) |
 
+### `term-llm extensions`
+
+Install and manage web extensions
+
+| Flag | Type | Description |
+|---|---|---|
+| `--dir` | string | Extensions directory (default: serve.extensions_dir or &lt;config dir&gt;/extensions) |
+
+### `term-llm extensions install`
+
+Install an extension from GitHub
+
+| Flag | Type | Description |
+|---|---|---|
+| `--accept-risk` | bool | With --yes, proceed even when the checks flag high-severity issues |
+| `--name` | string | Extension ID to install as (default: derived from the source) |
+| `--no-scan` | bool | Skip the AI review (the static check still runs) |
+| `--provider` | string | Provider and model for the AI review (provider:model) |
+| `--scan` | bool | Always run the AI review, even for official or CSS-only extensions |
+| `--yes, -y` | bool | Install without asking for confirmation |
+
+### `term-llm extensions list`
+
+List extensions and where they came from
+
+### `term-llm extensions remove`
+
+Remove an installed extension
+
+| Flag | Type | Description |
+|---|---|---|
+| `--yes, -y` | bool | Remove without asking for confirmation |
+
+### `term-llm extensions rollback`
+
+Restore the version an extension's last update replaced
+
+### `term-llm extensions update`
+
+Review and apply updates to installed extensions
+
+| Flag | Type | Description |
+|---|---|---|
+| `--accept-risk` | bool | With --yes, proceed even when the checks flag high-severity issues |
+| `--all` | bool | Update every installed extension |
+| `--allow-js` | bool | Approve updates that add JavaScript to a CSS-only extension |
+| `--no-scan` | bool | Skip the AI review (the static check still runs) |
+| `--provider` | string | Provider and model for the AI review (provider:model) |
+| `--ref` | string | Switch the tracked branch, tag or commit |
+| `--scan` | bool | Always run the AI review, even for official or CSS-only extensions |
+| `--yes, -y` | bool | Apply updates without asking for confirmation |
+
 ### `term-llm image`
 
 Generate, edit or process images using AI

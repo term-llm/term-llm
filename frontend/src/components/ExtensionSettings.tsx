@@ -1,6 +1,6 @@
 import { Icon } from './Icon';
 import '../styles/features/extensions.css';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore } from '../app/context';
 import {
   extensionRuntime,
@@ -9,6 +9,22 @@ import {
   type ExtensionStatus,
 } from '../stores/extension-runtime';
 import { errorMessage } from '../domain/text';
+import { ExtensionInstallForm, ExtensionPlanReview, shortCommit } from './ExtensionInstall';
+import type { ExtensionPlan } from '../stores/extension-runtime';
+import { extensionInstallEndpoints } from '../api/extension-install';
+
+function doneNotice(plan: ExtensionPlan) {
+  const what = plan.current_commit
+    ? `Updated ${plan.id}. You can roll it back from the list.`
+    : `Installed ${plan.id}. Turn it on below, then save.`;
+  if (plan.risky) return `${what} You accepted the high-severity findings.`;
+  if (plan.review_unavailable) return `${what} Only the static check ran.`;
+  const concerns = plan.review?.concerns.length ?? 0;
+  if (plan.review && !concerns) return `${what} The AI review raised no concerns.`;
+  if (plan.review)
+    return `${what} The AI review raised ${concerns} lower-severity concern${concerns === 1 ? '' : 's'}.`;
+  return what;
+}
 
 export function ExtensionSettings() {
   const store = useStore();
@@ -16,6 +32,9 @@ export function ExtensionSettings() {
   const [enabled, setEnabled] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [plan, setPlan] = useState<ExtensionPlan | null>(null);
+  const [notice, setNotice] = useState('');
+  const install = useMemo(() => extensionInstallEndpoints(store.api), [store]);
   useEffect(() => {
     let live = true;
     void store.endpoints
@@ -52,6 +71,60 @@ export function ExtensionSettings() {
       setBusy(false);
     }
   };
+  // Installs never enable anything, so keep unsaved list edits and only drop
+  // IDs that no longer exist after a remove.
+  const applyStatus = (next: ExtensionStatus) => {
+    setStatus(next);
+    setEnabled((current) =>
+      current.filter((id) => next.enabled.includes(id) || next.entries.some((e) => e.id === id)),
+    );
+  };
+  const run = async (action: () => Promise<void>, refresh = false) => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await action();
+    } catch (err) {
+      setError(errorMessage(err));
+      // A failed rollback or remove can still have moved files.
+      if (refresh) await store.endpoints.extensionsStatus().then(applyStatus, () => undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const preview = (source: string, name: string) =>
+    run(async () => setPlan(await install.previewInstall(source, name)));
+  const checkUpdate = (id: string) =>
+    run(async () => {
+      const next = await install.previewUpdate(id);
+      if (next.up_to_date) {
+        setPlan(null);
+        setNotice(`${id} is up to date at ${shortCommit(next.commit)}.`);
+      } else setPlan(next);
+    });
+  const rollback = (id: string) => {
+    if (!confirm(`Roll ${id} back to the version before its last update?`)) return;
+    void run(async () => {
+      applyStatus(await install.rollback(id));
+      setNotice(`Rolled ${id} back. Roll back again to return to the newer version.`);
+    }, true);
+  };
+  const remove = (id: string) => {
+    if (!confirm(`Remove ${id} and its rollback copy?`)) return;
+    void run(async () => {
+      const next = await install.remove(id);
+      applyStatus(next);
+      setNotice(next.warning || `Removed ${id}.`);
+    }, true);
+  };
+  const cancelPlan = (message?: string) => {
+    if (plan?.plan_id) void install.discard(plan.plan_id).catch(() => undefined);
+    setPlan(null);
+    if (message) setNotice(message);
+  };
+  const flagEnabled = (id: string) =>
+    status?.source === 'command-line' && status.enabled.includes(id);
   const move = (id: string, offset: number) => {
     const next = [...enabled];
     const i = next.indexOf(id);
@@ -109,8 +182,34 @@ export function ExtensionSettings() {
             {error}
           </p>
         )}
+        {notice && (
+          <p class="extension-caption" role="status">
+            {notice}
+          </p>
+        )}
+        {status?.installed_error && (
+          <p class="extension-error" role="alert">
+            Couldn’t read install records: {status.installed_error}
+          </p>
+        )}
         {status && (
           <>
+            {plan ? (
+              <ExtensionPlanReview
+                key={plan.plan_id}
+                plan={plan}
+                endpoints={install}
+                onPlan={setPlan}
+                onCancel={cancelPlan}
+                onDone={(next, final) => {
+                  applyStatus(next);
+                  setPlan(null);
+                  setNotice(doneNotice(final));
+                }}
+              />
+            ) : (
+              <ExtensionInstallForm disabled={busy} onPreview={preview} />
+            )}
             {controlled && (
               <p class="extension-caption">
                 {status.disabled ? 'Disabled by boot flag.' : 'Controlled by boot flags.'}
@@ -140,8 +239,47 @@ export function ExtensionSettings() {
                       <strong>{entry.title || entry.id}</strong>
                       {entry.description && <small>{entry.description}</small>}
                       {entry.error && <small class="extension-error">{entry.error}</small>}
+                      {status.installed?.[entry.id] && (
+                        <small>
+                          From <code>{status.installed[entry.id].source}</code> at{' '}
+                          <code>{shortCommit(status.installed[entry.id].commit)}</code>
+                        </small>
+                      )}
                     </span>
                   </label>
+                  {status.installed?.[entry.id] && (
+                    <div class="extension-order extension-actions">
+                      <button
+                        class="btn"
+                        type="button"
+                        aria-label={`Check ${entry.title || entry.id} for an update`}
+                        disabled={busy || Boolean(plan)}
+                        onClick={() => void checkUpdate(entry.id)}
+                      >
+                        Check for update
+                      </button>
+                      {status.installed[entry.id].previous_commit && (
+                        <button
+                          class="btn"
+                          type="button"
+                          aria-label={`Roll back ${entry.title || entry.id}`}
+                          disabled={busy || Boolean(plan)}
+                          onClick={() => rollback(entry.id)}
+                        >
+                          Roll back
+                        </button>
+                      )}
+                      <button
+                        class="btn"
+                        type="button"
+                        aria-label={`Remove ${entry.title || entry.id}`}
+                        disabled={busy || Boolean(plan) || flagEnabled(entry.id)}
+                        onClick={() => remove(entry.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
                   {enabled.includes(entry.id) && (
                     <div class="extension-order">
                       <button
