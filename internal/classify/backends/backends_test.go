@@ -199,3 +199,38 @@ func TestResolvePassesImagesOptIn(t *testing.T) {
 		t.Fatal("Resolve dropped images opt-in")
 	}
 }
+
+func TestOverrideDoesNotResolveUnselectedClassifierHeaders(t *testing.T) {
+	t.Setenv("OPENAI_ORG_ID", "platform")
+	provider := config.ClassifyProviderConfig{
+		Type: config.ClassifyProviderOpenAI, APIKey: "explicit", BaseURL: "$(exit 7)",
+		Headers: map[string]string{"X-Gateway": "$(exit 8)"},
+	}
+	conn, err := Resolve(provider, Overrides{BaseURL: "https://gateway.example/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conn.Headers) != 0 {
+		t.Fatalf("unexpected headers at independently overridden endpoint: %v", conn.Headers)
+	}
+}
+
+func TestResolveEquivalentOverrideRetainsEnvRootHeaders(t *testing.T) {
+	t.Setenv("TEST_CLASSIFIER_ROOT", "https://gateway.example/v1/")
+	provider := config.ClassifyProviderConfig{
+		Type: config.ClassifyProviderTypeSafe, APIKey: "explicit", BaseURL: "${TEST_CLASSIFIER_ROOT}",
+		Headers: map[string]string{"X-Route": "tenant"},
+	}
+	for _, tc := range []struct{ root, want string }{
+		{"https://gateway.example/v1", "tenant"},
+		{"https://gateway.example/other", ""},
+	} {
+		conn, err := Resolve(provider, Overrides{BaseURL: tc.root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := conn.Headers["X-Route"]; got != tc.want {
+			t.Errorf("override %q: route = %q, want %q", tc.root, got, tc.want)
+		}
+	}
+}

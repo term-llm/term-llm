@@ -7,24 +7,20 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/term-llm/term-llm/internal/cache"
 	"github.com/term-llm/term-llm/internal/config"
-	"github.com/term-llm/term-llm/internal/llm/core"
-	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
+	"github.com/term-llm/term-llm/internal/llm/providers/agyacp"
 )
 
 func TestHandleModelsAgyBinExposesGroupedReasoningEfforts(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	clibin.RefreshAgyBinCacheSync([]core.ModelInfo{
-		{ID: "gemini-4-neon-high", DisplayName: "Gemini 4 Neon (High)"},
-		{ID: "gemini-4-neon-xhigh", DisplayName: "Gemini 4 Neon (XHigh)"},
-		{ID: "gemini-4-neon-medium", DisplayName: "Gemini 4 Neon (Medium)"},
-		{ID: "gemini-4-neon-low", DisplayName: "Gemini 4 Neon (Low)"},
-		{ID: "claude-opus-5-5-low", DisplayName: "Claude Opus 5.5 (Low)"},
-		{ID: "claude-opus-5-5-medium", DisplayName: "Claude Opus 5.5 (Medium)"},
-		{ID: "claude-opus-5-5-high", DisplayName: "Claude Opus 5.5 (High)"},
-		{ID: "gemini-pro-orchestrator-neon", DisplayName: "Orchestrator (Neon)"},
-	})
-
+	if err := cache.WriteModelInfoCache(agyacp.ModelCacheKey, []cache.CachedModel{
+		{ID: "gemini-4-neon", ReasoningEfforts: []string{"low", "medium", "high", "xhigh"}},
+		{ID: "claude-opus-5-5", ReasoningEfforts: []string{"low", "medium", "high"}},
+		{ID: "gemini-pro-orchestrator-neon"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	srv := &serveServer{
 		cfgRef: &config.Config{
 			DefaultProvider: "agy-bin",
@@ -33,7 +29,7 @@ func TestHandleModelsAgyBinExposesGroupedReasoningEfforts(t *testing.T) {
 			},
 		},
 	}
-	srv.setCachedModelsForProvider("agy-bin", clibin.GetCachedAgyBinModelInfos())
+	srv.setCachedModelsForProvider("agy-bin", agyacp.CachedModels())
 
 	rr := httptest.NewRecorder()
 	srv.handleModels(rr, httptest.NewRequest(http.MethodGet, "/v1/models?provider=agy-bin", nil))

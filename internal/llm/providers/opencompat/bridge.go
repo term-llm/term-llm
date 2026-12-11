@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"strings"
+
+	"github.com/term-llm/term-llm/internal/providerhttp"
 )
 
 // Exported names for wire types and helpers that the root llm package still
@@ -52,6 +54,25 @@ func (p *OpenAICompatProvider) SetVLLMThinkingParam(v string) { p.vllmThinkingPa
 func (p *OpenAICompatProvider) SetRequestHeaders(fn func(ctx context.Context) map[string]string) {
 	p.requestHeaders = fn
 }
+
+// SetConfiguredHeaders installs endpoint extras without replacing built-in or request headers.
+func (p *OpenAICompatProvider) SetConfiguredHeaders(headers map[string]string) error {
+	owned := []string{"Authorization", "Content-Type", "Accept"}
+	if p.name == "OpenRouter" {
+		owned = append(owned, "HTTP-Referer", "X-Title")
+	}
+	for key := range p.headers {
+		owned = append(owned, key)
+	}
+	normalized, err := providerhttp.NormalizeHeaders(headers, owned...)
+	if err == nil {
+		p.configuredHeaders = normalized
+	}
+	return err
+}
+
+// HasConfiguredHeaders reports whether endpoint extras can change catalog identity.
+func (p *OpenAICompatProvider) HasConfiguredHeaders() bool { return len(p.configuredHeaders) != 0 }
 
 // MakeChatRequest issues a chat completions request.
 func (p *OpenAICompatProvider) MakeChatRequest(ctx context.Context, req OAIChatRequest) (*http.Response, error) {

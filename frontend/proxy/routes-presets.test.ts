@@ -98,7 +98,7 @@ function setup(overrides: Partial<ProxyState> = {}) {
   const state: ProxyState = {
     defaults: null,
     providers: [],
-    auth: 'token',
+    auth: 'bearer',
     mode: 'ui',
     revision: 7,
     routes: [],
@@ -166,7 +166,7 @@ it('opens one grouped picker from one Add provider button', () => {
   expect(getByRole(picker, 'heading', { name: 'Add a provider' })).toHaveFocus();
   expect(picker.querySelector('details')).toBeNull();
   expect([...picker.querySelectorAll('.route-preset-family h3')].map((h) => h.textContent)).toEqual(
-    ['Inference', 'Search', 'Embeddings'],
+    ['Inference', 'Search', 'Embeddings', 'Relay'],
   );
   expect(
     [...picker.querySelectorAll('.route-preset-family[aria-label="Inference"] h4')].map(
@@ -275,6 +275,40 @@ it('keeps Custom endpoint explicit and restores focus on cancel', () => {
   expect(name).toHaveFocus();
   expect(getByLabelText(root, 'Upstream base URL')).toHaveValue('');
   fireEvent.click(getByRole(root, 'button', { name: 'Cancel' }));
+  expect(getByRole(root, 'button', { name: 'Add provider' })).toHaveFocus();
+});
+
+it('hides existing providers while adding one and restores them on cancel', () => {
+  const { root } = setup({
+    routes: [
+      {
+        serves: [],
+        profile: '',
+        provider: 'local',
+        name: 'local',
+        local_prefix: '/local/',
+        upstream: 'https://example.com',
+        enabled: true,
+        allow_insecure_http: false,
+        caller_auth: { header: 'Authorization', prefix: 'Bearer ' },
+        set_headers: {},
+      },
+    ],
+  });
+  const workspace = root.querySelector<HTMLElement>('.provider-workspace')!;
+  expect(workspace).toBeVisible();
+  choose(root, 'ChatGPT');
+  // Only the setup form and its own actions remain; no other provider's buttons.
+  expect(workspace).not.toBeVisible();
+  expect(queryByRole(root, 'button', { name: 'Add provider' })).toBeNull();
+  expect(root.querySelector('.providers-intro')).toHaveTextContent('Adding a provider');
+  expect(getByRole(root, 'heading', { name: 'Set up ChatGPT' })).toBeVisible();
+  expect(root.querySelector('.provider-onboarding-steps')).toHaveTextContent(
+    'There is no separate Save step',
+  );
+  fireEvent.click(getByRole(root, 'button', { name: 'Cancel' }));
+  expect(workspace).toBeVisible();
+  expect(root.querySelector('.providers-intro')).toHaveTextContent('1 provider');
   expect(getByRole(root, 'button', { name: 'Add provider' })).toHaveFocus();
 });
 
@@ -475,8 +509,7 @@ it.each(['copilot', 'chatgpt'] as const)(
     };
     const preset = kind === 'chatgpt' ? presets[1] : copilot;
     const { root, create } = setup({ presets: [preset], accounts: [] });
-    if (kind === 'chatgpt') chooseAdvancedSetup(root, 'ChatGPT');
-    else choose(root, 'GitHub Copilot');
+    chooseAdvancedSetup(root, kind === 'chatgpt' ? 'ChatGPT' : 'GitHub Copilot');
     fireEvent.input(getByLabelText(root, 'Provider name'), { target: { value: 'draft-name' } });
     const select = getByLabelText(root, 'Trusted account') as HTMLSelectElement;
     expect(select.options).toHaveLength(1);

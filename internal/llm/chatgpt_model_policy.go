@@ -19,7 +19,8 @@ func isChatGPTModelPolicy(cfg *config.Config, provider string) bool {
 
 func modelPolicyCatalog(cfg *config.Config, provider string) ([]core.ModelInfo, bool) {
 	models, fresh, delegated := DelegatedModelCatalog(cfg, provider)
-	if !delegated && isChatGPTModelPolicy(cfg, provider) && cfg.Providers[provider].BaseURL == "" {
+	pc := providerConfigForCompletion(provider, false, cfg)
+	if !delegated && isChatGPTModelPolicy(cfg, provider) && !hasPrivateOAuthCatalog(provider, pc) {
 		models, fresh, _ = rp.CachedDirectChatGPTModelsForAdmission()
 	}
 	return models, fresh
@@ -35,7 +36,7 @@ func RefreshChatGPTSpeedModelCatalog(ctx context.Context, cfg *config.Config, pr
 	pc := cfg.Providers[provider]
 	if root := delegatedModelRoute(pc); root != "" {
 		_ = rp.RefreshDelegatedChatGPTModelsIfStale(ctx, root)
-	} else if pc.BaseURL == "" {
+	} else if !hasPrivateOAuthCatalog(provider, pc) {
 		_ = rp.RefreshDirectChatGPTModelsIfStale(ctx)
 	}
 }

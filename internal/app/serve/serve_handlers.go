@@ -2485,7 +2485,7 @@ func (s *serveServer) cors(next http.HandlerFunc) http.HandlerFunc {
 // configured ones, by the same rules as `term-llm providers` and chat /model.
 func (s *serveServer) offeredProviders() []providers.Info {
 	var offered []providers.Info
-	for _, p := range providers.BuildListWith(s.cfgRef, s.providerCreds.Has) {
+	for _, p := range providers.BuildListWith(s.cfgRef, func(name string) bool { return s.providerCreds.HasForConfig(s.cfgRef, name) }) {
 		if p.Configured {
 			offered = append(offered, p)
 		}

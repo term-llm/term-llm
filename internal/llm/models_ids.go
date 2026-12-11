@@ -7,7 +7,6 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/providers/anthropic"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
-	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
 	rp "github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
 )
 
@@ -43,10 +42,7 @@ var cachedProviderModels = map[string]func(string) []string{
 		return nil
 	},
 	"agy-bin": func(provider string) []string {
-		if ids := clibin.GetCachedAgyBinModels(); len(ids) > 0 {
-			return ids
-		}
-		return nil
+		return delegatedModelIDs(cachedAgyModels(nil), "")
 	},
 	"claude-bin": func(provider string) []string {
 		if ids := clibin.GetCachedClaudeBinModels(); len(ids) > 0 {
@@ -97,6 +93,10 @@ func ProviderModelIDs(provider string) []string {
 			return ids
 		}
 	}
+	return curatedProviderModelIDs(provider)
+}
+
+func curatedProviderModelIDs(provider string) []string {
 	entries := ProviderModels[provider]
 	if entries == nil {
 		return nil
@@ -121,23 +121,4 @@ func ResolveProviderModelIDs(name string) []string {
 		return ProviderModelIDs(resolved)
 	}
 	return nil
-}
-
-func isMultiModelRouterProvider(provider, providerType string) bool {
-	return providerType == "openrouter" || provider == "openrouter" ||
-		providerType == "trustedrouter" || provider == "trustedrouter"
-}
-
-func cachedMultiModelRouterCandidates(provider, providerType string, cfg *config.Config, getModelIDs func(string) []string) ([]string, bool) {
-	apiKey := resolvedProviderAPIKey(cfg, provider)
-	if providerType == "trustedrouter" || provider == "trustedrouter" {
-		if cachedModels := opencompat.GetCachedTrustedRouterModels(apiKey); len(cachedModels) > 0 {
-			return cachedModels, true
-		}
-		return getModelIDs("trustedrouter"), true
-	}
-	if cachedModels := opencompat.GetCachedOpenRouterModels(apiKey); len(cachedModels) > 0 {
-		return cachedModels, true
-	}
-	return getModelIDs("openrouter"), true
 }

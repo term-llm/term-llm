@@ -101,7 +101,10 @@ func TestGeminiMentionDiscoveryRotatesInFlightScope(t *testing.T) {
 	// Wait for the old response to be processed, not merely written by the HTTP server.
 	unblock()
 	drain()
-	if got, pending := s.mentionSearch.ModelOptions(s, "work", false, time.Now()); pending || len(got) != 1 || got[0].ID != "new" {
+	if got, pending := s.mentionSearch.ModelOptions(s, "work", true, time.Now()); pending || len(got) != 1 || got[0].ID != "new" {
 		t.Fatalf("after late response: options=%+v pending=%t; want only new", got, pending)
+	}
+	if got, pending := s.mentionSearch.ModelOptions(s, "work", false, time.Now()); pending || len(got) != 0 {
+		t.Fatalf("offline discovery used a scope that requires reading a file: %v, pending=%t", got, pending)
 	}
 }

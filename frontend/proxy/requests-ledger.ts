@@ -276,7 +276,7 @@ export function requestGroups(requests: ProxyRequest[]): ProxyRequest[][] {
   let previous = '';
   for (const request of requests) {
     const key =
-      unmeasuredError(request) && dayKey(request.started) !== 'unknown'
+      !request.relay && unmeasuredError(request) && dayKey(request.started) !== 'unknown'
         ? JSON.stringify([
             dayKey(request.started),
             request.method,

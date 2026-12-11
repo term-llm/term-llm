@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"crypto/subtle"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -12,7 +11,15 @@ import (
 
 func (s *Service) authStatus(w http.ResponseWriter, r *http.Request) {
 	if s.passkey == nil {
-		jsonReply(w, 200, map[string]any{"auth": "token", "csrf": "", "origin": s.opts.PublicURL})
+		csrf, bearer := "", false
+		if _, ok := s.getSession(r); !ok {
+			sess, ok, handled := s.bearerSession(w, r, false)
+			if handled {
+				return
+			}
+			csrf, bearer = sess.csrf, ok
+		}
+		jsonReply(w, 200, map[string]any{"auth": "bearer", "bearer": bearer, "csrf": csrf, "origin": s.opts.PublicURL})
 		return
 	}
 	p := s.passkey
@@ -23,15 +30,20 @@ func (s *Service) authStatus(w http.ResponseWriter, r *http.Request) {
 		csrf = randomToken("")
 		s.authCookie(w, "tlp_preauth", csrf, 600)
 	}
+	bearer := false
 	if sess, ok := s.passkeySession(r); ok {
 		csrf = sess.csrf
+	} else if sess, ok, handled := s.bearerSession(w, r, false); handled {
+		return
+	} else if ok {
+		csrf, bearer = sess.csrf, true
 	}
 	_, bootstrapErr := p.bootstrap.Authenticate(cookieValue(r, "tlp_bootstrap"))
 	_, recoveryErr := p.recovery.Authenticate(cookieValue(r, "tlp_recovery"))
 	first := p.store.CredentialCount() == 0
 	bootstrapVerified := first && bootstrapErr == nil
 	recoveryVerified := !first && recoveryErr == nil
-	jsonReply(w, 200, map[string]any{"auth": "passkey", "csrf": csrf, "origin": p.endpoint.Origin, "setup_required": first,
+	jsonReply(w, 200, map[string]any{"auth": "passkey", "bearer": bearer, "csrf": csrf, "origin": p.endpoint.Origin, "setup_required": first,
 		"bootstrap_available": first && (p.bootstrap.Enabled() || bootstrapVerified), "recovery_available": !first && (p.recovery.Enabled() || recoveryVerified),
 		"bootstrap_verified": bootstrapVerified, "recovery_verified": recoveryVerified})
 }
@@ -179,29 +191,6 @@ func (s *Service) deletePasskey(w http.ResponseWriter, r *http.Request, sess ses
 	jsonReply(w, 200, map[string]bool{"ok": true})
 }
 
-// Bound invalid host-secret attempts/maps without allowing another browser
-// sharing the TLS terminator's peer to lock out a valid, strong private secret.
 func (s *Service) limitBadHostSecret(w http.ResponseWriter, r *http.Request, action string) bool {
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	key := action + ":" + peer
-	now := time.Now()
-	s.authMu.Lock()
-	defer s.authMu.Unlock()
-	for k, a := range s.attempts {
-		if now.Sub(a.since) > time.Minute {
-			delete(s.attempts, k)
-		}
-	}
-	a := s.attempts[key]
-	if a.count >= 8 || (a.count == 0 && len(s.attempts) >= 1024) {
-		w.Header().Set("Retry-After", "60")
-		fail(w, 429, "Too many invalid host secrets; wait one minute")
-		return true
-	}
-	if a.count == 0 {
-		a.since = now
-	}
-	a.count++
-	s.attempts[key] = a
-	return false
+	return s.limitBadSecret(w, r, action, "Too many invalid host secrets; wait one minute")
 }

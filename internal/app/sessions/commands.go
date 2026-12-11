@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/session"
+	"github.com/term-llm/term-llm/internal/sessiondelete"
 	"github.com/term-llm/term-llm/internal/ui"
 )
 
@@ -239,7 +240,7 @@ func (a App) Delete(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("session '%s' not found", args[0])
 	}
 
-	if err := store.Delete(ctx, sess.ID); err != nil {
+	if err := sessiondelete.Delete(ctx, store, sess.ID); err != nil {
 		return fmt.Errorf("failed to delete session: %w", err)
 	}
 

@@ -134,6 +134,42 @@ func TestParseClientProviderYAMLRejectsForbiddenAndUnknownFields(t *testing.T) {
 	}
 }
 
+func TestParseClientProviderYAMLHeaders(t *testing.T) {
+	cfg, err := ParseClientProviderYAML([]byte("type: vllm\nheaders:\n  X-Discourse-AI-Site: sam\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Headers["X-Discourse-AI-Site"] != "sam" {
+		t.Fatalf("headers = %v", cfg.Headers)
+	}
+	for _, bad := range []string{
+		"headers:\n  x-api-key: secret",
+		"headers:\n  Host: evil.example.test",
+		"headers:\n  X-Token: $(op read secret)",
+		"headers:\n  X-Site: a\n  x-site: b",
+	} {
+		if _, err := ParseClientProviderYAML([]byte("type: vllm\n" + bad + "\n")); err == nil {
+			t.Errorf("accepted header config: %s", bad)
+		}
+	}
+}
+
+func TestImportTermLLMProviderYAMLKeepsPlainHeaders(t *testing.T) {
+	parsed, err := ImportTermLLMProviderYAML([]byte("frontier:\n  type: vllm\n  api_key: k\n  headers:\n    X-Discourse-AI-Site: sam\n    Authorization: Bearer x\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(parsed.Stripped, ","); got != "api_key,headers.Authorization" {
+		t.Fatalf("Stripped = %q", got)
+	}
+	if parsed.Config.Headers["X-Discourse-AI-Site"] != "sam" || len(parsed.Config.Headers) != 1 {
+		t.Fatalf("headers = %v", parsed.Config.Headers)
+	}
+	if !strings.Contains(parsed.ConfigYAML, "X-Discourse-AI-Site: sam") {
+		t.Fatalf("ConfigYAML lost header:\n%s", parsed.ConfigYAML)
+	}
+}
+
 func TestClientProviderConfigValidation(t *testing.T) {
 	cases := []struct {
 		name string

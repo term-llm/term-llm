@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/term-llm/term-llm/internal/sessiondelete"
 	"log"
 	"net/http"
 	"sort"
@@ -452,7 +453,7 @@ func (s *serveServer) promoteDraftMCPSelection(ctx context.Context, draftID, ses
 			return fmt.Errorf("session Update failed while promoting MCP selection to %s: %w", sessionID, err)
 		}
 	}
-	if err := s.store.Delete(ctx, draftID); err != nil {
+	if err := sessiondelete.Delete(ctx, s.store, draftID); err != nil {
 		return fmt.Errorf("draft session Delete failed after promoting MCP selection from %s: %w", draftID, err)
 	}
 	s.shellEndpoints.CloseSession(draftID)

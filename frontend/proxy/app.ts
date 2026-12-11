@@ -89,6 +89,9 @@ export function mountProxy(
   window.history.replaceState({ ...window.history.state, proxyNavigationIndex: historyIndex }, '');
   let tokenProtected = false;
   let tokenPending = false;
+  // Set while a gateway/operator header resumes the app, so a failed resume
+  // falls through to sign-in instead of looping.
+  let resumingBearer = false;
   let disposed = false;
   let epoch = 0;
   const status = el('p');
@@ -183,6 +186,7 @@ export function mountProxy(
       const snapshot = await api.state();
       if (disposed || current !== epoch) return;
       state = snapshot;
+      resumingBearer = false;
       // A read started before issuance is not permission to discard a new token.
       if (!preserveView && !tokenPending && (!tokenProtected || canDiscardToken)) {
         tokenProtected = false;
@@ -274,6 +278,28 @@ export function mountProxy(
   }
   function login() {
     if (disposed) return;
+    if (authStatus?.bearer && !resumingBearer) {
+      // The operator header still authenticates after a cookie session ends. A
+      // 401 re-enters login() with the guard set and shows sign-in; any other
+      // failure shows the retryable unavailable card.
+      resumingBearer = true;
+      closeView();
+      content.replaceChildren(el('p', 'Loading proxy state…'));
+      void context.run(async () => {
+        try {
+          await context.refresh();
+        } catch (error) {
+          if (!(error instanceof ProxyAPIError && error.status === 401)) {
+            resumingBearer = false;
+            authStatus = undefined;
+            login();
+          }
+          throw error;
+        }
+      });
+      return;
+    }
+    resumingBearer = false;
     notifications.clear();
     closeView();
     tools.replaceChildren();
@@ -297,7 +323,7 @@ export function mountProxy(
       focus();
       return;
     }
-    if (authStatus?.auth !== 'token') {
+    if (authStatus?.auth !== 'bearer') {
       showSignIn(
         card(
           'Sign in unavailable',
@@ -346,7 +372,8 @@ export function mountProxy(
     const tabs: Tab[] = ['Home', 'Routes', 'Secrets', 'Clients', 'Requests'];
     if (snapshot.has_native_usage) tabs.push('Usage');
     tabs.push('Debug');
-    if (snapshot.auth === 'passkey') tabs.push('Passkeys');
+    // The operator header cannot manage passkeys or end a gateway's sign-in.
+    if (snapshot.auth === 'passkey' && !snapshot.bearer) tabs.push('Passkeys');
     tabs.push('Admin');
     if (!tabs.includes(tab)) tab = 'Home';
     writeTab();
@@ -377,10 +404,12 @@ export function mountProxy(
         } finally {
           login();
         }
-        context.announce('Signed out.');
+        context.announce(
+          authStatus?.bearer ? 'Signed out; the admin header still grants access.' : 'Signed out.',
+        );
       }, logout);
     });
-    tools.replaceChildren(logout);
+    tools.replaceChildren(...(snapshot.bearer ? [] : [logout]));
     if (tab !== 'Requests' && tab !== 'Usage') tools.prepend(refresh);
     if (snapshot.mode === 'file' && tab !== 'Home') {
       const reload = button('Reload file', () => {

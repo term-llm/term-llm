@@ -45,7 +45,7 @@ func TestNativeGatewayCompletionRefreshUsesConfiguredRoot(t *testing.T) {
 
 func TestNativeGatewayCompletionSkipsDeferredRoots(t *testing.T) {
 	old := refreshEndpointModelsForCompletion
-	refreshEndpointModelsForCompletion = func(context.Context, config.ProviderConfig) error {
+	refreshEndpointModelsForCompletion = func(context.Context, string, config.ProviderConfig) error {
 		t.Error("deferred gateway reference resolved by completion")
 		return nil
 	}

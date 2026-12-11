@@ -17,6 +17,10 @@ type ConfigModelLimit struct {
 	Model       string
 	InputLimit  int
 	OutputLimit int
+
+	// ModelOverride registers only an exact provider/model input budget. The
+	// reserve is not a global output cap; request builders own output policy.
+	ModelOverride bool
 }
 
 // ConfigModelReasoningEfforts holds per-provider/model reasoning-effort
@@ -29,9 +33,10 @@ type ConfigModelReasoningEfforts struct {
 
 var (
 	configMu sync.RWMutex
-	// Provider-scoped: "provider\x00model" -> limit (always authoritative)
-	configProviderInputLimits  map[string]int
-	configProviderOutputLimits map[string]int
+	// Explicit per-model input overrides, keyed by provider and effective model name.
+	configModelInputOverrides map[string]int
+	// Provider defaults expand into provider/model entries and model-only fallbacks.
+	configProviderInputLimits map[string]int
 	// Model-only fallback: populated only when all providers agree on limits
 	configInputLimits  map[string]int
 	configOutputLimits map[string]int
@@ -121,16 +126,15 @@ func configKey(provider, model string) string {
 	return provider + "\x00" + model
 }
 
-// RegisterConfigLimits registers model token limits from user configuration.
-// These are used as a fallback when hardcoded tables return 0.
-// Limits are stored provider-scoped; model-only fallback is populated only
-// when all providers defining a model agree on the same limits.
+// RegisterConfigLimits registers explicit provider/model input overrides and
+// fallback limits inherited from provider defaults. Only the fallback limits
+// can be promoted to model-only entries when the providers' values agree.
 func RegisterConfigLimits(limits []ConfigModelLimit) {
 	configMu.Lock()
 	defer configMu.Unlock()
 
 	configProviderInputLimits = make(map[string]int, len(limits))
-	configProviderOutputLimits = make(map[string]int, len(limits))
+	configModelInputOverrides = make(map[string]int)
 
 	// First pass: populate provider-scoped maps and detect model-only collisions
 	inputByModel := make(map[string]int)
@@ -141,6 +145,12 @@ func RegisterConfigLimits(limits []ConfigModelLimit) {
 	for _, l := range limits {
 		model := strings.ToLower(l.Model)
 		provider := strings.ToLower(l.Provider)
+		if l.ModelOverride {
+			if l.InputLimit > 0 {
+				configModelInputOverrides[configKey(provider, model)] = l.InputLimit
+			}
+			continue
+		}
 
 		if l.InputLimit > 0 {
 			configProviderInputLimits[configKey(provider, model)] = l.InputLimit
@@ -150,7 +160,6 @@ func RegisterConfigLimits(limits []ConfigModelLimit) {
 			inputByModel[model] = l.InputLimit
 		}
 		if l.OutputLimit > 0 {
-			configProviderOutputLimits[configKey(provider, model)] = l.OutputLimit
 			if prev, exists := outputByModel[model]; exists && prev != l.OutputLimit {
 				outputConflict[model] = true
 			}
@@ -246,6 +255,12 @@ func configBaseModelAndEffortForProvider(provider, model string) (string, string
 	return "", "", nil
 }
 
+func configModelInputOverride(provider, model string) int {
+	configMu.RLock()
+	defer configMu.RUnlock()
+	return configModelInputOverrides[configKey(strings.ToLower(provider), model)]
+}
+
 func configInputLimitForProvider(provider, model string) int {
 	configMu.RLock()
 	defer configMu.RUnlock()
@@ -329,6 +344,12 @@ func InputLimitForProviderModel(providerName, model string) int {
 			info.ID = id
 		}
 		return rp.ResolveChatGPTContext(providerName, info).InputLimit
+	}
+
+	// An explicit deployment budget takes precedence over catalog and canonical
+	// defaults. Runtime-aware providers are consulted separately by the engine.
+	if limit := configModelInputOverride(providerName, model); limit > 0 {
+		return limit
 	}
 
 	// Copilot model metadata is account/provider-specific and fetched from the

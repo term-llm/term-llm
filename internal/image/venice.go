@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 	"net/http"
 	"strings"
@@ -42,6 +43,7 @@ type VeniceProvider struct {
 	model      string
 	editMdl    string
 	resolution string
+	headers    map[string]string
 	baseURL    string
 }
 
@@ -246,7 +248,7 @@ func (p *VeniceProvider) doJSONRequest(httpReq *http.Request, debugRaw bool) (*I
 	defer cancel()
 	client := *veniceHTTPClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := proxyclient.Do(&client, httpReq)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(&client, p.baseURL, false, p.headers), httpReq)
 	if err != nil {
 		debugRawImageLog(debugRaw, "Venice Error", "request failed: %v", err)
 		return nil, veniceRequestError(err)
@@ -264,7 +266,7 @@ func (p *VeniceProvider) doJSONRequest(httpReq *http.Request, debugRaw bool) (*I
 
 	if debugRaw {
 		debugRawImageLog(debugRaw, "Venice Response", "status=%d content-type=%s body_len=%d",
-			resp.StatusCode, resp.Header.Get("Content-Type"), len(body))
+			resp.StatusCode, providerhttp.DiagnosticText(resp, resp.Header.Get("Content-Type")), len(body))
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -294,7 +296,7 @@ func (p *VeniceProvider) doRawRequest(httpReq *http.Request, debugRaw bool) (*Im
 	defer cancel()
 	client := *veniceHTTPClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := proxyclient.Do(&client, httpReq)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(&client, p.baseURL, false, p.headers), httpReq)
 	if err != nil {
 		debugRawImageLog(debugRaw, "Venice Error", "request failed: %v", err)
 		return nil, veniceRequestError(err)
@@ -311,7 +313,7 @@ func (p *VeniceProvider) doRawRequest(httpReq *http.Request, debugRaw bool) (*Im
 	}
 
 	debugRawImageLog(debugRaw, "Venice Response", "status=%d content-type=%s body_len=%d",
-		resp.StatusCode, resp.Header.Get("Content-Type"), len(body))
+		resp.StatusCode, providerhttp.DiagnosticText(resp, resp.Header.Get("Content-Type")), len(body))
 
 	if resp.StatusCode != http.StatusOK {
 		if debugRaw {

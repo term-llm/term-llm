@@ -115,6 +115,15 @@ advanced route edit, **Add API key** opens the Secrets form without discarding
 the draft. Those secret and route writes are separate. Route saves do not probe
 an upstream.
 
+**Relay to an HTTPS API** creates a relay without a preset. Relays have one
+HTTPS route and no client config or automatic connection test. **Connection**
+uses a relay-specific editor and dry run (no upstream request). Add new keys
+atomically at creation, then add or rotate write-only keys in **Secrets** and
+select them in **Connection**. **Access** and **Clients** require a value for
+every per-client header when approving a relay; replacing values re-approves
+without issuing a token. Handoff instructions show the local base URL, token
+header and non-secret upstream header values, never upstream credentials.
+
 Subpath rules let one route, one client token and one grant serve several
 upstream roots. Each rule declares its own upstream, authentication and optional
 allowlist, with no parent substitution. OpenCode Go uses `/`, `/messages/` and
@@ -191,7 +200,8 @@ successful delete returns `{ "ok": true }`.
 
 Upstream origin/base-path or canonical substitution changes invalidate grants;
 local-prefix, enabled and local-auth-format changes and same-name secret rotation
-preserve them. File configuration changes drop incompatible grants fail-closed.
+preserve them, except that relays bind the client auth format to the approval.
+File configuration changes drop incompatible grants fail-closed.
 Warn before authority-bearing edits. Revoke, delete and disable block new requests,
 not requests already dispatched.
 

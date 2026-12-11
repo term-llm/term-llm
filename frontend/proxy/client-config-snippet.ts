@@ -60,7 +60,14 @@ export function termLLMConfigSection(
     onTokenFallback?: () => void;
   } = {},
 ): HTMLElement | undefined {
-  const ids = [...new Set(groups.map((group) => group.id).filter(Boolean))];
+  const ids = [
+    ...new Set(
+      groups
+        .filter((group) => group.family !== 'relay')
+        .map((group) => group.id)
+        .filter(Boolean),
+    ),
+  ];
   if (!ids.length) return undefined;
 
   // Omit providers so the client discovers every granted, advertised integration,

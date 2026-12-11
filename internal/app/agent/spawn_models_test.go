@@ -174,16 +174,18 @@ func TestResolveSpawnModelUsesAgyCatalogBeforeCheckingAllowlist(t *testing.T) {
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("TERM_LLM_AGY_PROXY_ROOT", "")
-	t.Setenv("AGY_TEST_ACCOUNT", "configured-account")
+	t.Setenv("TERM_LLM_CLI_WIRE_TRACE", "")
+	t.Setenv("TEST_ACCOUNT", "configured-account")
 	profile := filepath.Join(t.TempDir(), "profile")
 	if err := os.WriteFile(profile, []byte("configured-profile"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	script := `#!/bin/sh
 [ "$1" = models ] || exit 1
-[ "$AGY_TEST_SELECTED_ACCOUNT" = configured-account ] || exit 2
-[ "$AGY_TEST_PROFILE" = configured-profile ] || exit 3
+[ "$TEST_SELECTED_ACCOUNT" = configured-account ] || exit 2
+[ "$TEST_PROFILE" = configured-profile ] || exit 3
 printf 'claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n'
 `
 	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o700); err != nil {
@@ -192,7 +194,7 @@ printf 'claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\nclaude-opus-5-5-high\t
 	catalog := configDiscoveryCatalog()
 	pc := config.ProviderConfig{
 		AllowedModels: []string{"claude-opus-5-5-medium"},
-		Env:           map[string]string{"AGY_TEST_SELECTED_ACCOUNT": "${AGY_TEST_ACCOUNT}", "AGY_TEST_PROFILE": "file://" + profile},
+		Env:           map[string]string{"TEST_SELECTED_ACCOUNT": "${TEST_ACCOUNT}", "TEST_PROFILE": "file://" + profile},
 	}
 	catalog.cfg.Providers["agy-bin"] = pc
 	got, err := catalog.ResolveSpawnModel(context.Background(), "agy-bin:opus")
@@ -205,10 +207,10 @@ printf 'claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\nclaude-opus-5-5-high\t
 	if got, err := catalog.ResolveSpawnModel(context.Background(), "claude-bin:opus"); err != nil || got != "claude-bin:opus" {
 		t.Fatalf("Claude Code alias = %q, %v", got, err)
 	}
-	if got := pc.Env["AGY_TEST_SELECTED_ACCOUNT"]; got != "${AGY_TEST_ACCOUNT}" {
+	if got := pc.Env["TEST_SELECTED_ACCOUNT"]; got != "${TEST_ACCOUNT}" {
 		t.Errorf("shorthand resolution mutated the shared account reference: %q", got)
 	}
-	if got := pc.Env["AGY_TEST_PROFILE"]; got != "file://"+profile {
+	if got := pc.Env["TEST_PROFILE"]; got != "file://"+profile {
 		t.Errorf("shorthand resolution mutated the shared profile reference: %q", got)
 	}
 	if err := os.Remove(profile); err != nil {
@@ -218,7 +220,7 @@ printf 'claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\nclaude-opus-5-5-high\t
 	if got, err := catalog.ResolveSpawnModel(context.Background(), exact); err != nil || got != exact {
 		t.Fatalf("exact ID should skip discovery even with a missing profile: %q, %v", got, err)
 	}
-	if _, err := catalog.ResolveSpawnModel(context.Background(), "agy-bin:opus"); err == nil || !strings.Contains(err.Error(), "env.AGY_TEST_PROFILE") {
+	if _, err := catalog.ResolveSpawnModel(context.Background(), "agy-bin:opus"); err == nil || !strings.Contains(err.Error(), "env.TEST_PROFILE") {
 		t.Fatalf("shorthand should fail on an unresolved profile: %v", err)
 	}
 }

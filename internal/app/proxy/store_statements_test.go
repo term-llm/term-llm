@@ -38,11 +38,11 @@ func TestPreparedAuthorizationObservesCurrentAuthority(t *testing.T) {
 		}
 	}
 	check("initial grant", original, true)
-	if err := s.store.updateGrants(c.ID, nil, s.snap); err != nil {
+	if err := s.store.updateGrants(c.ID, nil, s.snap, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("removed grant", original, false)
-	if err := s.store.updateGrants(c.ID, []string{"r"}, s.snap); err != nil {
+	if err := s.store.updateGrants(c.ID, []string{"r"}, s.snap, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("explicit regrant", original, true)
@@ -52,7 +52,7 @@ func TestPreparedAuthorizationObservesCurrentAuthority(t *testing.T) {
 	current := s.snap.routes[0]
 	check("changed route authority", current, false)
 	check("stale route authority", original, false)
-	if err := s.store.updateGrants(c.ID, []string{"r"}, s.snap); err != nil {
+	if err := s.store.updateGrants(c.ID, []string{"r"}, s.snap, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("regrant changed authority", current, true)
@@ -60,14 +60,14 @@ func TestPreparedAuthorizationObservesCurrentAuthority(t *testing.T) {
 
 	// A prepared authorization must also survive the same live schema changes
 	// used by migration recovery, without retaining the invalidated grant.
-	if _, err := s.store.db.Exec(removeProxyV12 + removeProxyV10 + removeProxyV7 + removeProxyV6 + "DROP TABLE accounts; DROP TABLE money_history; DROP TABLE money_settings; ALTER TABLE grants RENAME COLUMN authority TO origin; PRAGMA user_version=1;"); err != nil {
+	if _, err := s.store.db.Exec(removeProxyV13 + removeProxyV12 + removeProxyV10 + removeProxyV7 + removeProxyV6 + "DROP TABLE accounts; DROP TABLE money_history; DROP TABLE money_settings; ALTER TABLE grants RENAME COLUMN authority TO origin; PRAGMA user_version=1;"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.initialize(); err != nil {
 		t.Fatal(err)
 	}
 	check("migration invalidated grant", current, false)
-	if err := s.store.updateGrants(c.ID, []string{"r"}, s.snap); err != nil {
+	if err := s.store.updateGrants(c.ID, []string{"r"}, s.snap, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("regrant after migration", current, true)

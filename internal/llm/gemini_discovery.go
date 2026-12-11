@@ -2,9 +2,7 @@ package llm
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -12,6 +10,8 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/providers/gemini"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/providerspec"
 )
 
 // GeminiDiscoveryScope uses the inference endpoint and resolved credential.
@@ -42,20 +42,38 @@ func GeminiDiscoveryScope(pc config.ProviderConfig) (*gemini.Provider, string, e
 		return nil, "", errors.New("missing Gemini API key: configure api_key or GEMINI_API_KEY")
 	}
 	p := gemini.NewWithOptions(apiKey, "", gemini.Options{BaseURL: gemini.ModelsURL(base)})
-	hash := sha256.Sum256([]byte(p.BaseURL() + "\x00" + apiKey))
-	return p, fmt.Sprintf("gemini-%x", hash[:16]), nil
+	headers, err := catalogHeaders(pc, providerspec.ManagedHeaders(config.ProviderTypeGemini)...)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := p.SetConfiguredHeaders(headers); err != nil {
+		return nil, "", err
+	}
+	key := providerhttp.ScopeFingerprint([]string{"gemini-models-v2", p.BaseURL(), apiKey, pc.ProxyBinding}, headers)
+	return p, "gemini-" + key, nil
 }
 
-// Read file-backed keys using the same local file/fragment parser as inference.
-// Do not memoize the secret: rotation must also change the catalog cache key.
+// LiveGeminiDiscoveryScope resolves the local file-backed key supported by
+// interactive web discovery. Read it afresh so rotation changes the request
+// and its cache key together. Passive lookups must use GeminiDiscoveryScope.
+func LiveGeminiDiscoveryScope(pc config.ProviderConfig) (*gemini.Provider, string, error) {
+	if pc.ProxyBinding == "" {
+		if ref := config.Cred(pc.APIKey); strings.HasPrefix(ref.Raw, "file://") {
+			key, err := config.ResolveValue(ref.Raw)
+			if err != nil || strings.TrimSpace(key) == "" {
+				return nil, "", errors.New("could not read Gemini discovery credential")
+			}
+			pc.ResolvedAPIKey = key
+		}
+	}
+	return GeminiDiscoveryScope(pc)
+}
+
 func geminiDiscoveryKey(pc config.ProviderConfig, base string) (string, error) {
 	if pc.ProxyBinding != "" {
 		return pc.ResolvedAPIKey, nil // bound token, not a vendor-key fallback
 	}
 	ref := config.Cred(pc.APIKey)
-	if strings.HasPrefix(ref.Raw, "file://") {
-		return config.ResolveValue(ref.Raw)
-	}
 	// ResolvedAPIKey alone is not proof of an explicit key: config resolution
 	// can populate it from GEMINI_API_KEY even for an empty env reference.
 	if base == "" {

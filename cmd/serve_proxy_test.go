@@ -67,8 +67,9 @@ func TestProxyPasskeyFlagsAndExplicitTokenMode(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--state-dir", t.TempDir(), "--admin-token-file", "not-read"}, "requires explicit --auth token"},
+		{[]string{"--state-dir", t.TempDir(), "--admin-token-file", "not-read"}, "cannot open private credential file"},
 		{[]string{"--state-dir", t.TempDir(), "--auth", "token"}, "--admin-token-file is required"},
+		{[]string{"--state-dir", t.TempDir(), "--auth", "bearer"}, "--admin-token-file is required"},
 		{[]string{"--state-dir", t.TempDir(), "--public-url", "https://proxy.example.test/custom/"}, "without a mount path"},
 	} {
 		root := &cobra.Command{Use: "test"}

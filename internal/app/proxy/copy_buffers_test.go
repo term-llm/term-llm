@@ -7,86 +7,21 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
-	"time"
+
+	"github.com/term-llm/term-llm/internal/app/proxy/copybuf"
 )
 
 func assertClearedCopyBuffer(t *testing.T, b []byte) {
 	t.Helper()
-	if len(b) != copyBufferSize || cap(b) != copyBufferSize {
-		t.Fatalf("copy buffer shape = %d/%d, want %d/%d", len(b), cap(b), copyBufferSize, copyBufferSize)
+	if len(b) != copybuf.Size || cap(b) != copybuf.Size {
+		t.Fatalf("copy buffer shape = %d/%d, want %d/%d", len(b), cap(b), copybuf.Size, copybuf.Size)
 	}
 	for i, value := range b {
 		if value != 0 {
 			t.Fatalf("proxied data retained at buffer offset %d", i)
 		}
 	}
-}
-
-func TestCopyBufferPoolClearsEntireBufferAndReuses(t *testing.T) {
-	pool := newCopyBufferPool(1)
-	b := pool.Get()
-	assertClearedCopyBuffer(t, b)
-	for i := range b {
-		b[i] = 0xff
-	}
-	pool.Put(b[:7])
-	// A caller retaining its original slice must observe clearing before Put
-	// returns, including bytes outside the shortened slice passed to Put.
-	assertClearedCopyBuffer(t, b)
-	reused := pool.Get()
-	if &reused[0] != &b[0] {
-		t.Fatal("returned buffer was not reused")
-	}
-	assertClearedCopyBuffer(t, reused)
-}
-
-func TestCopyBufferPoolBoundsRetentionAndNeverWaits(t *testing.T) {
-	pool := newCopyBufferPool(2)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for range 5 {
-			b := bytes.Repeat([]byte{0xff}, copyBufferSize)
-			pool.Put(b)
-			for _, value := range b {
-				if value != 0 {
-					t.Error("full pool discarded uncleared data")
-					return
-				}
-			}
-		}
-	}()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("returning a buffer to a full pool blocked")
-	}
-	if len(pool.buffers) != 2 {
-		t.Fatalf("retained %d buffers, want bounded capacity 2", len(pool.buffers))
-	}
-	// A third simultaneous checkout allocates rather than waiting for reuse.
-	for range 3 {
-		assertClearedCopyBuffer(t, pool.Get())
-	}
-}
-
-func TestCopyBufferPoolRejectsForeignSizes(t *testing.T) {
-	pool := newCopyBufferPool(2)
-	for _, size := range []int{0, copyBufferSize / 2, copyBufferSize * 2} {
-		b := bytes.Repeat([]byte{0xff}, size)
-		pool.Put(b)
-		if len(pool.buffers) != 0 {
-			t.Fatalf("retained foreign buffer of size %d", size)
-		}
-		for _, value := range b {
-			if value != 0 {
-				t.Fatalf("discarded foreign buffer of size %d was not cleared", size)
-			}
-		}
-	}
-	pool.Put(nil)
 }
 
 func TestCopyBufferPoolsAreServiceLocalAndConcurrencyBounded(t *testing.T) {
@@ -101,39 +36,15 @@ func TestCopyBufferPoolsAreServiceLocalAndConcurrencyBounded(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.Close() })
-		if cap(s.copyBuffers.buffers) != s.opts.MaxConcurrent || len(s.copyBuffers.buffers) != 0 {
+		if s.copyBuffers.Capacity() != s.opts.MaxConcurrent || s.copyBuffers.Retained() != 0 {
 			t.Fatal("service did not create a lazy, concurrency-bounded pool")
 		}
 		b := s.copyBuffers.Get()
 		s.copyBuffers.Put(b)
-		other := newCopyBufferPool(1)
+		other := copybuf.New(1)
 		if fresh := other.Get(); &fresh[0] == &b[0] {
 			t.Fatal("independent pools shared a response buffer")
 		}
-	}
-}
-
-func TestCopyBufferPoolConcurrentIsolation(t *testing.T) {
-	pool := newCopyBufferPool(4)
-	var workers sync.WaitGroup
-	for range 16 {
-		workers.Go(func() {
-			for range 16 {
-				b := pool.Get()
-				if len(b) != copyBufferSize || cap(b) != copyBufferSize || bytes.Count(b, []byte{0}) != copyBufferSize {
-					t.Error("concurrent checkout received retained data or a nonstandard buffer")
-					return
-				}
-				for i := range b {
-					b[i] = 0xff
-				}
-				pool.Put(b)
-			}
-		})
-	}
-	workers.Wait()
-	if len(pool.buffers) > 4 {
-		t.Fatal("concurrent reuse exceeded the retention bound")
 	}
 }
 
@@ -168,7 +79,7 @@ func TestForwardReturnsClearedCopyBuffer(t *testing.T) {
 			if !partial && !bytes.Equal(out.Body.Bytes(), payload) {
 				t.Fatal("buffer reuse altered opaque response bytes")
 			}
-			if len(s.copyBuffers.buffers) != 1 {
+			if s.copyBuffers.Retained() != 1 {
 				t.Fatal("response copy did not return its buffer")
 			}
 			assertClearedCopyBuffer(t, s.copyBuffers.Get())

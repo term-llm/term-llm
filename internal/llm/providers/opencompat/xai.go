@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 )
 
@@ -22,9 +23,10 @@ const (
 // Uses OpenAI-compatible chat completions for tool calling,
 // and the Responses API for native web/X search.
 type XAIProvider struct {
-	apiKey  string
-	model   string
-	baseURL string
+	apiKey            string
+	model             string
+	baseURL           string
+	configuredHeaders map[string]string
 }
 
 // NewXAIProvider creates a new xAI provider.
@@ -404,7 +406,24 @@ func (p *XAIProvider) makeHTTPRequest(ctx context.Context, url string, body []by
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	return proxyclient.Do(httpClient(), httpReq)
+	return p.doRequest(httpReq)
+}
+
+// SetConfiguredHeaders installs extras for xAI inference and discovery.
+func (p *XAIProvider) SetConfiguredHeaders(headers map[string]string) error {
+	normalized, err := providerhttp.NormalizeHeaders(headers, "Authorization", "Content-Type", "Accept")
+	if err == nil {
+		p.configuredHeaders = normalized
+	}
+	return err
+}
+
+func (p *XAIProvider) doRequest(req *http.Request) (*http.Response, error) {
+	client := httpClient()
+	if _, bound := proxyclient.Lookup(req.URL.String()); !bound {
+		client = providerhttp.WithHeaders(client, p.baseURL, false, p.configuredHeaders)
+	}
+	return proxyclient.Do(client, req)
 }
 
 // ListModels returns available models from the xAI API.
@@ -415,7 +434,7 @@ func (p *XAIProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 
-	resp, err := proxyclient.Do(httpClient(), httpReq)
+	resp, err := p.doRequest(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list models: %w", err)
 	}

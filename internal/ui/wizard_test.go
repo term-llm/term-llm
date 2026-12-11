@@ -189,9 +189,29 @@ func TestWizardTrimsAPIKeyEnvUniformly(t *testing.T) {
 }
 
 func TestWizardHasBinaryProbesForCompanionCLIs(t *testing.T) {
-	for _, name := range []string{"claude-bin", "grok-bin", "cursor-bin", "agy-bin"} {
+	for _, name := range []string{"claude-bin", "grok-bin", "cursor-bin", "vibe-bin"} {
 		if wizardBinaryProbes[name] == nil {
 			t.Errorf("missing binary probe for %s", name)
 		}
 	}
+}
+
+func TestWizardSafeAgyAvailabilityUsesOnlyPath(t *testing.T) {
+	yes := true
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"agy-bin": {Safe: &yes}}}
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "agy")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	for _, option := range detectAvailableProviders(cfg) {
+		if option.value == "agy-bin" {
+			if !option.available {
+				t.Fatal("agy on PATH not available")
+			}
+			return
+		}
+	}
+	t.Fatal("agy option missing")
 }

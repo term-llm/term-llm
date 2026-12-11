@@ -240,9 +240,15 @@ func TestCopilotListModelsFetchesLiveModelsAndCachesThem(t *testing.T) {
 		}`)
 	}))
 	defer server.Close()
-	(*rp.CopilotHTTPClientForTest) = server.Client()
-
-	provider := rp.CopilotProviderForTest(&credentials.CopilotCredentials{AccessToken: "oauth-token"}, server.URL, "session-token", time.Now().Add(time.Hour))
+	(*rp.CopilotHTTPClientForTest) = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		localReq, err := http.NewRequestWithContext(req.Context(), req.Method, server.URL+req.URL.Path, nil)
+		if err != nil {
+			return nil, err
+		}
+		localReq.Header = req.Header
+		return http.DefaultTransport.RoundTrip(localReq)
+	})}
+	provider := rp.CopilotProviderForTest(&credentials.CopilotCredentials{AccessToken: "oauth-token"}, "https://api.githubcopilot.com", "session-token", time.Now().Add(time.Hour))
 
 	models, err := provider.ListModels(context.Background())
 	if err != nil {
@@ -825,7 +831,18 @@ func TestOpenCodeGoListModelsMergesLiveCatalog(t *testing.T) {
 	server, recorder := rp.NewOpenCodeGoTestServerForTest(t)
 	defer server.Close()
 
-	provider := rp.NewOpenCodeGoProviderForTest("test-key", "chat-model", server.URL, server.URL+"/catalog", server.Client())
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == rp.OpenCodeGoBaseURLForTest+"/models" {
+			req = req.Clone(req.Context())
+			localReq, err := http.NewRequestWithContext(req.Context(), req.Method, server.URL+"/models", nil)
+			if err != nil {
+				return nil, err
+			}
+			req.URL = localReq.URL
+		}
+		return http.DefaultTransport.RoundTrip(req)
+	})}
+	provider := rp.NewOpenCodeGoProviderForTest("test-key", "chat-model", rp.OpenCodeGoBaseURLForTest, server.URL+"/catalog", client)
 	models, err := provider.ListModels(context.Background())
 	if err != nil {
 		t.Fatalf("ListModels: %v", err)

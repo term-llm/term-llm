@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/mentions"
 	"github.com/term-llm/term-llm/internal/tui/chat/composer"
 )
@@ -36,7 +37,7 @@ func (m *Model) modelMentionCatalog() []mentions.ModelProvider {
 		m.modelMentionProviders = m.modelMentionResolver()
 		return m.modelMentionProviders
 	}
-	m.modelMentionProviders = composer.LocalModelProviders(m.config, m.providerKey, providerHasLocalCredentials)
+	m.modelMentionProviders = composer.LocalModelProviders(m.config, m.providerKey, llm.LocalCredentialsCheck(m.config, providerHasLocalCredentials))
 	return m.modelMentionProviders
 }
 

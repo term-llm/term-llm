@@ -167,7 +167,7 @@ func TestClaudeSetupClearFencesLateOAuthAfterIdenticalRecreation(t *testing.T) {
 			}
 			other := Route{Name: "other", LocalPrefix: "/other/", Upstream: "https://example.test", Enabled: true}
 			configure(t, s, Config{Routes: []Route{native.Route, other}}, nil)
-			if err := s.store.updateGrants(out.CallerID, []string{native.Name, other.Name}, s.snap); err != nil {
+			if err := s.store.updateGrants(out.CallerID, []string{native.Name, other.Name}, s.snap, nil); err != nil {
 				t.Fatal(err)
 			}
 			scope := claudeForwardScope{caller: out.CallerID, route: native.Name, account: native.Account, authority: native.authority, identity: a.identityVersion}
@@ -203,7 +203,7 @@ func TestClaudeSetupClearFencesLateOAuthAfterIdenticalRecreation(t *testing.T) {
 				t.Fatal(err)
 			}
 			configure(t, s, Config{Routes: []Route{native.Route, other}}, nil)
-			if err := s.store.updateGrants(out.CallerID, []string{native.Name, other.Name}, s.snap); err != nil {
+			if err := s.store.updateGrants(out.CallerID, []string{native.Name, other.Name}, s.snap, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := claudeVaultBindingValid(context.Background(), s.store.db, scope); err != nil {

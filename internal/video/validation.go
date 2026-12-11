@@ -61,7 +61,7 @@ func validateRequest(req Request) error {
 	return nil
 }
 
-// ValidateRequest includes only fresh root-scoped cached constraints; it never
+// ValidateRequest includes only fresh connection-scoped cached constraints; it never
 // discovers models or reads original image files.
 func (p *VeniceProvider) ValidateRequest(req Request) error {
 	if err := ValidateRequest(req); err != nil {
@@ -71,7 +71,11 @@ func (p *VeniceProvider) ValidateRequest(req Request) error {
 	if duration == "" {
 		duration = DefaultDuration
 	}
-	if err := venice.ValidateVideoOptions(p.baseURL, req.Model, duration, req.Resolution); err != nil {
+	scope := p.catalogScope
+	if scope == "" {
+		scope = p.baseURL
+	}
+	if err := venice.ValidateVideoOptions(scope, req.Model, duration, req.Resolution); err != nil {
 		return &RequestNotSentError{err}
 	}
 	return nil

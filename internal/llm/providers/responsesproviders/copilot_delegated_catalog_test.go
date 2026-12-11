@@ -3,6 +3,7 @@ package responsesproviders
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/cache"
 	"github.com/term-llm/term-llm/internal/credentials"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
@@ -177,7 +179,9 @@ func TestCopilotNativeAndCustomCatalogs(t *testing.T) {
 	if got := GetCachedCopilotModels(); len(got) != 0 {
 		t.Fatalf("read legacy mixed catalog: %v", got)
 	}
-	const native = "https://api.business.githubcopilot.com"
+	// A native session-selected root need not be on the extras allowlist
+	// to contribute to the standard headerless catalog.
+	const native = "https://session-selected.example.test"
 	const custom = "https://custom-copilot.example.test/v1"
 	exchanges := 0
 	setCopilotCatalogTransport(t, func(req *http.Request) (*http.Response, error) {
@@ -215,6 +219,27 @@ func TestCopilotNativeAndCustomCatalogs(t *testing.T) {
 	}
 	if exchanges != 2 {
 		t.Fatalf("token exchanges = %d, want 2", exchanges)
+	}
+}
+
+func TestCopilotPrivateCatalogDoesNotHideCancellationOrAuthFailures(t *testing.T) {
+	p := NewCopilotProviderWithCreds(&credentials.CopilotCredentials{AccessToken: "test"}, "")
+	p.SetBaseURL("https://custom-copilot.example.test/v1")
+	if _, err := p.rememberCatalog([]copilotCatalogModel{{ModelInfo: ModelInfo{ID: "fixture"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, failure := range []error{
+		context.Canceled,
+		context.DeadlineExceeded,
+		&providerhttp.StatusError{StatusCode: http.StatusForbidden},
+	} {
+		if models, err := p.rememberCatalog(nil, failure); len(models) != 0 || !errors.Is(err, failure) {
+			t.Fatalf("expected original error instead of a catalog fallback, got %v, %v", models, err)
+		}
+	}
+	models, err := p.rememberCatalog(nil, &providerhttp.StatusError{StatusCode: http.StatusBadGateway})
+	if err != nil || len(models) != 1 || models[0].ID != "fixture" {
+		t.Fatalf("transient failure did not reuse same-scope catalog: %v, %v", models, err)
 	}
 }
 

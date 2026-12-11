@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 )
 
@@ -47,14 +47,15 @@ var defaultHTTPClient = newStreamingHTTPClient()
 // OpenAICompatProvider implements Provider for OpenAI-compatible APIs
 // Used by Ollama, LM Studio, and other compatible servers.
 type OpenAICompatProvider struct {
-	customBaseURL bool
-	baseURL       string // Base URL - /chat/completions is appended
-	chatURL       string // Full chat URL - used as-is (optional, overrides baseURL)
-	apiKey        string // Optional, most servers ignore it
-	model         string
-	effort        string // reasoning effort: "low", "medium", "high", "xhigh", or ""
-	name          string // Display name: "Ollama", "LM Studio", etc.
-	headers       map[string]string
+	customBaseURL     bool
+	baseURL           string // Base URL - /chat/completions is appended
+	chatURL           string // Full chat URL - used as-is (optional, overrides baseURL)
+	apiKey            string // Optional, most servers ignore it
+	model             string
+	effort            string // reasoning effort: "low", "medium", "high", "xhigh", or ""
+	name              string // Display name: "Ollama", "LM Studio", etc.
+	headers           map[string]string
+	configuredHeaders map[string]string
 	// requestHeaders supplies per-request headers that are unknown when the
 	// provider is constructed (for example a gateway's per-conversation session
 	// attribution). Values here override the static headers above.
@@ -256,6 +257,13 @@ type oaiUsage struct {
 	CompletionTokensDetails struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
+	// Some gateways, including GitHub Copilot, report reasoning at the top level.
+	TopLevelReasoningTokens int `json:"reasoning_tokens"`
+}
+
+// ReasoningTokenCount prefers the standard completion detail.
+func (u oaiUsage) ReasoningTokenCount() int {
+	return max(u.CompletionTokensDetails.ReasoningTokens, u.TopLevelReasoningTokens)
 }
 
 type oaiAPIError struct {
@@ -344,21 +352,7 @@ func normalizeCompatModelPrice(price float64) float64 {
 }
 
 func (p *OpenAICompatProvider) makeRequest(ctx context.Context, method, endpoint string, body []byte) (*http.Response, error) {
-	url := p.baseURL + endpoint
-
-	var bodyReader io.Reader
-	if body != nil {
-		bodyReader = bytes.NewReader(body)
-	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, method, url, bodyReader)
-	if err != nil {
-		return nil, err
-	}
-
-	p.applyHeaders(ctx, httpReq)
-
-	return proxyclient.Do(httpClient(), httpReq)
+	return p.requestAt(ctx, method, p.baseURL+endpoint, body, p.baseURL, false)
 }
 
 // applyHeaders sets the common request headers: content type, optional bearer
@@ -390,12 +384,12 @@ func (p *OpenAICompatProvider) makeChatRequest(ctx context.Context, req oaiChatR
 	}
 	// Use chatURL directly if set, otherwise use baseURL + endpoint
 	if p.chatURL != "" {
-		return p.makeRequestToURL(ctx, "POST", p.chatURL, body)
+		return p.requestAt(ctx, "POST", p.chatURL, body, p.chatURL, true)
 	}
 	return p.makeRequest(ctx, "POST", "/chat/completions", body)
 }
 
-func (p *OpenAICompatProvider) makeRequestToURL(ctx context.Context, method, url string, body []byte) (*http.Response, error) {
+func (p *OpenAICompatProvider) requestAt(ctx context.Context, method, url string, body []byte, scope string, exact bool) (*http.Response, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		bodyReader = bytes.NewReader(body)
@@ -408,11 +402,18 @@ func (p *OpenAICompatProvider) makeRequestToURL(ctx context.Context, method, url
 
 	p.applyHeaders(ctx, httpReq)
 
-	return proxyclient.Do(httpClient(), httpReq)
+	client := httpClient()
+	if _, bound := proxyclient.Lookup(url); !bound {
+		client = providerhttp.WithHeaders(client, scope, exact, p.configuredHeaders)
+	}
+	return proxyclient.Do(client, httpReq)
 }
 
 // ListModels returns available models from the server.
 func (p *OpenAICompatProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	if p.baseURL == "" {
+		return nil, fmt.Errorf("compatible model discovery requires base_url")
+	}
 	resp, err := p.makeRequest(ctx, "GET", "/models", nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list models: %w", err)
@@ -443,7 +444,7 @@ func (p *OpenAICompatProvider) ListModels(ctx context.Context) ([]ModelInfo, err
 		}
 		if m.ContextLength > 0 {
 			info.InputLimit = m.ContextLength
-		} else {
+		} else if !p.HasConfiguredHeaders() {
 			info.InputLimit = InputLimitForProviderModel(strings.ToLower(p.name), m.ID)
 		}
 		// Parse pricing. OpenRouter reports per-token prices as small decimals;
@@ -764,7 +765,7 @@ func (p *OpenAICompatProvider) Stream(ctx context.Context, req Request) (Stream,
 					CachedInputTokens:      cached,
 					ProviderRawInputTokens: chatResp.Usage.PromptTokens,
 					ProviderTotalTokens:    chatResp.Usage.TotalTokens,
-					ReasoningTokens:        chatResp.Usage.CompletionTokensDetails.ReasoningTokens,
+					ReasoningTokens:        chatResp.Usage.ReasoningTokenCount(),
 				}
 			}
 

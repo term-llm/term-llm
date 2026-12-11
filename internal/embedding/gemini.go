@@ -27,6 +27,7 @@ type GeminiProvider struct {
 	apiKey  string
 	model   string
 	baseURL string
+	headers map[string]string
 	client  *http.Client
 }
 
@@ -121,7 +122,7 @@ func (p *GeminiProvider) Embed(ctx context.Context, req EmbedRequest) (*Embeddin
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("x-goog-api-key", p.apiKey)
 
-	resp, err := proxyclient.Do(p.client, httpReq)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(p.client, p.baseURL, false, p.headers), httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("Gemini embedding API error: %w", err)
 	}

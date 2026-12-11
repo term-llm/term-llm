@@ -20,7 +20,6 @@ const (
 	cursorProxyRootEnv = "TERM_LLM_CURSOR_PROXY_ROOT"
 	grokProxyRootEnv   = "TERM_LLM_GROK_CLI_PROXY_ROOT"
 	vibeProxyRootEnv   = "TERM_LLM_VIBE_PROXY_ROOT"
-	agyProxyRootEnv    = "TERM_LLM_AGY_PROXY_ROOT"
 )
 
 // cliProxyBinding is one resolved scoped route and its private state directory.
@@ -45,10 +44,6 @@ func prepareCLIProxyEnvironment(provider string, env []string) ([]string, error)
 		return prepareGrokProxyEnvironment(env)
 	case strings.HasPrefix(provider, "vibe-bin"):
 		return prepareVibeProxyEnvironment(env)
-	case strings.HasPrefix(provider, "agy-bin"):
-		if envValue(env, agyProxyRootEnv) != "" {
-			return nil, fmt.Errorf("scoped agy-bin launches require the native rewrite proxy (no direct fallback)")
-		}
 	}
 	return env, nil
 }

@@ -2,23 +2,28 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/term-llm/term-llm/internal/app/proxy/grantscope"
 )
 
 type browserCallerInput struct {
-	ID              string          `json:"id,omitempty"`
-	Name            string          `json:"name,omitempty"`
-	Grants          json.RawMessage `json:"grants"`
-	Revision        *int64          `json:"revision,omitempty"`
-	Providers       json.RawMessage `json:"providers"`
-	ProviderChanges json.RawMessage `json:"provider_changes"`
+	ClientValues    routeClientValues `json:"client_values,omitempty"`
+	ID              string            `json:"id,omitempty"`
+	Name            string            `json:"name,omitempty"`
+	Grants          json.RawMessage   `json:"grants"`
+	Revision        *int64            `json:"revision,omitempty"`
+	Providers       json.RawMessage   `json:"providers"`
+	ProviderChanges json.RawMessage   `json:"provider_changes"`
 }
 
 type providerApproval struct {
-	ID       string `json:"id"`
-	Approved *bool  `json:"approved"`
+	ClientValues grantscope.Values `json:"client_values,omitempty"`
+	ID           string            `json:"id"`
+	Approved     *bool             `json:"approved"`
 }
 
 // Parse the alternatives before locking. Raw fields distinguish absence from
@@ -29,6 +34,9 @@ func (in browserCallerInput) approvals(method string) ([]providerApproval, error
 	}
 	if in.Grants != nil || method == http.MethodPost && in.ProviderChanges != nil || method == http.MethodPut && in.Providers != nil {
 		return nil, inputError("Use providers on creation or provider_changes on edit, not both and not alongside grants")
+	}
+	if method == http.MethodPut && in.ClientValues != nil {
+		return nil, inputError("Put client_values on each provider change")
 	}
 	if in.Revision == nil {
 		return nil, inputError("A configuration revision is required for provider approvals")
@@ -84,7 +92,7 @@ func (s *Service) changeCaller(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPut {
-		if err := s.store.updateGrants(in.ID, grants, s.snap); err != nil {
+		if err := s.store.updateGrants(in.ID, grants, s.snap, in.ClientValues); err != nil {
 			callerFailure(w, err)
 			return
 		}
@@ -92,11 +100,11 @@ func (s *Service) changeCaller(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, 200, map[string]bool{"ok": true})
 		return
 	}
-	s.issueBrowserCaller(w, in.Name, grants)
+	s.issueBrowserCaller(w, in.Name, grants, in.ClientValues)
 }
 
-func (s *Service) issueBrowserCaller(w http.ResponseWriter, name string, grants []string) {
-	caller, token, err := s.store.createCaller(name, grants, s.snap)
+func (s *Service) issueBrowserCaller(w http.ResponseWriter, name string, grants []string, values routeClientValues) {
+	caller, token, err := s.store.insertCaller(context.Background(), name, grants, s.snap, "", "", values)
 	if err != nil {
 		callerFailure(w, err)
 		return
@@ -117,30 +125,41 @@ func (s *Service) changeCallerProviders(w http.ResponseWriter, r *http.Request, 
 		callerFailure(w, err)
 		return
 	}
-	if err := checkProviderWorkers(s.snap.routes, routes, accountsByName(accounts)); err != nil {
-		callerFailure(w, err)
-		return
+	byAccount := accountsByName(accounts)
+	changes, values := make(map[string]string, len(routes)), make(map[string]string)
+	var names []string
+	for _, route := range s.snap.routes {
+		approval, touched := routes[route.Name]
+		if !touched {
+			continue
+		}
+		changes[route.Name] = "" // Revoke only this route.
+		if !*approval.Approved {
+			continue
+		}
+		if err := sharedWorkerRouteReady(route.Route, byAccount[route.Account]); err != nil {
+			callerFailure(w, err)
+			return
+		}
+		if r.Method == http.MethodPost {
+			names = append(names, route.Name)
+			continue
+		}
+		raw, err := encodeGrantValues(route, approval.ClientValues)
+		if err != nil {
+			callerFailure(w, err)
+			return
+		}
+		changes[route.Name], values[route.Name] = route.authority, raw
 	}
 	if r.Method == http.MethodPost {
-		names := make([]string, 0, len(routes))
-		for _, route := range s.snap.routes {
-			if routes[route.Name] {
-				names = append(names, route.Name)
-			}
+		if names == nil {
+			names = []string{}
 		}
-		s.issueBrowserCaller(w, in.Name, names)
+		s.issueBrowserCaller(w, in.Name, names, in.ClientValues)
 		return
 	}
-	changes := make(map[string]string, len(routes))
-	for _, route := range s.snap.routes {
-		if approved, touched := routes[route.Name]; touched {
-			changes[route.Name] = "" // Revoke only this route.
-			if approved {
-				changes[route.Name] = route.authority
-			}
-		}
-	}
-	if err := s.store.changeProviderGrants(r.Context(), in.ID, changes); err != nil {
+	if err := s.store.changeProviderGrants(r.Context(), in.ID, changes, values); err != nil {
 		callerFailure(w, err)
 		return
 	}
@@ -148,20 +167,9 @@ func (s *Service) changeCallerProviders(w http.ResponseWriter, r *http.Request, 
 	jsonReply(w, 200, map[string]bool{"ok": true})
 }
 
-func checkProviderWorkers(routes []activeRoute, approved map[string]bool, accounts map[string]AccountInfo) error {
-	for _, route := range routes {
-		if approved[route.Name] {
-			if err := sharedWorkerRouteReady(route.Route, accounts[route.Account]); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func expandProviderApprovals(groups map[string][]Route, approvals []providerApproval) (map[string]bool, error) {
+func expandProviderApprovals(groups map[string][]Route, approvals []providerApproval) (map[string]providerApproval, error) {
 	seen := make(map[string]bool)
-	routes := make(map[string]bool)
+	routes := make(map[string]providerApproval)
 	for _, approval := range approvals {
 		members, found := groups[approval.ID]
 		if !found || seen[approval.ID] {
@@ -170,9 +178,12 @@ func expandProviderApprovals(groups map[string][]Route, approvals []providerAppr
 		if approval.Approved == nil {
 			return nil, inputError("Each provider change requires an explicit approved boolean")
 		}
+		if !*approval.Approved && approval.ClientValues != nil {
+			return nil, inputError("client_values cannot be supplied when revoking a provider")
+		}
 		seen[approval.ID] = true
 		for _, route := range members {
-			routes[route.Name] = *approval.Approved
+			routes[route.Name] = approval
 		}
 	}
 	return routes, nil

@@ -46,8 +46,8 @@ grouping shows route names, so a multi-route provider such as `chatgpt` can
 appear as `chatgpt` and `chatgpt-backend`.
 Presets group routes that share a key or account: for example, Exa REST and Exa
 MCP are two routes of provider `exa`. Each provider belongs to one family:
-**Inference**, **Search**, **Media**, **Embeddings** or **Classification**. The
-family groups providers; it does not limit which features their routes serve.
+**Inference**, **Search**, **Media**, **Embeddings**, **Classification** or
+**Relay**. Non-relay routes can serve features across families.
 Search, media, embeddings and classification presets use their canonical
 provider names. Inference can have separately named providers such as
 `chatgpt-work`.
@@ -135,6 +135,154 @@ routes, without changing approvals. If a Grok account was already signed out
 before the proxy began retaining its identity, it cannot verify a reconnect.
 Create a separately named provider for the account and explicitly approve the
 clients that need it. For file-managed routes, have the operator make the change.
+
+## Share a GitHub Copilot subscription
+
+1. Choose **Providers → Add provider → GitHub Copilot**, then **Sign in to
+   GitHub Copilot**.
+2. Open GitHub from the proxy, enter the one-time code and authorize the
+   request. The proxy then checks with GitHub that the account has Copilot
+   access and opens a Copilot session. If the account has no Copilot plan,
+   sign-in stops and nothing is created; an account that can sign up for
+   Copilot Free is told so. Otherwise the proxy stores the login and creates one
+   Copilot route (`/copilot/` by default) on the API host GitHub assigns to the
+   account's plan: individual (Free and Pro), business or enterprise.
+3. The proxy runs a connection test straight away and reports how many models
+   the account can use. Approve the apps or devices that should use Copilot on
+   the provider's **Access** tab. With the proxy URL and client token
+   configured, try `term-llm models --provider copilot`. If the client has a
+   `proxy.providers` allowlist, include `copilot`.
+
+Clients don't need a local `term-llm auth login copilot`. The login is pinned to
+the GitHub user, so **Connection → Reconnect GitHub Copilot** renews only that
+account and keeps client access. To import an existing GitHub token instead,
+use **Advanced → Import credentials or use a saved account**. Accounts imported
+that way can't be reconnected through sign-in.
+
+## Test a provider's connection
+
+Use **Test connection** at the top of a provider's page to confirm that it
+works end to end. The proxy sends a read-only model-list request through the
+provider's main route. It uses the route's real upstream credentials, including
+account refresh, and reports the HTTP status, model count, a few model IDs and
+the latency. Upstream response bodies and credentials are never shown. The test
+follows the route's access policy: if `allow` doesn't permit listing models, the
+proxy says the route can't be tested automatically instead of bypassing the
+policy. The button appears for built-in inference providers with an enabled
+route. Search, media, custom and relay routes don't have an automatic test.
+
+## Relay any HTTPS API
+
+Hold a key for any service. Clients get their own revocable token; the proxy
+swaps it for your key on the way to one fixed host, for the requests you allow.
+A relay can serve GitHub, Discourse, or a private HTTPS API without a preset.
+Relays are not advertised in term-llm provider discovery. Use the service's own
+client or make HTTP requests directly to the relay mount.
+
+1. Open **Providers → Add provider → Relay to an HTTPS API**. Enter the
+   upstream URL, the header and optional prefix clients use for their tokens,
+   and the header, prefix and secret the proxy uses upstream. Add any fixed or
+   per-client headers, then enter the allowed methods and paths.
+2. In **Access**, approve an existing client or choose **New client**. For
+   per-client headers, enter one value for every declared name. Values are
+   stored with that client's approval, with no default or inheritance. Changing
+   a value re-approves the client without issuing a new token. Changing the set
+   of per-client header names or the client token header or prefix requires
+   fresh approvals.
+3. Share the base URL and token header shown in the connection instructions.
+   A new token is shown only once. The proxy sets the upstream API key and the
+   fixed and per-client headers; clients do not need to send those values.
+
+In **Connection → Dry run**, select a client and enter an HTTP method and
+path relative to the relay mount, such as `/t/123?sort=date`. The preview
+shows whether the request would be allowed, the matched entry, the upstream
+URL when available, and the managed headers with secrets redacted. It never
+contacts the upstream or consumes rate-limit capacity.
+
+### Relay restrictions
+
+- A relay owns a single route to one HTTPS origin, optionally with a fixed base
+  path. No query or fragment in the upstream URL, HTTP, DNS SRV, WebSocket,
+  subpath rules, trusted accounts, or term-llm client config.
+- At least one `allow` entry is required. Use `METHOD /prefix` for a literal
+  prefix, `METHOD =/exact` for one path, or `METHOD /prefix/*` for a safe suffix
+  below the slash. Unmatched requests are denied. `TRACE` and `CONNECT` are not
+  allowed. Redirects are refused; see [Forwarding behavior](#forwarding-behavior).
+- The proxy strips client-supplied values for managed headers before setting
+  its own and rejects duplicate values for those headers. Query parameters
+  named like a managed header (case-insensitive, with `-` treated as `_`) or
+  named `api_key` or `access_token` are rejected.
+- Relay responses override `Content-Security-Policy: sandbox`,
+  `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. The sandbox
+  gives rendered upstream pages an opaque origin, separate from the admin UI.
+- Optional `rate_limit_per_minute` limits each client on this route to
+  1–100000 requests per minute. Over-limit requests return `429` with
+  `Retry-After` and are not sent upstream. The limit is in memory and separate
+  from any quota imposed by the service on the shared key.
+- **Requests** shows the actual request path (redacted and capped at 2 KiB,
+  without the query) and the matched allow rule separately. The UI includes
+  the local mount in both; the exported path and rule are relative to that mount.
+  When no rule matches, the UI shows that the request was denied. It also shows
+  the per-client header values applied after admission, with recognized secrets redacted. These are
+  the values in the approval at request time, not arbitrary request headers.
+  Older relay records contain only the rule; their original paths cannot be
+  recovered, and path filters still match the patterns stored in those rows.
+  Relay details show HTTP and transfer metadata, not model usage or pricing.
+
+Use a narrowly scoped upstream key. Endpoints that mint credentials can let a
+client keep access after you revoke its proxy token. Path rules cannot see
+request bodies, so they cannot distinguish actions sent to the same GraphQL or
+RPC endpoint. The proxy does not rewrite absolute upstream URLs in responses;
+following one bypasses the proxy.
+
+### Discourse example
+
+Discourse accepts an `Api-Key` and an `Api-Username`. This operator YAML uses
+one fixed username, `relay-bot`, and only allows topic reads under `/t/` and
+posting to `/posts.json`. Give the upstream key only the permissions you intend
+to delegate.
+
+```yaml
+providers:
+  forum:
+    label: Discourse
+    family: relay
+routes:
+  - name: forum
+    provider: forum
+    local_prefix: /forum/
+    upstream: https://forum.example.com
+    enabled: true
+    caller_auth: {header: Api-Key}
+    set_headers:
+      Api-Key: {secret: forum-key}
+      Api-Username: {value: relay-bot}
+    allow:
+      - GET /t/*
+      - POST =/posts.json
+    rate_limit_per_minute: 30
+secrets:
+  forum-key:
+    file: /run/secrets/forum-key
+```
+
+For **Admin** YAML import, store the key under **Secrets** first and use
+`forum-key: {stored: forum-key}` under `secrets` instead of a file reference.
+Clients call `https://proxy.example.com/forum/t/123` with their proxy token in
+`Api-Key` (no prefix), not the upstream key.
+
+To use a different Discourse username for each client, replace the route's
+`set_headers` block with the following and add `client_values` at the same level
+as `set_headers`. Keep the other route fields unchanged:
+
+```yaml
+set_headers:
+  Api-Key: {secret: forum-key}
+client_values: [Api-Username]
+```
+
+In **Access**, enter each client's `Api-Username` and approve it. Missing
+values never fall back to the former fixed username.
 
 ## Run native Claude Code through the proxy
 
@@ -263,8 +411,9 @@ launcher does not use them and never edits your Claude settings.
 This setup is for the **Antigravity personal subscription**, not Antigravity
 Enterprise and not the Gemini API key preset. Operator sign-in and the standalone
 `term-llm proxy run agy` launcher require Linux and `agy 1.5.12` or newer.
-The bound `agy-bin` provider also runs on macOS with `agy 1.5.13` or newer and
-`/usr/bin/sandbox-exec`. Use HTTPS for remote proxy URLs; plain HTTP is accepted
+On macOS the bound ACP worker requires `agy 1.5.13` or newer and
+`/usr/bin/sandbox-exec`; the live custom-agent/MCP combination is not yet
+verified there. Use HTTPS for remote proxy URLs; plain HTTP is accepted
 only on loopback.
 
 1. Choose **Providers → Add provider → Antigravity**, then
@@ -287,29 +436,27 @@ only on loopback.
    removes all Antigravity proxy routes, their grants and saved proxy sign-ins.
    Other providers, request history and your normal Antigravity setup are unchanged.
 
-For term-llm's `agy-bin` provider, use the optional provider YAML shown with the
-launcher. For example:
+For term-llm's `agy-bin` provider, enable discovery for that provider with
+the global `proxy:` block, not `providers.agy-bin.proxy`. Use the discovery base URL (including a mount
+prefix if applicable) and the worker's scoped token, not a Google credential:
 
 ```yaml
-providers:
-  agy-bin:
-    proxy:
-      url: https://proxy.example.test/agy-bin/
-      token: file:///run/secrets/agy-proxy-token
+proxy:
+  url: https://proxy.example.test
+  token: file:///run/secrets/agy-proxy-token
+  providers: [agy-bin]
 ```
 
-Use the worker’s route URL and scoped proxy token, not the bare proxy origin or
-a Google credential. Once the operator has completed sign-in, run a prompt
-through the bound provider on Linux or macOS:
+The standalone `proxy run agy --url` instead takes the **scoped route** URL.
+After operator enrollment, try `term-llm ask -p agy-bin 'Hello'` on the worker.
+`term-llm agy-login` is for personal profiles, not shared subscriptions.
 
-```sh
-term-llm ask -p agy-bin 'Hello'
-```
-
-On macOS, the child uses a private OAuth file and can only connect over IP to
-loopback, where term-llm runs its rewrite proxy and tool bridge. It does not
-use your login Keychain. On Linux you can also run `term-llm proxy run agy`
-to start a standalone native worker.
+Bound ACP connects directly to the upstream credential proxy; there is no
+local request-rewriting proxy. On macOS, file-token storage and a mandatory
+sandbox keep the child out of the login Keychain. The sandbox permits
+loopback for the MCP bridge and outbound connections to the upstream port on
+**any host** (a port rule, not a host allowlist). On Linux you can also run
+`term-llm proxy run agy` to start a standalone native worker.
 
 The launcher isolates native credential state from normal `agy` use. The proxy
 handles the operator’s OAuth exchange and refresh through its provider-scoped
@@ -320,10 +467,12 @@ endpoint `GET /oauth2/v2/userinfo` on `www.googleapis.com`. It does not proxy
 arbitrary Google APIs or browser traffic. See [Forwarding behavior](#forwarding-behavior) for the worker
 isolation requirements.
 
-On Linux and macOS, `term-llm usage -p agy-bin` runs agy's read-only `/usage`
-command through the same bound worker path as inference, in a fresh private
-profile. It reports the shared subscription's quota and does not fall back to
-your local agy login.
+Before each bound ACP, usage, models or cleanup process starts, the scoped
+worker HOME is reseeded with a proxy-issued placeholder, not a real Google
+token. This file stays in place for concurrent workers. `term-llm usage -p
+agy-bin` runs `agy usage --json` in that same HOME; neither usage nor inference
+falls back to the local login. **Shared login is outside the personal ACP
+profile’s “designed to comply; not confirmed by Google” statement.**
 
 ### Upgrade an existing native route
 
@@ -585,7 +734,7 @@ its API key is sent in the request URL rather than an authentication header.
 Under **Providers**, select a provider and choose **Connection → Edit → Advanced**;
 manual credential JSON is still supported for
 `chatgpt`, `grok`, `copilot` and `aws-sigv4`. Use the guided sign-in for new
-ChatGPT and Grok plan routes.
+ChatGPT, Grok and GitHub Copilot plan routes.
 Select the account when creating its route. Credentials are write-only; metadata
 contains state, mode and expiry. Account-managed headers cannot also have static
 substitutions. Origins and API paths are restricted to that integration. Sign-out
@@ -901,8 +1050,10 @@ once a second using the applied filters. Unchanged results stay in place, and
 changes wait while you inspect a request. Older pages and hidden tabs do not poll.
 JSON export uses the applied query and includes
 up to 1,000 matching metadata records, never bodies, query strings, arbitrary
-headers or secret values. Admission commits before dispatch; incomplete outcomes
-remain unknown. Requests default to 30-day retention; financial history is separate.
+headers or secret values. For relays, this includes the redacted path, matched
+rule, and redacted per-client header values applied by the proxy. Admission
+commits before dispatch; incomplete outcomes remain unknown. Requests default
+to 30-day retention; financial history is separate.
 Path redaction cannot detect arbitrary secrets: avoid sensitive path identifiers.
 
 ### Request insights
@@ -978,7 +1129,7 @@ HTTP upstreams need explicit `allow_insecure_http: true`. Prefixes must be canon
 non-overlapping, non-root and end with `/`; admin/asset/health paths are reserved.
 There is no interpolation, command execution or body rewriting.
 
-Without `allow`, routes can grant all methods and relative paths under their
+On non-relay routes, omitting `allow` can grant all methods and relative paths under the
 upstream base, potentially including management APIs. Use narrow credentials.
 Plain entries such as `POST /responses` match by literal path prefix, not by
 segment or exact path. Use `POST =/responses` to match only the exact path
@@ -1083,11 +1234,67 @@ If keys are lost, restart the same store with a fresh private
 Recovery invalidates sessions but retains old keys: explicitly revoke lost keys,
 then remove the recovery flag/file. Routes and upstream credentials are unchanged.
 
-### Explicit token compatibility mode
+### Operator secret: bearer mode, auth gateways and automation
 
-Legacy/local administration may use `--auth token --admin-token-file <private-file>`.
-Rotate by replacing the file and restarting; eight-hour sessions also end on restart.
-Passkey mode has no admin-token bypass, and incompatible auth flags are rejected.
+`--admin-token-file <private-file>` provisions one full-admin operator secret
+(at least 32 non-whitespace characters; use `openssl rand -hex 32`). It follows
+the same bearer pattern as `serve` and Hub:
+
+- `--auth bearer --admin-token-file F` administers without passkeys. The browser
+  sign-in form accepts the secret, and every `/_proxy/api/` request may instead
+  send exactly one `Authorization: Bearer <secret>` or `X-Api-Key: <secret>`
+  header. `--auth token` is an older name for the same mode.
+- `--auth passkey --admin-token-file F` keeps passkey sign-in and also accepts
+  the header, like Hub's `--auth passkey --token`. The header cannot list,
+  add or delete passkeys, or revoke sessions; that still needs a passkey.
+
+Behind an auth gateway (SSO, an access proxy, or a third-party app), let the
+gateway authenticate people and inject the header on admin paths only. The UI
+then opens without a sign-in screen and hides **Sign out**; sign out at the
+gateway. Don't inject it on client routes, `/_proxy/client/` or
+`/_proxy/manage/`; those use client tokens and admin API keys. Send exactly one
+of the two headers: strip any incoming `Authorization` when injecting
+`X-Api-Key` (as below), or strip `X-Api-Key` when injecting `Authorization`.
+A request carrying two operator credentials is rejected; other `Authorization`
+schemes such as `Basic` are ignored. The bootstrap and recovery secrets must
+differ from the operator secret.
+
+```caddyfile
+proxy.example.test {
+    @admin path / /_proxy /_proxy/ /_proxy/api/* /_proxy/assets/*
+    handle @admin {
+        forward_auth sso.internal:4180 {
+            uri /oauth2/auth
+        }
+        reverse_proxy 127.0.0.1:8082 {
+            header_up -Authorization
+            header_up X-Api-Key {env.PROXY_ADMIN_SECRET}
+        }
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8082 {
+            flush_interval -1
+        }
+    }
+}
+```
+
+A header injected by a gateway is sent automatically, like a cookie, so the
+browser checks still apply. Browser mutations need the matching `Origin`
+and the `X-CSRF-Token` returned by `GET /_proxy/api/auth/status` or
+`GET /_proxy/api/state`. Scripts and services that send neither `Origin` nor
+`Sec-Fetch-Site` can call the admin API directly:
+
+```sh
+curl -fsS -H "X-Api-Key: $(cat ./proxy-secrets/admin)" https://proxy.example.test/_proxy/api/state
+```
+
+Unlike [admin API keys](#provision-clients-with-an-admin-api-key), the
+operator secret has full administrative access and cannot be revoked from the
+UI. Send it only over loopback or HTTPS. Eight invalid header attempts from a
+peer within a minute return `429`. Rotate it by replacing the file and
+restarting the proxy; browser sessions created with the sign-in form also end
+on restart.
 
 ### HTTPS termination and hostname routing
 
@@ -1112,11 +1319,20 @@ administration; network/rate limits still matter. Protect machine traffic with T
 
 ## Forwarding behavior
 
+A provider's client config may list non-secret `headers` (for example
+`X-Discourse-AI-Site: sam`). The proxy adds them to every upstream request on
+that provider's routes and does not advertise them to clients. Route header
+substitutions win on a name clash; credential headers such as `Authorization`
+or `x-api-key` must be stored secrets on the route instead.
+
 Headers replace rather than append. Duplicate credentials are rejected. Client
 auth, cookies, forwarding/rewrite/proxy and hop-by-hop headers are stripped;
 upstream Host is fixed and Set-Cookie removed. Opaque bodies, escaped identifiers
 and raw queries pass through. Usage-enabled routes request identity encoding;
 unexpected encodings/extensions remain unmeasured. Redirects are never followed.
+Routes in `refuse` mode (including all relays) return `502` for upstream `301`,
+`302`, `303`, `307` and `308`. `304 Not Modified` passes through, including in
+`refuse` mode.
 Traversal, controls, absolute targets, CONNECT and unsupported upgrades are refused
 by ordinary forwarding. The constrained Claude Code and personal Antigravity
 tunnels above are separate CONNECT paths that intercept TLS only for their fixed
@@ -1215,8 +1431,8 @@ Back up state before upgrading; a v11 proxy will not open v12 state for writes.
 Capture is **off by default**. Open **Debug** in the signed-in proxy UI to enable
 or disable it without restarting, and inspect captured request/response payloads.
 Enabling requires confirmation that raw data may contain secrets. Disabling stops
-capture, including active streams, without interrupting forwarding. Toggle changes
-apply only until restart; startup follows the CLI options.
+capture, including active streams, without interrupting forwarding. The toggle
+persists across restarts; `--debug-payload-dir` always starts with capture on.
 
 Without a directory flag, captures use `<state-dir>/debug-payloads`. To choose
 another private archive and start with capture enabled, keep your other startup
@@ -1283,8 +1499,8 @@ without interrupting proxy traffic. The request ledger is unaffected. The raw
 preview reads at most 64 KiB per page and indicates separately when a capture
 lost the tail. For a one-off larger capture, use `--debug-payload-max-bytes
 8388608` (8 MiB per body or direction); this does not restore data omitted from
-an existing capture. Disable capture after debugging. Restart without `--debug-payload-dir` to leave startup
-capture off.
+an existing capture. Disable capture after debugging; an enabled toggle stays on
+across restarts until you turn it off.
 
 ### What is and is not verified
 

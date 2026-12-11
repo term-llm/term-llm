@@ -291,7 +291,7 @@ func (p *VeniceProvider) do(ctx context.Context, endpoint string, payload any, d
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if debug {
-		debugLog("Venice Music Response", "status=%d content-type=%s body_len=%d", resp.StatusCode, contentType, len(body))
+		debugLog("Venice Music Response", "status=%d content-type=%s body_len=%d", resp.StatusCode, providerhttp.DiagnosticText(resp, contentType), len(body))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, "", providerhttp.NewStatusError("Venice", resp, body)
@@ -407,7 +407,7 @@ func (p *ElevenLabsProvider) do(ctx context.Context, endpoint string, payload an
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if debug {
-		debugLog("ElevenLabs Music Response", "status=%d content-type=%s body_len=%d", resp.StatusCode, contentType, len(body))
+		debugLog("ElevenLabs Music Response", "status=%d content-type=%s body_len=%d", resp.StatusCode, providerhttp.DiagnosticText(resp, contentType), len(body))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, "", providerhttp.NewStatusError("ElevenLabs", resp, body)
@@ -492,7 +492,7 @@ func fetchURL(ctx context.Context, rawURL string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("create audio download request: %w", err)
 	}
-	resp, err := proxyclient.Do(http.DefaultClient, req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, "", requestError(err)
 	}

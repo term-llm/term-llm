@@ -105,7 +105,7 @@ export function providerConfigSection(
     field(
       'Provider YAML',
       textarea,
-      'Served by GET /_proxy/client/v2/providers to approved clients. Paste a local term-llm block and use Clean pasted YAML to strip api_key, base_url and enabled.',
+      'Served by GET /_proxy/client/v2/providers to approved clients. Paste a local term-llm block and use Clean pasted YAML to strip api_key, base_url and enabled. Non-secret headers are added by the proxy to every upstream request for this provider.',
     ),
     notice,
   );

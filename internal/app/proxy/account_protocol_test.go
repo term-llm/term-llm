@@ -28,7 +28,7 @@ func TestAccountRefreshProtocolKinds(t *testing.T) {
 					issuer.Add(1)
 					switch kind {
 					case "copilot":
-						if r.Method != "GET" || r.Header.Get("Authorization") != "token synthetic-github-token" || r.Header.Get("Editor-Version") == "" {
+						if r.Method != "GET" || r.Header.Get("Authorization") != "token synthetic-github-token" || r.Header.Get("Editor-Version") == "" || r.Header.Get("X-Github-Api-Version") != "2025-04-01" {
 							t.Error("incorrect Copilot exchange")
 						}
 						json.NewEncoder(w).Encode(map[string]any{"token": "synthetic-new-access", "expires_at": time.Now().Add(time.Hour).Unix(), "endpoints": map[string]string{"api": upstreamURL}})
@@ -55,7 +55,7 @@ func TestAccountRefreshProtocolKinds(t *testing.T) {
 						t.Error("Grok identity")
 					}
 				case "copilot":
-					if r.Header.Get("Copilot-Integration-Id") != "vscode-chat" {
+					if r.Header.Get("Copilot-Integration-Id") != "vscode-chat" || r.Header.Get("X-Github-Api-Version") != "2026-08-01" {
 						t.Error("Copilot client contract")
 					}
 				}

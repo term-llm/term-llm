@@ -19,7 +19,9 @@ func TestDeviceReconnectMetadata(t *testing.T) {
 		{"issuer", "chatgpt", "private-id", "", accountOperator{Issuer: "https://private-issuer.invalid"}, "custom_settings"},
 		{"origin", "grok", "private-id", "", accountOperator{Origins: []string{"https://private-origin.invalid"}}, "custom_settings"},
 		{"client", "grok", "private-id", "", accountOperator{ClientID: "private-client"}, "custom_settings"},
-		{"unrelated kind", "copilot", "", "", accountOperator{}, ""},
+		{"imported copilot", "copilot", "", "", accountOperator{}, "missing_identity"},
+		{"pinned copilot", "copilot", "private-id", "", accountOperator{}, "eligible"},
+		{"unrelated kind", "aws-sigv4", "", "", accountOperator{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testService(t)

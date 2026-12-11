@@ -2,15 +2,15 @@ package cmd
 
 import (
 	"context"
-	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
-	"maps"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
+	"github.com/term-llm/term-llm/internal/llm/factory"
 	"github.com/term-llm/term-llm/internal/llm/providers/anthropic"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
 	"github.com/term-llm/term-llm/internal/llm/providers/ollama"
@@ -33,14 +33,14 @@ const (
 )
 
 var (
-	refreshAgyBinModelsForCompletion    = clibin.RefreshAgyBinModelsIfStale
+	refreshAgyBinModelsForCompletion    = factory.RefreshAgyModelsIfStale
 	refreshGrokBinModelsForCompletion   = clibin.RefreshGrokBinModelsIfStale
 	refreshClaudeBinModelsForCompletion = clibin.RefreshClaudeBinModelsIfStale
 	refreshVibeBinModelsForCompletion   = clibin.RefreshVibeBinModelsIfStale
 	refreshOllamaModelsForCompletion    = ollama.RefreshOllamaModelsIfStale
 	refreshGeminiModelsForCompletion    = llm.RefreshGeminiModelsIfStale
 	refreshZenModelsForCompletion       = responsesproviders.RefreshZenModelsIfStale
-	refreshEndpointModelsForCompletion  = llm.RefreshEndpointModelsIfStale
+	refreshEndpointModelsForCompletion  = llm.RefreshProviderEndpointModelsIfStale
 	refreshAnthropicModelsForCompletion = anthropic.RefreshAnthropicModelsIfStale
 	claimAnthropicCatalogRefresh        = anthropic.ClaimAnthropicCatalogRefresh
 )
@@ -48,8 +48,10 @@ var (
 // ProviderFlagCompletion handles --provider flag completion for LLM commands
 func ProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	// Load provider aliases and reasoning metadata for effort completion.
-	cfg, _ := loadConfig()
-	refreshProviderCompletionCaches(toComplete, cfg)
+	cfg, err := loadConfig()
+	if err == nil {
+		refreshProviderCompletionCaches(toComplete, cfg)
+	}
 	completions := llm.GetProviderCompletions(toComplete, false, cfg)
 
 	// A bare provider may still be extended with ":model", so suppress the
@@ -100,42 +102,19 @@ func refreshAnthropicCompletionCache(toComplete string, cfg *config.Config) {
 	if cfg != nil {
 		providerCfg = cfg.Providers[provider]
 	}
-	if len(providerCfg.Models) > 0 || !anthropic.AnthropicUsesPublicCatalog(providerCfg) {
+	if len(providerCfg.Models) > 0 || llm.UsesScopedEndpointCatalog(provider, providerCfg) {
 		return
 	}
 	if config.InferProviderType(provider, providerCfg.Type) != config.ProviderTypeAnthropic {
 		return
 	}
-	// At most one attempt per retry interval: credential commands and the
-	// catalog fetch must not rerun on every keystroke when slow or failing.
-	if !claimAnthropicCatalogRefresh() {
+	resolved, err := llm.ResolveModelDiscoveryConfig(provider, providerCfg)
+	if err != nil || !claimAnthropicCatalogRefresh() {
 		return
 	}
-	if cfg != nil {
-		_ = cfg.ResolveProviderCredentials(provider)
-		providerCfg = cfg.Providers[provider]
-	}
-	// Lazy values may run $()/op:// commands, so their resolution shares the
-	// refresh deadline and completion abandons it rather than blocking the
-	// shell. The goroutine owns a private copy so an abandoned resolution
-	// never races with the caller's config.
-	resolved := providerCfg
-	resolved.Headers = maps.Clone(providerCfg.Headers)
-	resolved.Env = maps.Clone(providerCfg.Env)
 	ctx, cancel := context.WithTimeout(context.Background(), anthropicCompletionRefreshTimeout)
 	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if err := resolved.ResolveForInference(); err != nil || ctx.Err() != nil {
-			return
-		}
-		_ = refreshAnthropicModelsForCompletion(ctx, resolved)
-	}()
-	select {
-	case <-done:
-	case <-ctx.Done():
-	}
+	_ = refreshAnthropicModelsForCompletion(ctx, resolved)
 }
 
 func refreshDelegatedCompletionCache(toComplete string, cfg *config.Config) {
@@ -159,15 +138,34 @@ func refreshGeminiCompletionCache(provider string, cfg *config.Config) {
 func configModelCandidates(provider string, cfg *config.Config) []string {
 	refreshGeminiCompletionCache(provider, cfg)
 	refreshDelegatedCompletionCache(provider+":", cfg)
+	refreshEndpointCompletionCache(provider+":", cfg)
 	models := ollamaModelCompletions(provider, cfg)
 	if len(models) == 0 {
 		models = llm.ModelIDsForConfiguredProvider(cfg, provider)
+	}
+	if len(models) == 0 && cfg != nil && config.InferProviderType(provider, cfg.Providers[provider].Type) == config.ProviderTypeOllama {
+		// Config editing offers curated Ollama install suggestions even when
+		// this server is offline; never read another server's live catalog.
+		models = llm.ProviderModelIDs("ollama")
 	}
 	return llm.ProviderModelIDsForDiscovery(cfg, provider, models)
 }
 
 func refreshAgyBinCompletionCache(toComplete string, cfg *config.Config) {
-	refreshCLIBinCompletionCache(toComplete, cfg, config.ProviderTypeAgyBin, agyBinCompletionRefreshTimeout, refreshAgyBinModelsForCompletion)
+	name, _, ok := strings.Cut(toComplete, ":")
+	if !ok {
+		return
+	}
+	var pc config.ProviderConfig
+	if cfg != nil {
+		pc = cfg.Providers[name]
+	}
+	if config.InferProviderType(name, pc.Type) != config.ProviderTypeAgyBin || len(pc.Models) > 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), agyBinCompletionRefreshTimeout)
+	defer cancel()
+	_ = refreshAgyBinModelsForCompletion(ctx, pc)
 }
 
 func refreshGrokBinCompletionCache(toComplete string, cfg *config.Config) {
@@ -216,20 +214,13 @@ func refreshZenCompletionCache(toComplete string, cfg *config.Config) {
 	var providerCfg config.ProviderConfig
 	if cfg != nil {
 		providerCfg = cfg.Providers[provider]
-		if len(providerCfg.Models) > 0 {
-			return
-		}
-		if strings.TrimSpace(providerCfg.BaseURL) != "" {
-			return
-		}
 	}
-	if config.InferProviderType(provider, providerCfg.Type) != config.ProviderTypeZen {
+	if len(providerCfg.Models) != 0 || config.InferProviderType(provider, providerCfg.Type) != config.ProviderTypeZen || llm.UsesEndpointModelCatalog(provider, providerCfg) {
 		return
 	}
-
-	if cfg != nil {
-		_ = cfg.ResolveProviderCredentials(provider)
-		providerCfg = cfg.Providers[provider]
+	providerCfg, err := llm.ResolveModelDiscoveryConfig(provider, providerCfg)
+	if err != nil {
+		return
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), zenCompletionRefreshTimeout)
@@ -251,27 +242,18 @@ func refreshEndpointCompletionCache(toComplete string, cfg *config.Config) {
 	if !ok || len(providerCfg.Models) > 0 {
 		return
 	}
-	if !llm.UsesEndpointModelCatalog(provider, providerCfg) {
+	if !llm.ProviderSelectable(cfg, provider) || !llm.UsesScopedEndpointCatalog(provider, providerCfg) || llm.CatalogRequiresBaseURL(provider, providerCfg) {
 		return
-	}
-	switch config.InferProviderType(provider, providerCfg.Type) {
-	case config.ProviderTypeOpenRouter, config.ProviderTypeTrustedRouter, config.ProviderTypeVenice, config.ProviderTypeZen:
-		if config.Cred(providerCfg.BaseURL).IsDeferred() || config.Cred(providerCfg.APIKey).IsDeferred() {
-			return
-		}
 	}
 
-	if err := cfg.ResolveProviderCredentials(provider); err != nil {
-		return
-	}
-	providerCfg = cfg.Providers[provider]
-	if err := providerCfg.ResolveForInference(); err != nil {
+	resolved, err := llm.ResolveModelDiscoveryConfig(provider, providerCfg)
+	if err != nil || !llm.UsesEndpointModelCatalog(provider, providerCfg) && resolved.ResolvedAPIKey == "" {
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), endpointCompletionRefreshTimeout)
 	defer cancel()
-	_ = refreshEndpointModelsForCompletion(ctx, providerCfg)
+	_ = refreshEndpointModelsForCompletion(ctx, provider, providerCfg)
 }
 
 func refreshOllamaCompletionCache(toComplete string, cfg *config.Config) {
@@ -291,28 +273,20 @@ func refreshOllamaCompletionCache(toComplete string, cfg *config.Config) {
 	}
 
 	var providerCfg config.ProviderConfig
-	exists := false
 	if cfg != nil {
-		providerCfg, exists = cfg.Providers[provider]
-		if len(providerCfg.Models) > 0 {
-			return
-		}
+		providerCfg = cfg.Providers[provider]
 	}
-	if config.InferProviderType(provider, providerCfg.Type) != config.ProviderTypeOllama {
+	if len(providerCfg.Models) != 0 || config.InferProviderType(provider, providerCfg.Type) != config.ProviderTypeOllama {
 		return
 	}
-	if err := providerCfg.ResolveForInference(); err != nil {
+	providerCfg, err := llm.ResolveModelDiscoveryConfig(provider, providerCfg)
+	if err != nil {
 		return
-	}
-	// Only cache resolution on existing entries; inventing one would make the
-	// provider look declared in config.yaml.
-	if exists {
-		cfg.Providers[provider] = providerCfg
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), ollamaCompletionRefreshTimeout)
 	defer cancel()
-	_ = refreshOllamaModelsForCompletion(ctx, providerCfg.BaseURL, providerCfg.Model)
+	_ = refreshOllamaModelsForCompletion(ctx, providerCfg.BaseURL, providerCfg.Model, llm.OllamaDiscoveryOptions(providerCfg))
 }
 
 func ollamaModelCompletions(provider string, cfg *config.Config) []string {

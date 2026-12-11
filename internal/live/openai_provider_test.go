@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 func TestOpenAIProviderGPTLiveEndToEnd(t *testing.T) {
@@ -24,6 +25,7 @@ func TestOpenAIProviderGPTLiveEndToEnd(t *testing.T) {
 	type callCapture struct {
 		authorization string
 		contentType   string
+		beta          string
 		body          openAILiveCreateRequest
 	}
 	calls := make(chan callCapture, 1)
@@ -38,7 +40,7 @@ func TestOpenAIProviderGPTLiveEndToEnd(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Errorf("decode Live session: %v", err)
 			}
-			calls <- callCapture{authorization: r.Header.Get("Authorization"), contentType: r.Header.Get("Content-Type"), body: body}
+			calls <- callCapture{authorization: r.Header.Get("Authorization"), contentType: r.Header.Get("Content-Type"), beta: r.Header.Get("OpenAI-Beta"), body: body}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(openAILiveCallResponse{
 				Session: struct {
@@ -76,6 +78,7 @@ func TestOpenAIProviderGPTLiveEndToEnd(t *testing.T) {
 	cfg := config.LiveConfig{Provider: config.LiveProviderOpenAI}
 	cfg.OpenAI.APIKey = "sk-configured"
 	cfg.OpenAI.BaseURL = server.URL + "/v1"
+	cfg.OpenAI.Headers = map[string]string{"openai-beta": "$(printf 'live_preview=v1, another_preview=v2')"}
 	provider, err := NewProviderWithClient(cfg, server.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +109,11 @@ func TestOpenAIProviderGPTLiveEndToEnd(t *testing.T) {
 		t.Fatalf("answer = %q", session.AnswerSDP())
 	}
 
+	const beta = "live_preview=v1, another_preview=v2"
 	capturedCall := <-calls
+	if got := capturedCall.beta; got != beta {
+		t.Fatalf("GPT-Live call OpenAI-Beta = %q, want %q", got, beta)
+	}
 	if capturedCall.authorization != "Bearer sk-configured" || capturedCall.contentType != "application/json" {
 		t.Fatalf("call = %+v", capturedCall)
 	}
@@ -124,7 +131,10 @@ func TestOpenAIProviderGPTLiveEndToEnd(t *testing.T) {
 	if handshake.URL.Path != "/v1/live/sessions/live_e2e/attach" || handshake.URL.RawQuery != "" || handshake.Header.Get("Authorization") != "Bearer sk-configured" {
 		t.Fatalf("handshake = %s %v", handshake.URL.String(), handshake.Header)
 	}
-	if handshake.Header.Get("OpenAI-Alpha") != "" || handshake.Header.Get("OpenAI-Beta") != "" || handshake.Header.Get("ChatGPT-Account-ID") != "" {
+	if got := handshake.Header.Values("OpenAI-Beta"); len(got) != 1 || got[0] != beta {
+		t.Fatalf("GPT-Live sideband OpenAI-Beta = %q, want %q", got, beta)
+	}
+	if handshake.Header.Get("OpenAI-Alpha") != "" || handshake.Header.Get("ChatGPT-Account-ID") != "" {
 		t.Fatalf("GPT-Live sideband carried proprietary headers: %v", handshake.Header)
 	}
 
@@ -421,12 +431,15 @@ func TestOpenAILiveCloseReportsMissingFinalEvent(t *testing.T) {
 func TestOpenAIProviderSendsConfiguredAndEnvironmentHeaders(t *testing.T) {
 	t.Setenv("OPENAI_ORG_ID", "org-env")
 	t.Setenv("OPENAI_PROJECT_ID", "proj-env")
-	type seen struct{ path, auth, org, project, gateway string }
+	type seen struct{ path, auth, org, project, gateway, beta string }
 	requests := make(chan seen, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests <- seen{r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("OpenAI-Organization"), r.Header.Get("OpenAI-Project"), r.Header.Get("X-Gateway")}
+		requests <- seen{r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("OpenAI-Organization"), r.Header.Get("OpenAI-Project"), r.Header.Get("X-Gateway"), r.Header.Get("OpenAI-Beta")}
 		switch r.URL.Path {
 		case "/v1/realtime/calls":
+			if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data; boundary=") {
+				t.Errorf("Realtime call must retain its generated Content-Type, got %q", r.Header.Get("Content-Type"))
+			}
 			w.Header().Set("Location", "/v1/realtime/calls/rtc_headers")
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, "v=0\r\na=answer\r\n")
@@ -452,7 +465,11 @@ func TestOpenAIProviderSendsConfiguredAndEnvironmentHeaders(t *testing.T) {
 	cfg.OpenAI.Headers = map[string]string{
 		"openai-organization": "$(printf org-config)",
 		"X-Gateway":           "gw",
+		"OPENAI-BETA":         "realtime=v1",
 		"Authorization":       "Bearer must-not-win",
+		"Content-Type":        "application/json",
+		"Sec-WebSocket-Key":   "must-not-win",
+		"Origin":              "https://must-not-win.example",
 	}
 	session, err := NewOpenAIProvider(cfg, server.Client()).Start(context.Background(), "v=0\r\n", SessionOptions{})
 	if err != nil {
@@ -461,9 +478,61 @@ func TestOpenAIProviderSendsConfiguredAndEnvironmentHeaders(t *testing.T) {
 	defer func() { _ = session.Close(context.Background()) }()
 	for _, path := range []string{"/v1/realtime/calls", "/v1/realtime"} {
 		got := <-requests
-		want := seen{path, "Bearer key", "org-config", "proj-env", "gw"}
+		want := seen{path, "Bearer key", "org-config", "proj-env", "gw", "realtime=v1"}
 		if got != want {
 			t.Fatalf("request = %+v, want %+v", got, want)
 		}
+	}
+}
+
+func TestOpenAIProviderOmitsBetaOnDelegatedOperations(t *testing.T) {
+	const beta = "realtime=v1"
+	for _, scope := range []struct {
+		name, path string
+		delegateWS bool
+	}{
+		{name: "call only", path: "/realtime/calls"},
+		{name: "call and sideband", path: "/realtime", delegateWS: true},
+	} {
+		t.Run(scope.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				isCall := r.URL.Path == "/v1/realtime/calls"
+				wantBeta, wantAttribution := beta, ""
+				if isCall || scope.delegateWS {
+					wantBeta, wantAttribution = "", "term-llm"
+				}
+				if got := r.Header.Get("X-Term-LLM-Proxy-App"); got != wantAttribution {
+					t.Errorf("%s proxy attribution = %q, want %q", r.URL.Path, got, wantAttribution)
+				}
+				if got := r.Header.Get("OpenAI-Beta"); got != wantBeta {
+					t.Errorf("%s OpenAI-Beta = %q, want %q", r.URL.Path, got, wantBeta)
+				}
+				if isCall {
+					w.Header().Set("Location", "/v1/realtime/calls/rtc_beta")
+					w.WriteHeader(http.StatusCreated)
+					_, _ = io.WriteString(w, "v=0\r\n")
+					return
+				}
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				if err == nil {
+					defer conn.Close()
+					_, _, _ = conn.ReadMessage()
+				}
+			}))
+			defer server.Close()
+			cfg := config.LiveConfig{Provider: config.LiveProviderOpenAI}
+			cfg.OpenAI.APIKey = "proxy-key"
+			cfg.OpenAI.Model = "my-realtime-model"
+			cfg.OpenAI.BaseURL = server.URL + "/v1"
+			cfg.OpenAI.Headers = map[string]string{"OpenAI-Beta": beta}
+			if err := proxyclient.Register([]proxyclient.Binding{{Root: cfg.OpenAI.BaseURL + scope.path, Kind: "openai", Token: "proxy-key"}}); err != nil {
+				t.Fatal(err)
+			}
+			session, err := NewOpenAIProvider(cfg, server.Client()).Start(context.Background(), "v=0\r\n", SessionOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close(context.Background()) }()
+		})
 	}
 }

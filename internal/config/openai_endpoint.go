@@ -2,8 +2,11 @@ package config
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/term-llm/term-llm/internal/openaiapi"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 // OpenAIEndpoint returns this provider entry's OpenAI Platform endpoint:
@@ -15,6 +18,9 @@ func (cfg *ProviderConfig) OpenAIEndpoint() openaiapi.Endpoint {
 	if cfg == nil {
 		return openaiapi.Resolve(openaiapi.Endpoint{})
 	}
+	if _, bound := proxyclient.Lookup(cfg.BaseURL); bound || cfg.ProxyBinding != "" {
+		return openaiapi.Endpoint{BaseURL: cfg.BaseURL}
+	}
 	return openaiapi.Resolve(openaiapi.Endpoint{BaseURL: cfg.BaseURL, Headers: cfg.Headers})
 }
 
@@ -24,40 +30,45 @@ func (cfg *ProviderConfig) OpenAIEndpoint() openaiapi.Endpoint {
 // OpenAI provider, so one setting scopes every OpenAI API-key request. Only
 // those fields are resolved; the entry's api_key is left untouched.
 func (c *Config) OpenAIEndpoint() (openaiapi.Endpoint, error) {
-	var configured openaiapi.Endpoint
-	name := string(ProviderTypeOpenAI)
-	if pc := c.GetProviderConfig(name); pc != nil && InferProviderType(name, pc.Type) == ProviderTypeOpenAI {
-		baseURL, err := ResolveBaseURL("providers.openai.base_url", pc.BaseURL, "")
-		if err != nil {
-			return openaiapi.Endpoint{}, err
-		}
-		headers, err := ResolveHeaderValues(pc.Headers)
-		if err != nil {
-			return openaiapi.Endpoint{}, fmt.Errorf("providers.openai.%w", err)
-		}
-		configured = openaiapi.Endpoint{BaseURL: baseURL, Headers: headers}
-	}
-	return openaiapi.Resolve(configured), nil
+	return c.OpenAIEndpointForFeature("providers.openai.base_url", "", nil)
 }
 
 // ResolveHeaderValues resolves each configured header value (${ENV}, $(),
 // op://, file://, srv://). Headers whose value resolves to blank are dropped.
 // Errors name the failing header as "headers.<name>: ..." without its value.
-func ResolveHeaderValues(headers map[string]string) (map[string]string, error) {
-	if len(headers) == 0 {
-		return nil, nil
+func ResolveHeaderValues(headers map[string]string, reserved ...string) (map[string]string, error) {
+	raw, err := providerhttp.NormalizeHeaderOverrides(headers, reserved...)
+	if err != nil {
+		return nil, err
 	}
-	resolved := make(map[string]string, len(headers))
-	for key, raw := range headers {
-		value, err := Cred(raw).Resolve()
+	resolved := make(map[string]string, len(raw))
+	for key, ref := range raw {
+		value, err := Cred(ref).Resolve()
 		if err != nil {
-			return nil, fmt.Errorf("headers.%s: %w", key, err)
+			return nil, fmt.Errorf("headers.%s: could not resolve value from %s", key, headerValueSource(ref))
 		}
 		if value != "" {
 			resolved[key] = value
 		}
 	}
-	return resolved, nil
+	return providerhttp.NormalizeHeaders(resolved)
+}
+
+// Do not wrap resolver errors: they may include secret reference paths,
+// command lines, or subprocess output. Report only the source category.
+func headerValueSource(ref string) string {
+	switch {
+	case strings.HasPrefix(ref, "file://"):
+		return "a file reference"
+	case strings.HasPrefix(ref, "op://"):
+		return "a vault reference"
+	case strings.HasPrefix(ref, "srv://"):
+		return "a service reference"
+	case strings.HasPrefix(ref, "$("):
+		return "a command"
+	default:
+		return "configuration"
+	}
 }
 
 // ResolveOpenAIHeaders resolves configured header values and adds

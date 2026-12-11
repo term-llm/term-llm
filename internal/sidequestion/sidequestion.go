@@ -2,6 +2,7 @@ package sidequestion
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -172,10 +173,31 @@ func deepCopyMessages(messages []core.Message) []core.Message {
 	return out
 }
 
+const sidePromptByteHeadroom = 1024
+
+type sideBudget struct {
+	tokens int
+	bytes  int // 0 means no extra serialized prompt byte cap
+}
+
+func (b sideBudget) fits(messages []core.Message) bool {
+	if estimateSideMessageTokens(messages) > b.tokens {
+		return false
+	}
+	return b.bytes <= 0 || estimateFlattenedPromptBytes(messages) <= b.bytes
+}
+
 // BuildMessages constructs a bounded provider request. It preserves the exact
 // main-session prefix whenever possible for prompt-cache reuse, then drops old
 // side history before trimming main history at complete user-turn boundaries.
 func BuildMessages(snapshot []core.Message, history []Entry, question, providerName, model string, runtimeInputLimit int) ([]core.Message, error) {
+	return BuildMessagesWithByteBudget(snapshot, history, question, providerName, model, runtimeInputLimit, 0)
+}
+
+// BuildMessagesWithByteBudget is like BuildMessages and additionally enforces a
+// serialized prompt byte cap (when maxPromptBytes > 0) for tool-free providers
+// that reject oversized flattened prompts instead of spilling them.
+func BuildMessagesWithByteBudget(snapshot []core.Message, history []Entry, question, providerName, model string, runtimeInputLimit, maxPromptBytes int) ([]core.Message, error) {
 	inputLimit := runtimeInputLimit
 	if inputLimit <= 0 {
 		// Providers that manage their own context report no runtime input limit
@@ -188,11 +210,22 @@ func BuildMessages(snapshot []core.Message, history []Entry, question, providerN
 		inputLimit = fallbackSideInputLimit
 	}
 	budget := int(float64(inputLimit) * sideInputBudgetRatio)
-	return buildMessagesWithinBudget(snapshot, history, question, budget)
+	effectiveBytes := 0
+	if maxPromptBytes > 0 {
+		effectiveBytes = maxPromptBytes - sidePromptByteHeadroom
+		if effectiveBytes < 1024 {
+			effectiveBytes = maxPromptBytes
+		}
+	}
+	return buildMessagesWithinSideBudget(snapshot, history, question, sideBudget{tokens: budget, bytes: effectiveBytes})
 }
 
 func buildMessagesWithinBudget(snapshot []core.Message, history []Entry, question string, budget int) ([]core.Message, error) {
-	if budget <= 0 {
+	return buildMessagesWithinSideBudget(snapshot, history, question, sideBudget{tokens: budget})
+}
+
+func buildMessagesWithinSideBudget(snapshot []core.Message, history []Entry, question string, budget sideBudget) ([]core.Message, error) {
+	if budget.tokens <= 0 {
 		return nil, errors.New("cannot safely build side question: input token budget is unavailable")
 	}
 
@@ -200,18 +233,9 @@ func buildMessagesWithinBudget(snapshot []core.Message, history []Entry, questio
 	if len(history) > HistoryLimit {
 		history = history[len(history)-HistoryLimit:]
 	}
-	policy := core.Message{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: SystemPolicy}}}
-	questionMessage := core.UserText(strings.TrimSpace(question))
-	required := []core.Message{policy, questionMessage}
-	if estimateSideMessageTokens(required) > budget {
-		questionMessage = core.UserText("")
-		required[1] = questionMessage
-		available := budget - estimateSideMessageTokens(required)
-		if available <= 0 {
-			return nil, fmt.Errorf("cannot safely build side question: policy and request framing exceed the %d-token budget", budget)
-		}
-		questionMessage = core.UserText(truncateTextToTokens(strings.TrimSpace(question), available))
-		required[1] = questionMessage
+	required, err := fitRequiredSideMessages(question, budget)
+	if err != nil {
+		return nil, err
 	}
 
 	sideMessages := make([]core.Message, 0, len(history)*2)
@@ -219,20 +243,16 @@ func buildMessagesWithinBudget(snapshot []core.Message, history []Entry, questio
 		sideMessages = append(sideMessages, core.UserText(entry.Question), core.AssistantText(entry.Response))
 	}
 
-	snapshotTokens := estimateSideMessageTokens(snapshot)
-	sideTokens := estimateSideMessageTokens(sideMessages)
-	requiredTokens := estimateSideMessageTokens(required)
-	if snapshotTokens+sideTokens+requiredTokens <= budget {
-		return joinMessages(snapshot, sideMessages, required), nil
+	if candidate := joinMessages(snapshot, sideMessages, required); budget.fits(candidate) {
+		return candidate, nil
 	}
 
 	// Side history is optional. Remove its oldest exchanges first so the exact
 	// main snapshot remains the request prefix (and remains cache-reusable).
 	for len(sideMessages) > 0 {
-		sideTokens -= estimateSideMessageTokens(sideMessages[:2])
 		sideMessages = sideMessages[2:]
-		if snapshotTokens+sideTokens+requiredTokens <= budget {
-			return joinMessages(snapshot, sideMessages, required), nil
+		if candidate := joinMessages(snapshot, sideMessages, required); budget.fits(candidate) {
+			return candidate, nil
 		}
 	}
 
@@ -242,17 +262,16 @@ func buildMessagesWithinBudget(snapshot []core.Message, history []Entry, questio
 	// user steering cannot leave an orphaned tool result after the cut.
 	prefixEnd := stableMainPrefixEnd(snapshot)
 	prefix := snapshot[:prefixEnd]
-	messageTokens := make([]int, len(snapshot))
-	for i := range snapshot {
-		messageTokens[i] = estimateSideMessageTokens(snapshot[i : i+1])
-	}
-	suffixTokens := make([]int, len(snapshot)+1)
-	for i := len(snapshot) - 1; i >= 0; i-- {
-		suffixTokens[i] = suffixTokens[i+1] + messageTokens[i]
-	}
+	suffixTokens, suffixBytes := messageSuffixCosts(snapshot)
 	prefixTokens := suffixTokens[0] - suffixTokens[prefixEnd]
+	prefixBytes := suffixBytes[0] - suffixBytes[prefixEnd]
+	requiredTokens := estimateSideMessageTokens(required)
+	requiredBytes := estimateFlattenedPromptBytes(required)
+
 	for start := prefixEnd; start < len(snapshot); start++ {
-		if snapshot[start].Role != core.RoleUser || prefixTokens+suffixTokens[start]+requiredTokens > budget {
+		if snapshot[start].Role != core.RoleUser ||
+			prefixTokens+suffixTokens[start]+requiredTokens > budget.tokens ||
+			(budget.bytes > 0 && prefixBytes+suffixBytes[start]+requiredBytes > budget.bytes) {
 			continue
 		}
 		if candidate, ok := fitTrimCandidate(joinMessages(prefix, snapshot[start:]), required, budget); ok {
@@ -274,7 +293,9 @@ func buildMessagesWithinBudget(snapshot []core.Message, history []Entry, questio
 	// failing the provider request. This is the only path that sacrifices all
 	// parent-prefix cache reuse.
 	for start := 0; start < len(snapshot); start++ {
-		if snapshot[start].Role != core.RoleUser || suffixTokens[start]+requiredTokens > budget {
+		if snapshot[start].Role != core.RoleUser ||
+			suffixTokens[start]+requiredTokens > budget.tokens ||
+			(budget.bytes > 0 && suffixBytes[start]+requiredBytes > budget.bytes) {
 			continue
 		}
 		if candidate, ok := fitTrimCandidate(snapshot[start:], required, budget); ok {
@@ -286,16 +307,49 @@ func buildMessagesWithinBudget(snapshot []core.Message, history []Entry, questio
 			return candidate, nil
 		}
 	}
-	if requiredTokens > budget {
-		return nil, fmt.Errorf("cannot safely build side question within %d-token budget", budget)
+	if !budget.fits(required) {
+		return nil, fmt.Errorf("cannot safely build side question within %d-token budget", budget.tokens)
 	}
 	return required, nil
 }
 
-func fitTrimCandidate(main, required []core.Message, budget int) ([]core.Message, bool) {
+func fitRequiredSideMessages(question string, budget sideBudget) ([]core.Message, error) {
+	policy := core.Message{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: SystemPolicy}}}
+	trimmed := strings.TrimSpace(question)
+	required := []core.Message{policy, core.UserText(trimmed)}
+	if budget.fits(required) {
+		return required, nil
+	}
+	emptyRequired := []core.Message{policy, core.UserText("")}
+	availableTokens := budget.tokens - estimateSideMessageTokens(emptyRequired)
+	if availableTokens <= 0 {
+		return nil, fmt.Errorf("cannot safely build side question: policy and request framing exceed the %d-token budget", budget.tokens)
+	}
+	text := truncateTextToTokens(trimmed, availableTokens)
+	if budget.bytes > 0 {
+		availableBytes := budget.bytes - estimateFlattenedPromptBytes(emptyRequired)
+		if availableBytes <= 0 {
+			return nil, fmt.Errorf("cannot safely build side question: policy and request framing exceed the %d-byte budget", budget.bytes)
+		}
+		text = truncateTextToChars(text, availableBytes)
+	}
+	return []core.Message{policy, core.UserText(text)}, nil
+}
+
+func messageSuffixCosts(snapshot []core.Message) ([]int, []int) {
+	suffixTokens := make([]int, len(snapshot)+1)
+	suffixBytes := make([]int, len(snapshot)+1)
+	for i := len(snapshot) - 1; i >= 0; i-- {
+		suffixTokens[i] = suffixTokens[i+1] + estimateSideMessageTokens(snapshot[i:i+1])
+		suffixBytes[i] = suffixBytes[i+1] + estimateFlattenedPromptBytes(snapshot[i:i+1])
+	}
+	return suffixTokens, suffixBytes
+}
+
+func fitTrimCandidate(main, required []core.Message, budget sideBudget) ([]core.Message, bool) {
 	main = PrepareContextSnapshot(main)
 	candidate := joinMessages(main, required)
-	return candidate, estimateSideMessageTokens(candidate) <= budget
+	return candidate, budget.fits(candidate)
 }
 
 func lastUserMessageIndex(messages []core.Message, start int) int {
@@ -307,19 +361,80 @@ func lastUserMessageIndex(messages []core.Message, start int) int {
 	return -1
 }
 
-func truncateMainCandidate(main, required []core.Message, budget int) ([]core.Message, bool) {
+func truncateMainCandidate(main, required []core.Message, budget sideBudget) ([]core.Message, bool) {
 	main = PrepareContextSnapshot(main)
-	if len(main) == 0 || estimateSideMessageTokens(required) >= budget {
+	if len(main) == 0 || !budget.fits(required) {
 		return nil, false
 	}
-	for maxChars := budget * 4; maxChars >= 64; maxChars /= 2 {
+	maxChars := budget.tokens * 4
+	if budget.bytes > 0 && budget.bytes < maxChars {
+		maxChars = budget.bytes
+	}
+	for ; maxChars >= 64; maxChars /= 2 {
 		trimmed := truncateConversationPayloads(main, maxChars)
 		candidate := joinMessages(trimmed, required)
-		if estimateSideMessageTokens(candidate) <= budget {
+		if budget.fits(candidate) {
 			return candidate, true
 		}
 	}
 	return nil, false
+}
+
+func estimateFlattenedPromptBytes(messages []core.Message) int {
+	total := 0
+	for _, msg := range messages {
+		if msg.Role == core.RoleSystem || msg.Role == core.RoleEvent {
+			continue
+		}
+		if msg.Role != core.RoleUser {
+			total += len("\n[replayed ]\n") + len(msg.Role)
+		}
+		for _, part := range msg.Parts {
+			total += estimatePartPromptBytes(part)
+		}
+	}
+	return total
+}
+
+func estimatePartPromptBytes(part core.Part) int {
+	switch part.Type {
+	case core.PartText, core.PartAgentMention:
+		return len(part.Text) + 1
+	case core.PartFile:
+		if part.FileData == nil {
+			return 0
+		}
+		n := len(part.FileData.Base64)
+		if n == 0 && part.FileData.SizeBytes > 0 {
+			n = int((part.FileData.SizeBytes + 2) / 3 * 4)
+		}
+		return len("\n[attachment , MIME , base64]\n\n") + len(part.FileData.Filename) + len(part.FileData.MediaType) + n
+	case core.PartToolCall:
+		if part.ToolCall == nil {
+			return 0
+		}
+		data, _ := json.Marshal(struct {
+			ID        string          `json:"id,omitempty"`
+			Name      string          `json:"name,omitempty"`
+			Arguments json.RawMessage `json:"arguments,omitempty"`
+		}{
+			ID:        part.ToolCall.ID,
+			Name:      part.ToolCall.Name,
+			Arguments: part.ToolCall.Arguments,
+		})
+		return len(data)
+	case core.PartToolResult:
+		if part.ToolResult == nil {
+			return 0
+		}
+		n := len(part.ToolResult.Content)
+		for _, cp := range part.ToolResult.ContentParts {
+			n += len(cp.Text) + 1
+		}
+		return n
+	default:
+		return len(part.Text)
+	}
 }
 
 func truncateConversationPayloads(messages []core.Message, maxChars int) []core.Message {
@@ -339,6 +454,21 @@ func truncateConversationPayloads(messages []core.Message, maxChars int) []core.
 			part.ImagePath = ""
 			part.FileData = nil
 			part.FilePath = ""
+			if part.ToolCall != nil {
+				call := *part.ToolCall
+				call.ThoughtSig = nil
+				if len(call.Arguments) > maxChars {
+					if maxChars < 64 {
+						call.Arguments = json.RawMessage(`{}`)
+					} else if encoded, err := json.Marshal(map[string]any{
+						"_truncated": true,
+						"preview":    truncateTextToChars(string(call.Arguments), maxChars-48),
+					}); err == nil {
+						call.Arguments = encoded
+					}
+				}
+				part.ToolCall = &call
+			}
 			if part.ToolResult != nil {
 				result := *part.ToolResult
 				result.Content = truncateTextToChars(result.Content, maxChars)

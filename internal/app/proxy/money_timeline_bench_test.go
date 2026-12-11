@@ -174,7 +174,7 @@ func TestTimelineRangeBenchmark(t *testing.T) {
 	ctx := context.Background()
 	s := testService(t)
 	// Build the same v11 fixture before timing the actual v12 migration.
-	execProxySQL(t, s.store, removeProxyV12+`PRAGMA user_version=11`)
+	execProxySQL(t, s.store, removeProxyV13+removeProxyV12+`PRAGMA user_version=11`)
 	start := time.Now()
 	seedTimelineBench(t, s, 400, 10000)
 	t.Logf("fixture: %s", time.Since(start))

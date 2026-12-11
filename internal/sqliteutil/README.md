@@ -133,3 +133,8 @@ Unknown unversioned schemas fail closed with a structural description and recove
 - Session v78 adds `sessions.last_model_selection`, without backfilling turns.
   The v77 binary rejects v78 for writes; stop older writers before upgrading
   and restore a backup to downgrade. Read-only v77 opens have no observation.
+
+- Proxy v13 adds `grants.client_values` for relay header values. Existing grants
+  keep their authority and default to an empty JSON object; no values are
+  backfilled. The v12 binary rejects v13 for read-write use. Stop older writers
+  before upgrading and restore a protected v12 backup to downgrade.

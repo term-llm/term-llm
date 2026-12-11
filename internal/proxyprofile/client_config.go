@@ -18,7 +18,8 @@ const maxClientProviderYAMLBytes = 64 << 10
 
 // ForbiddenLocalProviderFields lists term-llm provider fields that must never
 // be supplied by a credential proxy (secrets, transport URLs, subprocess env,
-// local headers, and local enablement flags).
+// and local enablement flags). Static non-credential headers are allowed; the
+// proxy injects them upstream (see ClientProviderConfig.Headers).
 var forbiddenLocalProviderFields = map[string]bool{
 	"api_key":           true,
 	"management_key":    true,
@@ -31,7 +32,6 @@ var forbiddenLocalProviderFields = map[string]bool{
 	"url":               true,
 	"proxy":             true,
 	"env":               true,
-	"headers":           true,
 	"enable_hooks":      true,
 	"enabled":           true,
 }
@@ -193,7 +193,9 @@ type ClientFileUploadConfig struct {
 
 // ClientProviderConfig is the strict allowlist of declarative inference fields
 // a credential proxy may advertise for a provider. It deliberately omits
-// credentials, URLs, headers, env vars, hooks, and local enablement flags.
+// credentials, URLs, env vars, hooks, and local enablement flags. Headers are
+// static non-credential upstream headers the proxy itself injects on every
+// route of the provider; they are never advertised to clients.
 type ClientProviderConfig struct {
 	Type                      providerspec.Type       `json:"type,omitempty" yaml:"type,omitempty"`
 	Model                     string                  `json:"model,omitempty" yaml:"model,omitempty"`
@@ -229,6 +231,7 @@ type ClientProviderConfig struct {
 	PresencePenalty           *float64                `json:"presence_penalty,omitempty" yaml:"presence_penalty,omitempty"`
 	NumCtx                    *int                    `json:"num_ctx,omitempty" yaml:"num_ctx,omitempty"`
 	NumPredict                *int                    `json:"num_predict,omitempty" yaml:"num_predict,omitempty"`
+	Headers                   map[string]string       `json:"headers,omitempty" yaml:"headers,omitempty"`
 }
 
 // IsZero reports whether no client config fields are set.
@@ -242,6 +245,9 @@ func (c ClientProviderConfig) Validate() error {
 		return err
 	}
 	if err := c.validateModels(); err != nil {
+		return err
+	}
+	if err := c.validateHeaders(); err != nil {
 		return err
 	}
 	return c.validateLimits()
@@ -384,7 +390,7 @@ func checkForbiddenYAMLFields(mapping *yaml.Node) error {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		key := strings.TrimSpace(mapping.Content[i].Value)
 		if forbiddenLocalProviderFields[key] {
-			return fmt.Errorf("field %q is not allowed in proxy provider config (secrets, endpoints, headers, env, and enablement are managed by the proxy route)", key)
+			return fmt.Errorf("field %q is not allowed in proxy provider config (secrets, endpoints, env, and enablement are managed by the proxy route)", key)
 		}
 	}
 	return nil
@@ -471,6 +477,14 @@ func ImportTermLLMProviderYAML(data []byte) (ParsedTermLLMProvider, error) {
 		if forbiddenLocalProviderFields[key] {
 			stripped = append(stripped, key)
 			continue
+		}
+		if key == "headers" && vNode.Kind == yaml.MappingNode {
+			var dropped []string
+			vNode, dropped = cleanImportedHeaders(vNode)
+			stripped = append(stripped, dropped...)
+			if vNode == nil {
+				continue
+			}
 		}
 		cleaned.Content = append(cleaned.Content, kNode, vNode)
 	}

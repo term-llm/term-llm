@@ -21,6 +21,7 @@ afterEach(() => {
 describe.each([
   ['chatgpt', 'ChatGPT', 'OpenAI', 'https://auth.openai.com/codex/device'],
   ['grok', 'Grok', 'xAI', 'https://accounts.x.ai/device'],
+  ['copilot', 'GitHub Copilot', 'GitHub', 'https://github.com/login/device'],
 ] as const)('%s device sign-in', (provider, label, issuer, verificationURL) => {
   const route: ProxyAdminRoute = {
     serves: [],
@@ -29,10 +30,11 @@ describe.each([
     name: `${provider}-work`,
     account: 'work',
     local_prefix: `/${provider}-work/`,
-    upstream:
-      provider === 'chatgpt'
-        ? 'https://chatgpt.com/backend-api/codex'
-        : 'https://cli-chat-proxy.grok.com/v1',
+    upstream: {
+      chatgpt: 'https://chatgpt.com/backend-api/codex',
+      grok: 'https://cli-chat-proxy.grok.com/v1',
+      copilot: 'https://api.githubcopilot.com',
+    }[provider],
     enabled: true,
     allow_insecure_http: false,
     caller_auth: { header: 'Authorization', prefix: 'Bearer ' },
@@ -50,7 +52,7 @@ describe.each([
     const state: ProxyState = {
       defaults: null,
       providers: [],
-      auth: 'token',
+      auth: 'bearer',
       mode: 'ui',
       revision: 1,
       csrf: 'csrf',
@@ -185,7 +187,7 @@ describe.each([
     'http://x.ai/device',
     'https://someone@accounts.x.ai/device',
     verificationURL.replace(/(https:\/\/[^/]+)/, '$1:8443'),
-    provider === 'chatgpt' ? verificationURL + '?next=elsewhere' : 'https://notx.ai/device',
+    provider === 'grok' ? 'https://notx.ai/device' : verificationURL + '?next=elsewhere',
   ])('rejects unexpected device URL %s', async (unsafeURL) => {
     const { api, view, errors } = fixture();
     vi.mocked(api.startDeviceSetup).mockResolvedValue({
@@ -289,10 +291,11 @@ describe.each([
 
   it('shows the provider-specific identity mismatch guidance on reconnect', async () => {
     const { api, view, errors, context } = fixture(true);
-    const message =
-      provider === 'grok'
-        ? 'Sign in to the original Grok account, or create a separate route'
-        : 'Sign in to the original ChatGPT account and workspace, or create a separate route';
+    const message = {
+      grok: 'Sign in to the original Grok account, or create a separate route',
+      chatgpt: 'Sign in to the original ChatGPT account and workspace, or create a separate route',
+      copilot: 'Sign in to the original GitHub account, or create a separate route',
+    }[provider];
     vi.spyOn(api, 'deviceSetupStatus').mockResolvedValue({ status: 'failed', error: message });
     vi.useFakeTimers();
     fireEvent.click(getByRole(view, 'button', { name: `Reconnect ${label}` }));
@@ -300,6 +303,35 @@ describe.each([
     expect(errors).toEqual([new Error(message)]);
     expect(getByRole(view, 'button', { name: `Reconnect ${label}` })).toBeVisible();
     expect(context.refresh).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      { ok: true, models: 3, message: 'Connected — 3 models available' },
+      'Test passed: 3 models available.',
+    ],
+    [
+      {
+        ok: false,
+        status: 403,
+        message: "The upstream rejected the proxy's credentials (HTTP 403)",
+      },
+      "The connection test failed: The upstream rejected the proxy's credentials (HTTP 403).",
+    ],
+  ])('tests the new connection before announcing it (%o)', async (check, summary) => {
+    const { api, view, context } = fixture();
+    vi.spyOn(api, 'deviceSetupStatus').mockResolvedValue({
+      status: 'connected',
+      route: route.name,
+    });
+    const test = vi.spyOn(api, 'testProvider').mockResolvedValue(check);
+    vi.useFakeTimers();
+    fireEvent.click(getByRole(view, 'button', { name: `Sign in to ${label}` }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(test).toHaveBeenCalledExactlyOnceWith(route.name);
+    expect(context.announce).toHaveBeenCalledWith(expect.stringContaining(summary));
+    expect(view).toHaveTextContent(summary);
+    expect(context.refresh).toHaveBeenCalledExactlyOnceWith(`route:${route.name}`);
   });
 
   it('uses canonical setup when no name is entered, and allows retry on failure', async () => {

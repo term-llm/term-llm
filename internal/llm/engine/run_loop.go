@@ -154,17 +154,12 @@ func (e *Engine) runLoop(ctx context.Context, req core.Request, send corestream.
 			return e.suspend(req, resume.Turn, resume.Pending, resume.Interrupted, baseMessageCount, resume.PendingMetrics)
 		}
 		nextTurn = resume.Turn + 1
-		if err := e.resumePending(ctx, &req, resume, send, turnCallback); err != nil {
+		finish, err := e.resumePending(ctx, &req, resume, send, turnCallback)
+		if err != nil {
 			return err
 		}
-		for _, call := range resume.Pending {
-			name := call.Name
-			if mapped := req.ToolMap[name]; mapped != "" {
-				name = mapped
-			}
-			if e.tools.IsFinishingTool(name) {
-				return sendDone()
-			}
+		if done, err := finish.settleReplay(send, sendDone, nextTurn, maxTurns); done {
+			return err
 		}
 	}
 	var activeSyncTools *syncToolSupervisor

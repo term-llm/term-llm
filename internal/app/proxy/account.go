@@ -290,7 +290,7 @@ func accountOriginAllowed(a accountRecord, origin string) bool {
 	case "grok":
 		hosts = []string{"https://cli-chat-proxy.grok.com:443"}
 	case "copilot":
-		hosts = []string{"https://api.githubcopilot.com:443", "https://api.business.githubcopilot.com:443", "https://api.enterprise.githubcopilot.com:443"}
+		hosts = []string{"https://api.githubcopilot.com:443", "https://api.individual.githubcopilot.com:443", "https://api.business.githubcopilot.com:443", "https://api.enterprise.githubcopilot.com:443"}
 	case "claude-bin":
 		hosts = []string{"https://" + claudeAPIHost + ":443"}
 	case "aws-sigv4":

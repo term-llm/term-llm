@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
@@ -88,7 +89,8 @@ func (p *GeminiProvider) Start(ctx context.Context, _ string, opts SessionOption
 	if dialer == nil {
 		dialer = websocket.DefaultDialer
 	}
-	header := http.Header(nil)
+	header := make(http.Header)
+	var diagnosticText func(string) string
 	if _, delegated := proxyclient.Lookup(base); delegated {
 		// The official Go GenAI Live client authenticates with this header.
 		// A scoped proxy token must never appear in a URL or its diagnostics.
@@ -97,7 +99,17 @@ func (p *GeminiProvider) Start(ctx context.Context, _ string, opts SessionOption
 		query.Del("key")
 		parsed.RawQuery = query.Encode()
 		endpoint = parsed.String()
-		header = http.Header{"X-Goog-Api-Key": {apiKey}}
+		header.Set("X-Goog-Api-Key", apiKey)
+	} else {
+		headers, err := resolveLiveHeaders(p.cfg.Gemini.Headers, config.ProviderTypeGemini, "Origin")
+		if err != nil {
+			return nil, fmt.Errorf("live.gemini.%w", err)
+		}
+		providerhttp.ApplyHeaders(header, headers)
+		diagnosticText = providerhttp.NewDiagnosticRedactor(headers)
+		if diagnostics != nil {
+			diagnostics.redactHeaders = diagnosticText
+		}
 	}
 	conn, resp, err := dialAttributedWebSocket(dialer, ctx, endpoint, header)
 	if err != nil {
@@ -124,11 +136,12 @@ func (p *GeminiProvider) Start(ctx context.Context, _ string, opts SessionOption
 	if err := waitGeminiSetup(ctx, conn, diagnostics); err != nil {
 		diagnostics.connectionError("setup failed", err)
 		_ = conn.Close()
-		return nil, err
+		return nil, providerhttp.ScrubDiagnosticError(err, diagnosticText)
 	}
 	diagnostics.metadata("setup complete")
 
 	session := newGeminiSessionWithDiagnostics(conn, diagnostics)
+	session.diagnosticText = diagnosticText
 	if history := geminiHistory(opts.InitialItems); history != nil {
 		if err := session.send(ctx, history); err != nil {
 			_ = conn.Close()
@@ -281,6 +294,7 @@ type geminiSession struct {
 	interimUserTranscript bool
 	assistantTranscript   strings.Builder
 	diagnostics           *geminiDiagnostics
+	diagnosticText        func(string) string
 	closeOnce             sync.Once
 }
 
@@ -364,7 +378,11 @@ func (s *geminiSession) pingLoop(done <-chan struct{}) {
 func (s *geminiSession) handleMessage(message geminiServerMessage) bool {
 	if message.Error != nil {
 		s.diagnostics.metadata("provider error code=%d status=%q", message.Error.Code, redactGeminiDiagnosticString(message.Error.Status))
-		s.emit(Event{Kind: EventError, RawType: "error", Text: geminiErrorText(message.Error)})
+		text := geminiErrorText(message.Error)
+		if s.diagnosticText != nil {
+			text = s.diagnosticText(text)
+		}
+		s.emit(Event{Kind: EventError, RawType: "error", Text: text})
 		return false
 	}
 	if message.GoAway != nil {

@@ -26,13 +26,11 @@ func validAgyAlias(value, prefix string) bool {
 	return err == nil && len(decoded) == sha256.Size
 }
 
-func agyCredentialDir(home string, create bool) (string, error) {
+func agyCredentialDir(home string) (string, error) {
 	dir := filepath.Join(home, ".gemini", "antigravity-cli")
 	for _, path := range []string{home, filepath.Join(home, ".gemini"), dir} {
-		if create {
-			if err := os.Mkdir(path, 0o700); err != nil && !os.IsExist(err) {
-				return "", err
-			}
+		if err := os.Mkdir(path, 0o700); err != nil && !os.IsExist(err) {
+			return "", err
 		}
 		if err := checkNativePrivateDir(path); err != nil {
 			return "", err
@@ -45,17 +43,9 @@ func agyCredentialDir(home string, create bool) (string, error) {
 // discovery aliases. It never reads existing tokens and replaces symlinks
 // at the destination rather than following them.
 func writeAgyNativeIdentity(home string, data []byte) error {
-	dir, err := agyCredentialDir(home, true)
+	dir, err := agyCredentialDir(home)
 	if err != nil || fileprivacy.WriteFileAtomic(filepath.Join(dir, agyCredentialFilename), data) != nil {
 		return agyNativePolicy.errorf("could not install the private vault placeholders")
 	}
 	return nil
-}
-
-func RemoveAgyWorkerIdentity(home string) error {
-	dir, err := agyCredentialDir(home, false)
-	if err != nil {
-		return err
-	}
-	return os.Remove(filepath.Join(dir, agyCredentialFilename))
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"net/http"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	"github.com/term-llm/term-llm/internal/cache"
 	"github.com/term-llm/term-llm/internal/llm/providers/anthropic"
 	"github.com/term-llm/term-llm/internal/llm/providers/gemini"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 	"golang.org/x/sync/singleflight"
 )
@@ -93,13 +93,14 @@ type opencodeGoCatalogModel struct {
 }
 
 type opencodeGoModelCatalog struct {
-	mu          sync.RWMutex
-	cacheKey    string
-	models      map[string]opencodeGoModel
-	fetchedAt   time.Time
-	lastAttempt time.Time
-	lastErr     error
-	refresh     singleflight.Group
+	mu                sync.RWMutex
+	cacheKey          string
+	configuredHeaders map[string]string
+	models            map[string]opencodeGoModel
+	fetchedAt         time.Time
+	lastAttempt       time.Time
+	lastErr           error
+	refresh           singleflight.Group
 }
 
 type opencodeGoFetchResult struct {
@@ -118,6 +119,14 @@ func (c *opencodeGoModelCatalog) load(ctx context.Context, client *http.Client, 
 }
 
 func (c *opencodeGoModelCatalog) loadWithFreshness(ctx context.Context, client *http.Client, apiKey, baseURL, catalogURL string) (opencodeGoLoadResult, error) {
+	loaded, err := c.loadScoped(ctx, client, apiKey, baseURL, catalogURL)
+	if err == nil && loaded.fresh && len(loaded.models) != 0 {
+		c.publishPublic(baseURL)
+	}
+	return loaded, err
+}
+
+func (c *opencodeGoModelCatalog) loadScoped(ctx context.Context, client *http.Client, apiKey, baseURL, catalogURL string) (opencodeGoLoadResult, error) {
 	if models, ok := c.freshSnapshot(); ok {
 		return opencodeGoLoadResult{models: models, fresh: true}, nil
 	}
@@ -154,7 +163,7 @@ func (c *opencodeGoModelCatalog) loadWithFreshness(ctx context.Context, client *
 		// goes away. Every waiter still observes its own context below.
 		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opencodeGoRefreshTimeout)
 		defer cancel()
-		fetched, err := fetchOpenCodeGoModels(refreshCtx, client, apiKey, baseURL, catalogURL)
+		fetched, err := fetchOpenCodeGoModels(refreshCtx, client, apiKey, baseURL, catalogURL, c.configuredHeaders)
 		now := time.Now()
 		if err != nil {
 			if len(staleModels) > 0 {
@@ -272,7 +281,7 @@ func unknownOpenCodeGoModel(id string) opencodeGoModel {
 	return opencodeGoModel{ModelInfo: ModelInfo{ID: id, InputPrice: -1, OutputPrice: -1}, Protocol: protocol}
 }
 
-func fetchOpenCodeGoModels(ctx context.Context, client *http.Client, apiKey, baseURL, catalogURL string) (opencodeGoFetchResult, error) {
+func fetchOpenCodeGoModels(ctx context.Context, client *http.Client, apiKey, baseURL, catalogURL string, extras map[string]string) (opencodeGoFetchResult, error) {
 	var err error
 	catalogURL, err = configuredOpenCodeCatalogURL(catalogURL)
 	if err != nil {
@@ -301,7 +310,7 @@ func fetchOpenCodeGoModels(ctx context.Context, client *http.Client, apiKey, bas
 		}
 		var resp *http.Response
 		if opencodeAPI {
-			resp, err = proxyclient.Do(client, req)
+			resp, err = proxyclient.Do(directEndpointClient(client, baseURL, false, extras), req)
 		} else {
 			// Public metadata must not inherit any scoped proxy binding.
 			resp, err = client.Do(req)
@@ -662,21 +671,18 @@ func getCachedOpenCodeGoModelsForScope(apiKey, baseURL string) []string {
 }
 
 // primeOpenCodeGoCatalogScope registers the shared catalog for a credential
-// scope without network access, makes it the latest catalog, and loads its
-// on-disk cache into memory once. Disk-backed metadata helpers (reasoning
-// efforts, input limits) key off that catalog, so priming is what lets them
-// see the cache in fresh processes such as shell completion, where no
-// provider has been constructed. Callers in long-lived processes should
-// prime deliberately (as provider construction does), not from pure reads.
+// scope without network access and loads its on-disk cache into memory once.
+// Only a populated native catalog may be shared by the legacy unscoped helpers.
 func primeOpenCodeGoCatalogScope(apiKey, baseURL string) *opencodeGoModelCatalog {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = opencodeGoBaseURL
 	}
 	catalog := sharedOpenCodeGoCatalog(apiKey, baseURL)
-	if len(catalog.snapshot()) == 0 {
-		if cached, err := readCachedOpenCodeGoModels(catalog.cacheKey); err == nil && len(cached.models) > 0 {
-			catalog.store(cached.models, cached.fetchedAt, time.Time{}, nil)
-		}
+	if _, fresh := catalog.freshSnapshot(); fresh {
+		catalog.publishPublic(baseURL)
+	} else if cached, err := readCachedOpenCodeGoModels(catalog.cacheKey); err == nil && len(cached.models) > 0 {
+		catalog.store(cached.models, cached.fetchedAt, time.Time{}, nil)
+		catalog.publishPublic(baseURL)
 	}
 	return catalog
 }

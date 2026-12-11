@@ -1561,7 +1561,7 @@ func TestExecuteToolCallsReturnsOnContextCancel(t *testing.T) {
 			}
 			resultCh := make(chan executionResult, 1)
 			go func() {
-				messages, err := engine.executeToolCalls(ctx, calls, tt.parallel, corestream.Sender{}, false, false)
+				messages, _, err := engine.executeToolCalls(ctx, calls, tt.parallel, corestream.Sender{}, false, false)
 				resultCh <- executionResult{messages: messages, err: err}
 			}()
 
@@ -1646,7 +1646,7 @@ func TestExecuteSingleToolCallOutcomeAllowsSuggestCommandsPassthrough(t *testing
 
 	engine := NewEngine(&fakeProvider{}, NewToolRegistry())
 	call := core.ToolCall{ID: "suggest-1", Name: core.SuggestCommandsToolName, Arguments: json.RawMessage(`{"commands":["go test ./..."]}`)}
-	outcome := engine.executeSingleToolCallOutcome(context.Background(), call, corestream.Sender{}, false, false)
+	outcome := engine.executeSingleToolCallOutcomeSafe(context.Background(), call, corestream.Sender{}, false, false)
 	if outcome.err != nil {
 		t.Fatalf("passthrough error = %v", outcome.err)
 	}
@@ -2766,7 +2766,7 @@ func TestExecuteToolCallsParallelDoesNotBlockOnFullToolExecEndBuffer(t *testing.
 	}
 	resultCh := make(chan result, 1)
 	go func() {
-		msgs, err := engine.executeToolCalls(ctx, calls, true, corestream.NewSender(ctx, events), false, false)
+		msgs, _, err := engine.executeToolCalls(ctx, calls, true, corestream.NewSender(ctx, events), false, false)
 		resultCh <- result{msgs: msgs, err: err}
 	}()
 

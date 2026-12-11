@@ -679,6 +679,57 @@ func TestServeSideUsageSurvivesPrivateHistoryClear(t *testing.T) {
 	}
 }
 
+func TestServeSideQuestionCWDContextDoesNotBreakBoundaryFork(t *testing.T) {
+	rt, live, replay := newServeSideLaneRuntime(t)
+	// Configure a non-empty CWD so rt.sideQuestion.context contains a developer
+	// CWD message that is not present in rt.history / the captured anchor prefix.
+	rt.sessionMeta = &session.Session{CWD: "/workspace/project"}
+	rt.refreshSideQuestionSnapshot(rt.sideQuestionBoundary(rt.history, 0, false))
+
+	// Idle side question should still take TurnFork because CWD context is only
+	// injected on the replay path.
+	events, _, err := rt.startSideQuestion(sideQuestionStart{Question: "forked question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range events {
+	}
+	if live.forks != 1 {
+		t.Fatalf("forks = %d, want 1 (CWD context broke boundary fork)", live.forks)
+	}
+	if len(replay.RecordedRequests()) != 0 {
+		t.Fatalf("replay requests = %d, want 0", len(replay.RecordedRequests()))
+	}
+
+	// When replay is used (e.g. mid-run), CWD context is still injected.
+	rt.sideQuestion.clearHistory()
+	rt.interruptMu.Lock()
+	rt.activeInterrupt = &runtimeInterruptState{}
+	rt.interruptMu.Unlock()
+	defer func() {
+		rt.interruptMu.Lock()
+		rt.activeInterrupt = nil
+		rt.interruptMu.Unlock()
+	}()
+	events, _, err = rt.startSideQuestion(sideQuestionStart{Question: "replayed question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range events {
+	}
+	reqs := replay.RecordedRequests()
+	if len(reqs) != 1 {
+		t.Fatalf("replay requests = %d, want 1", len(reqs))
+	}
+	joined := ""
+	for _, m := range reqs[0].Messages {
+		joined += core.MessageText(m) + "\n"
+	}
+	if !strings.Contains(joined, "/workspace/project") {
+		t.Fatalf("replay request missing CWD context: %q", joined)
+	}
+}
+
 func TestServeSideFollowUpRefreshesMainContextAndKeepsPrivateHistoryChronological(t *testing.T) {
 	provider := mockprovider.NewMockProvider("mock").AddTextResponse("first side answer").AddTextResponse("second side answer")
 	rt := &serveRuntime{providerKey: "mock", defaultModel: "m"}

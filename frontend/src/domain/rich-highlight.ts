@@ -186,6 +186,21 @@ export function highlightDiffLine(source: string, language: string): string {
     return '';
   }
 }
+
+/** Highlights a whole source file and splits into balanced per-line HTML. */
+export function highlightLines(source: string, language: string): string[] {
+  const html = highlightDiffLine(source, language);
+  if (!html) return [];
+  const openTags: string[] = [];
+  return html.split('\n').map((line) => {
+    const prefix = openTags.join('');
+    for (const match of line.matchAll(/<(\/?)span\b[^>]*>/g)) {
+      if (match[1]) openTags.pop();
+      else openTags.push(match[0]);
+    }
+    return `${prefix}${line}${'</span>'.repeat(openTags.length)}`;
+  });
+}
 export { highlight };
 
 export function decorateCode(

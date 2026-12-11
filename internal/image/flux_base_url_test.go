@@ -14,7 +14,7 @@ import (
 
 func TestFluxFactoryRoutesPollAndLeavesDownloadUncredentialed(t *testing.T) {
 	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-key") != "" {
+		if r.Header.Get("x-key") != "" || r.Header.Get("X-Gateway") != "" {
 			t.Error("credential leaked to download")
 		}
 		_, _ = w.Write([]byte("image"))
@@ -23,7 +23,7 @@ func TestFluxFactoryRoutesPollAndLeavesDownloadUncredentialed(t *testing.T) {
 	var paths []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.RequestURI())
-		if r.Header.Get("x-key") != "secret" {
+		if r.Header.Get("x-key") != "secret" || r.Header.Get("X-Gateway") != "private" {
 			t.Error("missing API key")
 		}
 		if r.URL.Path == "/proxy/v1/test-model" {
@@ -36,6 +36,7 @@ func TestFluxFactoryRoutesPollAndLeavesDownloadUncredentialed(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Image.Flux.APIKey = "secret"
 	cfg.Image.Flux.BaseURL = api.URL + "/proxy/v1/"
+	cfg.Image.Flux.Headers = map[string]string{"X-Gateway": "private", "x-key": "spoof"}
 	p, err := NewImageProvider(cfg, "flux:test-model")
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +50,26 @@ func TestFluxFactoryRoutesPollAndLeavesDownloadUncredentialed(t *testing.T) {
 	}
 	if len(paths) != 2 || paths[0] != "/proxy/v1/test-model" || paths[1] != "/proxy/v1/get_result?id=123" {
 		t.Fatalf("paths = %v", paths)
+	}
+}
+
+func TestFluxPollRedactsReflectedHeadersAfterParsing(t *testing.T) {
+	const secret = `gateway-tenant "fixture"`
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gateway") != secret || r.Header.Get("X-Other") != "status" {
+			t.Error("missing configured headers")
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"status":%q}`, "Rejected by "+secret)
+	}))
+	defer api.Close()
+	p := NewFluxProvider("key", "")
+	p.baseURL = api.URL
+	p.headers = map[string]string{"X-Gateway": secret, "X-Other": "status"}
+	_, err := p.pollAndDownload(context.Background(), api.URL+"/get_result")
+	want := `unexpected status: Rejected by [redacted] (body: {"[redacted]":"Rejected by [redacted]"})`
+	if err == nil || err.Error() != want {
+		t.Fatalf("poll error = %v, want %s", err, want)
 	}
 }
 
@@ -76,12 +97,15 @@ func TestFluxDefaultRegionalPollingURL(t *testing.T) {
 		if len(urls) <= 2 && r.Header.Get("x-key") != "secret" {
 			t.Error("missing API key")
 		}
+		if (len(urls) == 1) != (r.Header.Get("X-Gateway") == "private") {
+			t.Error("gateway header missing from submit or sent to a regional poll/download")
+		}
 		if len(urls) == 3 && r.Header.Get("x-key") != "" {
 			t.Error("key leaked to signed download")
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})}
-	p, err := NewImageProvider(&config.Config{Image: config.ImageConfig{Flux: config.ImageFluxConfig{APIKey: "secret"}}}, "flux:test-model")
+	p, err := NewImageProvider(&config.Config{Image: config.ImageConfig{Flux: config.ImageFluxConfig{APIKey: "secret", Headers: map[string]string{"X-Gateway": "private"}}}}, "flux:test-model")
 	if err != nil {
 		t.Fatal(err)
 	}

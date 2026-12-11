@@ -6,6 +6,8 @@ import (
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/providerusage"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/providerspec"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
@@ -45,6 +47,17 @@ func fetchDirectProviderUsageWithConfig(ctx context.Context, cfg *config.Config,
 	if err != nil {
 		return nil, err
 	}
+	if cfg != nil && (providerType == config.ProviderTypeGrok || providerType == config.ProviderTypeOpenCodeGo) {
+		if pc := cfg.GetProviderConfig(providerKey); pc != nil && pc.ProxyBinding == "" && len(pc.Headers) > 0 && !isBoundUsageEndpoint(base) {
+			headers, err := config.ResolveHeaderValues(pc.Headers, providerspec.ManagedHeaders(providerType)...)
+			if err != nil {
+				return nil, fmt.Errorf("provider %q: %w", providerKey, err)
+			}
+			if len(headers) > 0 {
+				return providerusage.FetchWithEndpoint(ctx, string(providerType), apiKey, providerhttp.Endpoint{BaseURL: base, Headers: headers})
+			}
+		}
+	}
 	return fetchProviderUsageWithBaseURL(ctx, string(providerType), apiKey, base)
 }
 
@@ -77,4 +90,9 @@ func resolvedDirectProviderUsageBaseURL(cfg *config.Config, providerKey string, 
 		return "", fmt.Errorf("provider %q needs a configured proxy binding for live usage with a custom OAuth endpoint (no direct fallback)", providerKey)
 	}
 	return base, nil
+}
+
+func isBoundUsageEndpoint(base string) bool {
+	_, bound := proxyclient.Lookup(base)
+	return bound
 }

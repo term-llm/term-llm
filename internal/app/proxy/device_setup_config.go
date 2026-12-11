@@ -5,7 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"maps"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/app/proxy/deviceflow"
@@ -104,9 +107,15 @@ func (s *Service) checkNewDeviceRoute(name, kind string) *deviceSetupError {
 	return nil
 }
 
-func (s *Service) completeDeviceSetup(ctx context.Context, id string, a *deviceSetupAttempt, creds accountCredentials) string {
+func (s *Service) completeDeviceSetup(ctx context.Context, id string, a *deviceSetupAttempt, creds accountCredentials, endpoint string) string {
 	if validateAccountCredentials(a.target.kind, creds) != nil || creds.ExpiresAt <= time.Now().Unix() {
 		return deviceflow.Label(a.target.kind) + " did not issue usable credentials; start again"
+	}
+	endpoint, ok := deviceSetupEndpoint(a.target.kind, endpoint)
+	if !ok {
+		// Hosts are public; the operator needs one to diagnose a new Copilot plan.
+		log.Printf("proxy: %s sign-in returned an untrusted API host %q", deviceflow.Label(a.target.kind), hostOnly(endpoint))
+		return deviceflow.Label(a.target.kind) + " returned an unexpected API endpoint; start again"
 	}
 	unlock, err := s.accountLock(ctx, a.target.name)
 	if err != nil {
@@ -135,7 +144,7 @@ func (s *Service) completeDeviceSetup(ctx context.Context, id string, a *deviceS
 	// Rebuild from durable state even if setup reports a later error. An
 	// unchanged binding retains its report when a transaction rolls back.
 	attemptedCommit = true
-	route, problem := s.commitDeviceSetup(ctx, a.target, creds)
+	route, problem := s.commitDeviceSetup(ctx, a.target, creds, endpoint)
 	if problem != nil {
 		return problem.message
 	}
@@ -144,12 +153,12 @@ func (s *Service) completeDeviceSetup(ctx context.Context, id string, a *deviceS
 	return ""
 }
 
-func (s *Service) commitDeviceSetup(ctx context.Context, target deviceSetupTarget, creds accountCredentials) (string, *deviceSetupError) {
+func (s *Service) commitDeviceSetup(ctx context.Context, target deviceSetupTarget, creds accountCredentials, endpoint string) (string, *deviceSetupError) {
 	old, problem := s.checkDeviceSetupTarget(target)
 	if problem != nil {
 		return "", problem
 	}
-	a := accountRecord{AccountInfo: AccountInfo{Name: target.name, Kind: target.kind, State: "ready", Generation: 1, ExpiresAt: creds.ExpiresAt, Updated: time.Now().UnixMilli()}, credentials: creds}
+	a := accountRecord{AccountInfo: AccountInfo{Name: target.name, Kind: target.kind, State: "ready", Generation: 1, ExpiresAt: creds.ExpiresAt, Updated: time.Now().UnixMilli()}, credentials: creds, endpoint: endpoint}
 	if target.reconnect {
 		// Routine refresh may change the generation, but sign-out/replacement
 		// changes the identity epoch and makes this pending authorization stale.
@@ -157,8 +166,11 @@ func (s *Service) commitDeviceSetup(ctx context.Context, target deviceSetupTarge
 			return "", &deviceSetupError{409, "The " + deviceflow.Label(target.kind) + " account changed while signing in; start again"}
 		}
 		if accountIdentityHash(old) != identityHash(old.Kind, creds.AccountID) {
-			if old.Kind == "grok" {
+			switch old.Kind {
+			case "grok":
 				return "", &deviceSetupError{409, "Sign in to the original Grok account, or create a separate route"}
+			case "copilot":
+				return "", &deviceSetupError{409, "Sign in to the original GitHub account, or create a separate route"}
 			}
 			return "", &deviceSetupError{409, "Sign in to the original ChatGPT account and workspace, or create a separate route"}
 		}
@@ -171,6 +183,29 @@ func (s *Service) commitDeviceSetup(ctx context.Context, target deviceSetupTarge
 		return s.deviceRouteForAccount(a.Name), nil
 	}
 	return s.provisionDeviceRoute(ctx, a)
+}
+
+func hostOnly(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return "unparseable"
+}
+
+// deviceSetupEndpoint normalizes a Copilot session's API endpoint to an origin
+// the account may use. Other issuers never report one.
+func deviceSetupEndpoint(kind, endpoint string) (string, bool) {
+	if endpoint == "" {
+		return "", true
+	}
+	if kind != "copilot" {
+		return "", false
+	}
+	origin, err := Origin(endpoint)
+	if err != nil || !accountOriginAllowed(accountRecord{AccountInfo: AccountInfo{Kind: kind}}, origin) {
+		return "", false
+	}
+	return origin, true
 }
 
 // Reconnect preserves every route, including custom and disabled routes. The
@@ -205,6 +240,11 @@ func (s *Service) provisionDeviceRoute(ctx context.Context, a accountRecord) (st
 	}
 	c.Providers[a.Name] = Provider{Label: preset.Label}
 	route := devicePresetRoute(preset, a.Name, a.Name)
+	if a.endpoint != "" {
+		// Business and enterprise Copilot seats use their own API host; the
+		// account transport only dispatches to the session's endpoint.
+		route.Upstream = strings.TrimSuffix(strings.TrimSuffix(a.endpoint, ":443"), "/")
+	}
 	c.Routes = append(append([]Route(nil), c.Routes...), route)
 	companions := deviceCompanionRoutes(preset, a.Name, c)
 	c.Routes = append(c.Routes, companions...)

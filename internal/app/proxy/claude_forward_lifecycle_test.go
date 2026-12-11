@@ -74,7 +74,7 @@ func TestClaudeForwardRevocationAndShutdownCloseTunnels(t *testing.T) {
 				}
 				switch kind {
 				case "grant":
-					err = f.service.store.updateGrants(caller.ID, nil, f.service.snap)
+					err = f.service.store.updateGrants(caller.ID, nil, f.service.snap, nil)
 					f.service.cancelCallerSockets(caller.ID)
 				case "caller":
 					_, err = f.service.store.db.Exec("UPDATE callers SET revoked=1 WHERE id=?", caller.ID)
@@ -107,7 +107,7 @@ func TestClaudeForwardReauthorizesEachNativeRequest(t *testing.T) {
 	f.service.mu.Lock()
 	_, caller, err := f.service.claudeForwardRouteLocked("claude", f.token)
 	if err == nil {
-		err = f.service.store.updateGrants(caller.ID, nil, f.service.snap)
+		err = f.service.store.updateGrants(caller.ID, nil, f.service.snap, nil)
 	}
 	f.service.mu.Unlock()
 	if err != nil {

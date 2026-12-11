@@ -35,7 +35,7 @@ function state(overrides: Partial<ProxyState> = {}): ProxyState {
   return {
     defaults: null,
     providers: [],
-    auth: 'token',
+    auth: 'bearer',
     mode: 'ui',
     revision: 7,
     routes: [],
@@ -52,7 +52,7 @@ const disposals: (() => void)[] = [];
 function setup(snapshot = state()) {
   const api = new ProxyClient(vi.fn());
   vi.spyOn(api, 'authStatus').mockResolvedValue({
-    auth: 'token',
+    auth: 'bearer',
     setup_required: false,
     bootstrap_available: false,
     recovery_available: false,

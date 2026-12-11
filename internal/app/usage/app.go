@@ -52,7 +52,8 @@ func NewOptions() *Options {
 
 // Run executes the usage command.
 func (o *Options) Run(cmd *cobra.Command, args []string) error {
-	if err := o.validateUsageProvider(); err != nil {
+	agyAliasCfg, isAgyAlias, err := o.resolveUsageProvider()
+	if err != nil {
 		return err
 	}
 	if o.Provider != "openrouter" && (usageFlagChanged(cmd, "days") || usageFlagChanged(cmd, "daily") || o.Daily || o.Days != 30) {
@@ -62,11 +63,11 @@ func (o *Options) Run(cmd *cobra.Command, args []string) error {
 		return o.runOpenRouterUsage(cmd)
 	}
 	// Subscription providers report live limits without consuming model tokens.
-	if o.Provider == "agy-bin" {
+	if isAgyAlias {
 		if err := validateAgyBinUsageFlags(cmd); err != nil {
 			return err
 		}
-		return runAgyBinUsage(cmd.Context(), cmd.OutOrStdout(), o.JSON)
+		return runAgyBinUsageFor(cmd.Context(), agyAliasCfg, o.Provider, cmd.OutOrStdout(), o.JSON)
 	}
 	if o.Provider == "claude-bin" {
 		if err := validateClaudeBinUsageFlags(cmd); err != nil {
@@ -169,6 +170,47 @@ func (o *Options) Run(cmd *cobra.Command, args []string) error {
 	}
 
 	return o.outputTable(daily, totals, since, until)
+}
+
+func (o *Options) resolveUsageProvider() (*config.Config, bool, error) {
+	if err := o.validateUsageProvider(); err == nil {
+		return nil, o.Provider == "agy-bin", nil
+	}
+	if !configMayDeclareUsageAlias(o.Provider) {
+		return nil, false, o.validateUsageProvider()
+	}
+	cfg, err := loadProviderUsageConfig()
+	if err == nil && cfg != nil {
+		if pc := cfg.GetProviderConfig(o.Provider); pc != nil && config.InferProviderType(o.Provider, pc.Type) == config.ProviderTypeAgyBin {
+			return cfg, true, nil
+		}
+	}
+	return nil, false, o.validateUsageProvider()
+}
+
+// configMayDeclareUsageAlias inspects config.yaml without resolving credentials
+// or contacting any proxy, so unknown --provider values still fail before
+// config/network access unless a custom agy-bin alias or proxy could exist.
+func configMayDeclareUsageAlias(name string) bool {
+	if name == "" {
+		return false
+	}
+	path, err := config.FindConfigFile()
+	if err != nil || path == "" {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	snap, err := config.LoadSetupSnapshot(path, data)
+	if err != nil || snap == nil {
+		return false
+	}
+	if pc := snap.GetProviderConfig(name); pc != nil && config.InferProviderType(name, pc.Type) == config.ProviderTypeAgyBin {
+		return true
+	}
+	return snap.Proxy.URL != ""
 }
 
 func (o *Options) validateUsageProvider() error {

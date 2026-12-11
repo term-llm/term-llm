@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gorilla/websocket"
 	"github.com/term-llm/term-llm/internal/config"
 )
 
@@ -293,6 +294,82 @@ func TestSidebandURL(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Fatalf("sidebandURL(%q, %q) = %q, want %q", tc.base, tc.callID, got, tc.want)
+		}
+	}
+}
+
+func TestChatGPTLiveSharesConfiguredHeadersAcrossTrustedEndpoints(t *testing.T) {
+	t.Setenv("OPENAI_ORG_ID", "platform-only")
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gateway") != "tenant" || r.Header.Get("ChatGPT-Account-ID") != "acct-9" || r.Header.Get("OpenAI-Alpha") != realtimeAlphaProtocol || r.Header.Get("OpenAI-Organization") != "" {
+			t.Errorf("unexpected headers on %s: %v", r.URL.Path, r.Header)
+		}
+		switch r.URL.Path {
+		case "/calls/realtime/calls":
+			calls++
+			if calls == 1 {
+				if r.Header.Get("Authorization") != "Bearer token-123" {
+					t.Error("first call did not use the original OAuth token")
+				}
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if r.Header.Get("Authorization") != "Bearer refreshed" {
+				t.Error("retry did not use the refreshed OAuth token")
+			}
+			w.Header().Set("Location", "/calls/live/rtc_headers")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, "v=0\r\n")
+		case "/sideband/live/rtc_headers":
+			conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			for {
+				if _, _, err := conn.ReadMessage(); err != nil {
+					return
+				}
+			}
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	cfg := config.LiveConfig{Provider: config.LiveProviderChatGPT}
+	cfg.ChatGPT.CallBaseURL = server.URL + "/calls"
+	cfg.ChatGPT.SidebandBaseURL = server.URL + "/sideband"
+	cfg.ChatGPT.Headers = map[string]string{"X-Gateway": "$(printf tenant)", "Authorization": "bad", "chatgpt-account-id": "bad", "OPENAI-ALPHA": "bad", "Sec-WebSocket-Key": "bad"}
+	provider := NewChatGPTProvider(cfg, func(_ context.Context, refresh bool) (Auth, error) {
+		auth := testAuth()
+		if refresh {
+			auth.AccessToken = "refreshed"
+		}
+		return auth, nil
+	}, server.Client())
+	session, err := provider.Start(context.Background(), "v=0\r\n", SessionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close(context.Background()) }()
+}
+
+func TestChatGPTLiveFeatureHeadersDoNotReachUntouchedDefault(t *testing.T) {
+	for _, tc := range []struct {
+		call, side         string
+		wantCall, wantSide bool
+	}{
+		{config.DefaultLiveChatGPTCallBaseURL, config.DefaultLiveChatGPTSidebandBaseURL, true, true},
+		{"https://custom.example/calls", config.DefaultLiveChatGPTSidebandBaseURL, true, false},
+		{"https://custom.example/calls", "wss://api.openai.com/v1/live", true, false},
+		{config.DefaultLiveChatGPTCallBaseURL, "wss://custom.example/live", false, true},
+	} {
+		call, side, err := chatGPTLiveHeaders(map[string]string{"X-Gateway": "tenant"}, tc.call, tc.side)
+		if err != nil || (call["X-Gateway"] != "") != tc.wantCall || (side["X-Gateway"] != "") != tc.wantSide {
+			t.Errorf("roots %s %s: call=%v sideband=%v err=%v", tc.call, tc.side, call, side, err)
 		}
 	}
 }

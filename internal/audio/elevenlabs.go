@@ -195,7 +195,7 @@ func (p *ElevenLabsProvider) doSpeech(ctx context.Context, voiceID, format strin
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if debug {
-		debugLog("ElevenLabs Audio Response", "status=%d content-type=%s body_len=%d", resp.StatusCode, contentType, len(body))
+		debugLog("ElevenLabs Audio Response", "status=%d content-type=%s body_len=%d", resp.StatusCode, providerhttp.DiagnosticText(resp, contentType), len(body))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", providerhttp.NewStatusError("ElevenLabs", resp, body)

@@ -29,6 +29,7 @@ var (
 type XAIProvider struct {
 	apiKey  string
 	model   string
+	headers map[string]string
 	baseURL string
 }
 
@@ -78,7 +79,7 @@ func (p *XAIProvider) Generate(ctx context.Context, req GenerateRequest) (*Image
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 
-	resp, err := proxyclient.Do(xaiHTTPClient, httpReq)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(xaiHTTPClient, p.baseURL, false, p.headers), httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}

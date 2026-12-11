@@ -79,6 +79,9 @@ func parseFileSettings(path string, data []byte) (*fileSettings, error) {
 	if policyKeys > 1 {
 		return nil, fmt.Errorf("decode %s: duplicate case-variant mcp keys", path)
 	}
+	if err := validateHeaderMapKeys(values, ""); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
 	if lowered, ok := lowercaseKeys(values).(map[string]any); ok {
 		settings.values = lowered
 		// MCP connection names are opaque keys, not case-insensitive settings.
@@ -111,6 +114,33 @@ func parseFileSettings(path string, data []byte) (*fileSettings, error) {
 		settings.providerEnv[strings.ToLower(name)] = provider.Env
 	}
 	return settings, nil
+}
+
+// validateHeaderMapKeys runs before the YAML decoder's case folding so that
+// conflicting configured names cannot silently select a credential by map order.
+func validateHeaderMapKeys(settings map[string]any, prefix string) error {
+	for key, value := range settings {
+		child, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		path := prefix + strings.ToLower(key)
+		if strings.EqualFold(key, "headers") && IsKnownKey(path) {
+			seen := make(map[string]bool, len(child))
+			for name := range child {
+				name = strings.ToLower(strings.TrimSpace(name))
+				if seen[name] {
+					return fmt.Errorf("duplicate case-insensitive HTTP header in %s", path)
+				}
+				seen[name] = true
+			}
+			continue
+		}
+		if err := validateHeaderMapKeys(child, path+"."); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // lowercaseKeys returns a copy of v with every map key lowercased, including

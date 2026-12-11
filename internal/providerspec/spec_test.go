@@ -9,7 +9,7 @@ func TestRegistryUniqueAndComplete(t *testing.T) {
 	names := make(map[string]bool)
 	types := make(map[Type]bool)
 	for _, spec := range Types() {
-		if spec.Name == "" || spec.Type == "" {
+		if spec.Name == "" || spec.Type == "" || (spec.HeaderPolicy != HeaderPolicyHTTP && spec.HeaderPolicy != HeaderPolicyExternal) {
 			t.Errorf("incomplete spec: %+v", spec)
 		}
 		if names[spec.Name] || types[spec.Type] {

@@ -93,12 +93,12 @@ func NewImageProvider(cfg *config.Config, providerOverride string) (ImageProvide
 		if err := ValidateSize(cfg.Image.Gemini.ImageSize); err != nil {
 			return nil, fmt.Errorf("invalid image.gemini.image_size config: %w", err)
 		}
-		baseURL, err := cfg.ProviderBaseURL("gemini", cfg.Image.Gemini.BaseURL, strings.TrimSuffix(geminiBaseURL, "/models/"))
+		endpoint, err := cfg.ResolveFeatureEndpoint("gemini", "image.gemini.base_url", cfg.Image.Gemini.BaseURL, strings.TrimSuffix(geminiBaseURL, "/models/"), cfg.Image.Gemini.Headers)
 		if err != nil {
-			return nil, fmt.Errorf("image.gemini.base_url: %w", err)
+			return nil, err
 		}
 		p := NewGeminiProvider(apiKey, model, cfg.Image.Gemini.ImageSize)
-		p.baseURL = baseURL
+		p.baseURL, p.headers = endpoint.BaseURL, endpoint.Headers
 		return p, nil
 
 	case "openai":
@@ -112,7 +112,7 @@ func NewImageProvider(cfg *config.Config, providerOverride string) (ImageProvide
 		if model == "" {
 			model = cfg.Image.OpenAI.Model
 		}
-		endpoint, err := cfg.OpenAIEndpointWithBaseURL("image.openai.base_url", cfg.Image.OpenAI.BaseURL)
+		endpoint, err := cfg.OpenAIEndpointForFeature("image.openai.base_url", cfg.Image.OpenAI.BaseURL, cfg.Image.OpenAI.Headers)
 		if err != nil {
 			return nil, fmt.Errorf("OpenAI image endpoint: %w", err)
 		}
@@ -123,17 +123,11 @@ func NewImageProvider(cfg *config.Config, providerOverride string) (ImageProvide
 		if model == "" {
 			model = cfg.Image.ChatGPT.Model
 		}
-		baseURL, err := cfg.ProviderBaseURL("chatgpt", cfg.Image.ChatGPT.BaseURL, strings.TrimSuffix(chatGPTImageGenerateEndpoint, "/images/generations"))
-		if err != nil {
-			return nil, fmt.Errorf("image.chatgpt.base_url: %w", err)
-		}
-		p, err := NewChatGPTProviderWithBaseURL(model, baseURL)
+		endpoint, err := cfg.ResolveFeatureEndpoint("chatgpt", "image.chatgpt.base_url", cfg.Image.ChatGPT.BaseURL, strings.TrimSuffix(chatGPTImageGenerateEndpoint, "/images/generations"), cfg.Image.ChatGPT.Headers)
 		if err != nil {
 			return nil, err
 		}
-		p.generateEndpoint = baseURL + "/images/generations"
-		p.editEndpoint = baseURL + "/images/edits"
-		return p, nil
+		return newChatGPTProviderWithEndpoint(model, endpoint)
 
 	case "xai", "grok":
 		apiKey, err := cfg.Image.XAIKey().Resolve()
@@ -146,12 +140,12 @@ func NewImageProvider(cfg *config.Config, providerOverride string) (ImageProvide
 		if model == "" {
 			model = cfg.Image.XAI.Model
 		}
-		baseURL, err := cfg.ProviderBaseURL("xai", cfg.Image.XAI.BaseURL, strings.TrimSuffix(xaiImageEndpoint, "/images/generations"))
+		endpoint, err := cfg.ResolveFeatureEndpoint("xai", "image.xai.base_url", cfg.Image.XAI.BaseURL, strings.TrimSuffix(xaiImageEndpoint, "/images/generations"), cfg.Image.XAI.Headers)
 		if err != nil {
-			return nil, fmt.Errorf("image.xai.base_url: %w", err)
+			return nil, err
 		}
 		p := NewXAIProvider(apiKey, model)
-		p.baseURL = baseURL
+		p.baseURL, p.headers = endpoint.BaseURL, endpoint.Headers
 		return p, nil
 
 	case "venice":
@@ -166,12 +160,12 @@ func NewImageProvider(cfg *config.Config, providerOverride string) (ImageProvide
 			model = cfg.Image.Venice.Model
 		}
 		editModel := cfg.Image.Venice.EditModel
-		baseURL, err := cfg.ProviderBaseURL("venice", cfg.Image.Venice.BaseURL, veniceBaseURL)
+		endpoint, err := cfg.ResolveFeatureEndpoint("venice", "image.venice.base_url", cfg.Image.Venice.BaseURL, veniceBaseURL, cfg.Image.Venice.Headers)
 		if err != nil {
-			return nil, fmt.Errorf("image.venice.base_url: %w", err)
+			return nil, err
 		}
 		p := NewVeniceProvider(apiKey, model, editModel, cfg.Image.Venice.Resolution)
-		p.baseURL = baseURL
+		p.baseURL, p.headers = endpoint.BaseURL, endpoint.Headers
 		return p, nil
 
 	case "flux", "bfl":
@@ -182,12 +176,12 @@ func NewImageProvider(cfg *config.Config, providerOverride string) (ImageProvide
 		if apiKey == "" {
 			return nil, fmt.Errorf("BFL_API_KEY not configured. Set environment variable or add to image.flux.api_key in config")
 		}
-		baseURL, err := cfg.ProviderBaseURL("flux", cfg.Image.Flux.BaseURL, fluxBaseURL)
+		endpoint, err := cfg.ResolveFeatureEndpoint("flux", "image.flux.base_url", cfg.Image.Flux.BaseURL, fluxBaseURL, cfg.Image.Flux.Headers)
 		if err != nil {
-			return nil, fmt.Errorf("image.flux.base_url: %w", err)
+			return nil, err
 		}
 		p := NewFluxProvider(apiKey, model)
-		p.baseURL = baseURL
+		p.baseURL, p.headers = endpoint.BaseURL, endpoint.Headers
 		p.pinPolling = strings.TrimSpace(cfg.Image.Flux.BaseURL) != ""
 		return p, nil
 
@@ -202,12 +196,12 @@ func NewImageProvider(cfg *config.Config, providerOverride string) (ImageProvide
 		if model == "" {
 			model = cfg.Image.OpenRouter.Model
 		}
-		baseURL, err := cfg.ProviderBaseURL("openrouter", cfg.Image.OpenRouter.BaseURL, strings.TrimSuffix(openrouterImageEndpoint, "/chat/completions"))
+		endpoint, err := cfg.ResolveFeatureEndpoint("openrouter", "image.openrouter.base_url", cfg.Image.OpenRouter.BaseURL, strings.TrimSuffix(openrouterImageEndpoint, "/chat/completions"), cfg.Image.OpenRouter.Headers)
 		if err != nil {
-			return nil, fmt.Errorf("image.openrouter.base_url: %w", err)
+			return nil, err
 		}
 		p := NewOpenRouterProvider(apiKey, model)
-		p.baseURL = baseURL
+		p.baseURL, p.headers = endpoint.BaseURL, endpoint.Headers
 		return p, nil
 
 	case "debug":

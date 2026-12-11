@@ -53,7 +53,7 @@ function setup(
   const state: ProxyState = {
     defaults: null,
     providers: [],
-    auth: 'token',
+    auth: 'bearer',
     mode: 'ui',
     revision: 3,
     routes: [route('venice'), route('chatgpt')],

@@ -137,6 +137,21 @@ func (e *serveExtensions) reloadLocked() error {
 	if err != nil {
 		return err
 	}
+	if e.disabled { // The escape hatch must not depend on the directory.
+		return e.rescanLocked(state.directory)
+	}
+	// Never see a running `term-llm extensions` command half-done.
+	return extensions.WithDirLock(state.directory, func() error { return e.rescanLocked(state.directory) })
+}
+
+// rescanLocked scans dir; the caller holds e.mu and dir's lock.
+func (e *serveExtensions) rescanLocked(dir string) error {
+	state, err := e.settingsState()
+	if err != nil {
+		return err
+	} else if state.directory != dir {
+		return errExtensionConflict
+	}
 	if err := e.manager.Reload(state.directory, state.enabled, state.source, e.disabled, state.revision, state.path); err != nil {
 		return err
 	}
@@ -168,17 +183,20 @@ func (e *serveExtensions) save(ids []string, revision string) error {
 	if err != nil {
 		return err
 	}
-	latest, err := e.settingsState()
-	if err != nil {
-		return err
-	}
-	if latest.revision != revision {
-		return errExtensionConflict
-	}
-	if err := extensions.WriteSettings(state.directory, data); err != nil {
-		return err
-	}
-	return e.reloadLocked()
+	// Serialize with `term-llm extensions` commands, which also edit this file.
+	return extensions.WithCreatedDirLock(state.directory, func() error {
+		latest, err := e.settingsState()
+		if err != nil {
+			return err
+		}
+		if latest.revision != revision {
+			return errExtensionConflict
+		}
+		if err := extensions.WriteSettings(state.directory, data); err != nil {
+			return err
+		}
+		return e.rescanLocked(state.directory)
+	})
 }
 func (e *serveExtensions) authorizeBuilder(rt *serveRuntime) error {
 	e.mu.Lock()

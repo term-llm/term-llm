@@ -30,6 +30,13 @@ func TestAgyWorkerSandbox(t *testing.T) {
 		if err := exec.Command("/usr/bin/security", "help").Start(); !errors.Is(err, os.ErrPermission) {
 			t.Fatalf("execution of security was not denied: %v", err)
 		}
+		if conn, err := net.DialTimeout("unix", "/private/var/run/mDNSResponder", time.Second); err != nil {
+			if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+				t.Fatalf("mDNSResponder DNS socket was denied by the sandbox: %v", err)
+			}
+		} else {
+			conn.Close()
+		}
 		res, err := http.Get(os.Getenv("TERM_LLM_TEST_AGY_LOOPBACK"))
 		if err != nil {
 			t.Fatal(err)
@@ -59,7 +66,10 @@ func TestAgyWorkerSandbox(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	command, args := AgyNativeWorkerInvocation(binary, []string{"-test.run=^TestAgyWorkerSandbox$"})
+	command, args, err := (AgyNativeProxy{ProxyURL: srv.URL}).WorkerInvocation(binary, []string{"-test.run=^TestAgyWorkerSandbox$"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Env = append(os.Environ(), "TERM_LLM_TEST_AGY_SANDBOX_CHILD=1", "TERM_LLM_TEST_AGY_KEYCHAIN="+canary, "TERM_LLM_TEST_AGY_LOOPBACK="+srv.URL)
 	if out, err := cmd.CombinedOutput(); err != nil {

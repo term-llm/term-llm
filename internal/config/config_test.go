@@ -1523,6 +1523,44 @@ providers:
 	}
 }
 
+func TestProviderModelResolutionPrefersExactNames(t *testing.T) {
+	cfg := &Config{Providers: map[string]ProviderConfig{
+		"custom": {Model: "foo-xhigh", ModelConfigs: []ProviderModelConfig{
+			{ID: "foo", Alias: "friendly", ReasoningEfforts: []string{"high", "xhigh"}},
+			{ID: "other", Alias: "foo", ReasoningEfforts: []string{"high"}},
+			{ID: "literal", Alias: "foo-xhigh"},
+			{ID: "foo-xhigh", Alias: "later"},
+			{ID: "friendly-xhigh", Alias: "literal-id"},
+			{ID: "base", Alias: "base-xhigh", ReasoningEfforts: []string{"xhigh"}},
+			{ID: "inverse-xhigh", Alias: "inverse", ReasoningEfforts: []string{"xhigh"}},
+		}},
+	}}
+	for _, tt := range []struct {
+		name, model, id, upstream, display string
+	}{
+		{"literal alias beats earlier suffix and later exact ID", "foo-xhigh", "literal", "literal", "foo-xhigh"},
+		{"literal ID beats earlier suffix", "friendly-xhigh", "friendly-xhigh", "friendly-xhigh", "literal-id"},
+		{"default model matches exact name", "", "literal", "literal", "foo-xhigh"},
+		{"first declared variant wins", "foo-high", "foo", "foo-high", "friendly-high"},
+		{"exact alias is not its own ID variant", "base-xhigh", "base", "base", "base-xhigh"},
+		{"exact ID is not its own alias variant", "inverse-xhigh", "inverse-xhigh", "inverse-xhigh", "inverse"},
+		{"undeclared variant is unchanged", "foo-low", "", "foo-low", "foo-low"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			entry, ok := ModelConfigForProviderModel(cfg, "custom", tt.model)
+			if entry.ID != tt.id || ok != (tt.id != "") {
+				t.Errorf("ModelConfigForProviderModel ID, ok = %q, %t; want %q, %t", entry.ID, ok, tt.id, tt.id != "")
+			}
+			if got := UpstreamModelForProviderModel(cfg, "custom", tt.model); got != tt.upstream {
+				t.Errorf("UpstreamModelForProviderModel = %q, want %q", got, tt.upstream)
+			}
+			if got := DisplayModelForProviderModel(cfg, "custom", tt.model); got != tt.display {
+				t.Errorf("DisplayModelForProviderModel = %q, want %q", got, tt.display)
+			}
+		})
+	}
+}
+
 func TestValidateProviderModelReasoningRejectsUnsupportedDefault(t *testing.T) {
 	cfg := &Config{Providers: map[string]ProviderConfig{
 		"custom": {ModelConfigs: []ProviderModelConfig{{
@@ -1961,7 +1999,7 @@ func TestIsKnownKey_ProviderHeaders(t *testing.T) {
 	}
 }
 
-func TestValidateProviderCompatibility_HeadersOnlyForAnthropicProtocols(t *testing.T) {
+func TestValidateProviderCompatibility_HeadersOnlyForSupportedProviders(t *testing.T) {
 	headers := map[string]string{"x-test": "1"}
 	for name, cfg := range map[string]*ProviderConfig{
 		"anthropic": {Headers: headers},
@@ -1969,14 +2007,16 @@ func TestValidateProviderCompatibility_HeadersOnlyForAnthropicProtocols(t *testi
 		"gateway":   {Type: ProviderTypeAnthropic, Headers: headers},
 		"openai":    {Headers: headers},
 		"platform":  {Type: ProviderTypeOpenAI, Headers: headers},
+		"compat":    {Type: ProviderTypeOpenAICompat, Headers: headers},
+		"vllm":      {Type: ProviderTypeVLLM, Headers: headers},
 	} {
 		if err := ValidateProviderCompatibility(name, cfg); err != nil {
 			t.Errorf("%s: unexpected error %v", name, err)
 		}
 	}
 	for name, cfg := range map[string]*ProviderConfig{
-		"chatgpt":     {Headers: headers},
-		"opencode-go": {Headers: headers},
+		"claude-bin": {Headers: headers},
+		"agy-bin":    {Headers: headers},
 	} {
 		if err := ValidateProviderCompatibility(name, cfg); err == nil || !strings.Contains(err.Error(), "headers is only supported") {
 			t.Errorf("%s: error = %v, want unsupported headers", name, err)

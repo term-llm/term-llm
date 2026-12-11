@@ -4,6 +4,7 @@ package deviceflow
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"time"
 
@@ -21,6 +22,8 @@ type Challenge struct {
 type Credentials struct {
 	AccessToken, RefreshToken, AccountID string
 	ExpiresAt                            int64
+	// Copilot only: the long-lived GitHub token and the session's API URL.
+	GitHubToken, Endpoint string
 }
 type Poll func(context.Context) (Credentials, error)
 type Start func(context.Context, string, http.RoundTripper) (Challenge, Poll, error)
@@ -31,9 +34,35 @@ func Label(kind string) string {
 		return "Grok"
 	case "chatgpt":
 		return "ChatGPT"
+	case "copilot":
+		return "GitHub Copilot"
 	default:
 		return kind
 	}
+}
+
+// Failure explains issuer outcomes the user can act on. Other errors stay
+// generic so issuer replies are never echoed to the browser.
+func Failure(kind string, err error) string {
+	switch {
+	case errors.Is(err, oauth.ErrCopilotNotSignedUp):
+		return "Signed in to GitHub, but this account is not signed up for Copilot. Sign up for Copilot Free at https://github.com/features/copilot/plans, then start again"
+	case errors.Is(err, oauth.ErrCopilotNotEntitled):
+		return "Signed in to GitHub, but this account has no Copilot access. Check its Copilot plan or organization policy, then start again"
+	case errors.Is(err, oauth.ErrCopilotAccessDenied), errors.Is(err, oauth.ErrGrokAccessDenied), errors.Is(err, oauth.ErrChatGPTAccessDenied):
+		return Label(kind) + " sign-in was declined; start again"
+	}
+	return Label(kind) + " sign-in did not complete; start again"
+}
+
+// LogFailure records why a sign-in failed for the operator; the browser only
+// sees Failure. Copilot errors are built locally (status codes and stages,
+// never reply bodies or tokens), so only they are logged verbatim.
+func LogFailure(kind string, err error) {
+	if err == nil || kind != "copilot" || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	log.Printf("proxy: %s sign-in failed: %v", Label(kind), err)
 }
 
 // Request bounds the initial exchange by both request and attempt lifetimes.
@@ -51,6 +80,8 @@ func (start Start) Request(attempt, request context.Context, kind string, transp
 		return startChatGPT(ctx)
 	case "grok":
 		return startGrok(ctx, transport)
+	case "copilot":
+		return startCopilot(ctx, transport)
 	default:
 		return Challenge{}, nil, errors.New("unknown device issuer")
 	}

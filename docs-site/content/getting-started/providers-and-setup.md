@@ -46,13 +46,19 @@ Provider API usage is billed by the provider. Installing term-llm does not inclu
 
 ## Use a supported subscription
 
-For an eligible ChatGPT account:
+For an eligible ChatGPT account, sign in from an interactive terminal first:
+
+```bash
+term-llm auth login chatgpt
+```
+
+Follow the sign-in prompts, then run:
 
 ```bash
 term-llm ask --provider chatgpt "Explain git rebase in three sentences"
 ```
 
-Follow the browser authentication flow on first use. Available models and limits depend on your account. Other supported integrations include [GitHub Copilot](/reference/provider-setup-details/#option-12-use-github-copilot), [Grok subscription OAuth](/reference/provider-setup-details/#grok-subscription-oauth), and [Claude Code](/reference/provider-setup-details/#option-11-use-claude-code-claude-bin); each has its own setup requirements.
+Available models and limits depend on your account. Other supported integrations include [GitHub Copilot](/reference/provider-setup-details/#option-12-use-github-copilot), [Grok subscription OAuth](/reference/provider-setup-details/#grok-subscription-oauth), and [Claude Code](/reference/provider-setup-details/#option-11-use-claude-code-claude-bin); each has its own setup requirements.
 
 ## Use a local model
 

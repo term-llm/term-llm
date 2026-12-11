@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"strconv"
 	"testing"
+
+	"github.com/term-llm/term-llm/internal/app/proxy/requesthistory"
 )
 
 func seedPaginationRecords(t *testing.T, s *store, count int) {
@@ -117,7 +119,7 @@ func TestNumberedRequestPages(t *testing.T) {
 					}
 					checkNumberedPage(t, stored, int64(count), page, test.size, rows, first)
 					query := fmt.Sprintf("requests?page=%d", test.page)
-					if test.size != defaultRequestPageSize {
+					if test.size != requesthistory.DefaultPageSize {
 						query += fmt.Sprintf("&page_size=%d", test.size)
 					}
 					response := decodeNumberedPage(t, adminRequest(s, "GET", query, nil, cookie, csrf))

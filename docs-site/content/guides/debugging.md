@@ -12,7 +12,7 @@ Use `--debug` to print provider-level diagnostics (requests, model info, etc.). 
 
 ## Check the install with `term-llm doctor`
 
-`term-llm doctor` inspects a local install and reports what is broken, ignored, or left over. Built-in repairs run only with `--fix`, prompt individually unless `--yes` is given, and back up whatever they rewrite. By default, configuration checks resolve deferred values, which may access the network or execute configured shell commands with side effects. Use `--skip-deferred` to avoid those lookups and commands.
+`term-llm doctor` inspects a local install and reports what is broken, ignored, or left over. Built-in repairs run only with `--fix` and prompt individually unless `--yes` is given. Repairs that edit `config.yaml` create a timestamped backup. Database repairs run in place; back up the database yourself before applying them. By default, the `config` check resolves deferred values for each provider it examines, which may access the network or execute configured shell commands with side effects. Use `--skip-deferred` to skip that part of the check. It does not change startup configuration loading, which still resolves credentials for the default provider and can run a command configured in `proxy.token` or contact the configured credential proxy for provider discovery.
 
 ```bash
 term-llm doctor                 # report problems
@@ -50,7 +50,7 @@ Missing objects are errors; leftover objects are warnings. Columns, indexes, tri
 
 Only providers the config *file* declares are examined, plus the default provider. Loaded config always contains every built-in provider because defaults populate the map, so iterating it would lecture about providers you never set up.
 
-Deferred value resolution executes the same code the loader runs lazily, including `$()` commands. Use `--skip-deferred` to suppress it.
+Use `--skip-deferred` to skip resolving deferred values for these per-provider diagnostics, including `$()` commands. This does not skip startup configuration loading or credential-proxy discovery, even if you select only another check with `--only`.
 
 #### `credentials` — stored OAuth credentials
 
@@ -99,7 +99,7 @@ term-llm chat --provider debug:compaction \
 
 ## Audit CLI provider wire traffic
 
-`claude-bin`, `grok-bin`, `cursor-bin`, and `agy-bin` delegate authenticated requests to local CLI binaries whose behavior can change independently of term-llm. Set `TERM_LLM_CLI_WIRE_TRACE` to enable an authenticated, loopback-only TLS audit proxy and capture the decrypted traffic sent by those binaries:
+`claude-bin`, `grok-bin`, and `cursor-bin` delegate authenticated requests to local CLI binaries whose behavior can change independently of term-llm. Set `TERM_LLM_CLI_WIRE_TRACE` to enable an authenticated, loopback-only TLS audit proxy and capture the decrypted traffic sent by those binaries:
 
 ```bash
 TRACE_ROOT="$(mktemp -d /tmp/term-llm-wire.XXXXXX)"
@@ -144,7 +144,9 @@ Claude and Grok generation calls are generally readable HTTP/1.1 JSON. Cursor's 
 
 Those files preserve the decoded protobuf bytes without rewriting them; `strings`, `rg -a`, or a protobuf wire decoder can inspect prompt, tool, skill, path, and continuation markers. The original HTTP/2 stream remains alongside them.
 
-`agy-bin` retains its mandatory request-filtering proxy, which keeps only term-llm's tools in agent requests and restores tool output that agy truncates. In audit mode that proxy is chained through the wire proxy, and its CA bundle trusts both ephemeral authorities. This preserves agy's fail-closed tool filtering while allowing the forwarded traffic and all other agy HTTPS connections to be captured. The specialized `TERM_LLM_AGY_PROXY_TRACE_FILE` described below remains useful when you specifically need agy's original request next to term-llm's filtered request.
+`agy-bin` does not support wire audit. Unset `TERM_LLM_CLI_WIRE_TRACE` and
+use `--debug` for ACP lifecycle and bridge diagnostics. This does not capture
+or rewrite model requests, including on shared-login proxy profiles.
 
 The audit proxy overrides inherited `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and `NODE_EXTRA_CA_CERTS` **only in the audited CLI child**. Localhost remains excluded so CLI-to-term-llm MCP traffic does not loop through the proxy. An existing `SSL_CERT_FILE` is included in the generated bundle so private enterprise roots continue to work. The trace-root variable itself is removed from the child environment.
 
@@ -155,18 +157,6 @@ The audit proxy overrides inherited `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `N
 > ```
 
 A successful provider response proves that the observed request passed through the proxy, but this mode is an audit recorder rather than an OS network sandbox. It does not prevent a binary from opening an additional direct socket through a transport that ignores proxy environment variables. Compare expected generation requests with all destinations in `events.jsonl`, and investigate successful turns with no matching generation capture.
-
-## Trace agy-bin generation requests
-
-To inspect the exact generation payload that `agy` sends through term-llm's compatibility proxy, set `TERM_LLM_AGY_PROXY_TRACE_FILE` to a JSONL file in a private directory:
-
-```bash
-mkdir -m 700 /tmp/term-llm-agy-trace
-TERM_LLM_AGY_PROXY_TRACE_FILE=/tmp/term-llm-agy-trace/requests.jsonl term-llm chat --provider agy-bin
-rg 'output\.txt|brain/' /tmp/term-llm-agy-trace/requests.jsonl
-```
-
-Each record contains both `original_request` from agy and `forwarded_request` after term-llm restores tool output that agy truncated or spilled to private artifact files removes every tool declaration except term-llm's own `mcp_term-llm_*` tools, and strips agy harness chatter (tool-result timestamps, model-selection notices, and the restart notice on resumed conversations). The trace writer rejects symlink targets and creates the file with mode `0600`. It contains complete prompts and conversation content, so enable it only while diagnosing a problem and delete it afterward.
 
 ## Live voice diagnostics
 

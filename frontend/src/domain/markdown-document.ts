@@ -1,7 +1,8 @@
-import { Marked } from 'marked';
+import { Marked, Parser, Renderer } from 'marked';
 import type { MarkdownSourceBlock } from './types';
 import { sanitizeMarkdownHTML } from './markdown';
-import { escapeHTML, markdownHooks } from './markdown-hooks';
+import { createLinkRenderer, escapeHTML, markdownHooks, scrollableTable } from './markdown-hooks';
+import { hydrateFileLinkSlots, type ParsedFileLink } from './file-links';
 
 interface BlockToken {
   type: string;
@@ -166,8 +167,18 @@ export function markdownDocumentBlocks(source: string): RenderedMarkdownSourceBl
 
     const piece = [token] as TokenList;
     piece.links = tokens.links;
-    const rendered = documentMarked.parser(piece as never) as string;
-    const html = sanitizeMarkdownHTML(restoreMath(rendered, protectedSource.values), 'document');
+    const fileLinkSlots = new Map<string, ParsedFileLink>();
+    const renderer = new Renderer();
+    renderer.link = createLinkRenderer(fileLinkSlots);
+    renderer.table = scrollableTable;
+    const rendered = new Parser({ gfm: true, breaks: false, renderer }).parse(piece as never);
+    let html = sanitizeMarkdownHTML(restoreMath(rendered, protectedSource.values), 'document');
+    if (fileLinkSlots.size) {
+      const root = document.createElement('template');
+      root.innerHTML = html;
+      hydrateFileLinkSlots(root.content, fileLinkSlots);
+      html = root.innerHTML;
+    }
     const transformedStart = mapped ? cursor - raw.length : 0;
     const startOffset = mapped ? protectedSource.originalOffset(transformedStart) : 0;
     const endOffset = mapped

@@ -9,6 +9,8 @@ import (
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 // Options configures a Provider for gateway-fronted deployments.
@@ -70,6 +72,26 @@ func (p *Provider) WithRequestConfig(model string, level ThinkingLevel, budget *
 	clone.thinking = geminiThinkingConfig{level: level, budget: budget}
 	clone.extraHeaders = headers
 	return &clone
+}
+
+// SetConfiguredHeaders installs extras separately from the per-request hook.
+func (p *Provider) SetConfiguredHeaders(headers map[string]string) error {
+	normalized, err := providerhttp.NormalizeHeaders(headers, "Authorization", "Content-Type", "Accept", "X-Goog-Api-Key", "X-Goog-User-Project", "X-Goog-Api-Client")
+	if err == nil {
+		p.configuredHeaders = normalized
+	}
+	return err
+}
+
+func (p *Provider) endpointClient() *http.Client {
+	// Auth and the per-request hook can carry custom credentials even when
+	// no configured extras are present. Gemini never needs redirects.
+	client := *p.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if _, bound := proxyclient.Lookup(p.baseURL); bound {
+		return &client
+	}
+	return providerhttp.WithHeaders(&client, p.baseURL, false, p.configuredHeaders)
 }
 
 // Model returns the configured base model name.

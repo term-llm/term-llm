@@ -2,6 +2,8 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -208,8 +210,14 @@ func TestProxyDiscoveryFailsHardOnErrorsAndRejectsUnsafeResponses(t *testing.T) 
   token: scoped-fail-hard-token-0123456789
   providers: [chatgpt]
 `)
-	if _, err := LoadWithoutCredentials(); err == nil || !strings.Contains(err.Error(), "proxy provider discovery failed") {
+	_, err := LoadWithoutCredentials()
+	if err == nil || !strings.Contains(err.Error(), "proxy provider discovery failed") {
 		t.Fatalf("expected fail-hard discovery error, got %v", err)
+	}
+	// serve waits out macOS Local Network authorization by inspecting the dial error.
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) {
+		t.Fatalf("discovery error must wrap the dial error, got %T: %v", err, err)
 	}
 
 	// Unauthorized proxy token fails hard.

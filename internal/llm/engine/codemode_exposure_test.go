@@ -55,7 +55,7 @@ func TestCodeModeExposureDefaultDenyAndDirectUsability(t *testing.T) {
 		}
 	}
 	for _, name := range []string{leaf.name, declaredDirect.name} {
-		outcome := e.executeSingleToolCallOutcome(context.Background(), core.ToolCall{ID: "direct", Name: name, Arguments: json.RawMessage(`{}`)}, corestream.Sender{}, false, false)
+		outcome := e.executeSingleToolCallOutcomeSafe(context.Background(), core.ToolCall{ID: "direct", Name: name, Arguments: json.RawMessage(`{}`)}, corestream.Sender{}, false, false)
 		if outcome.err != nil || outcome.output.Content != "direct result" {
 			t.Fatalf("direct call for %s changed: %+v", name, outcome)
 		}

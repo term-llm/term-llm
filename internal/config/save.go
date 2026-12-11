@@ -39,6 +39,7 @@ func Save(cfg *Config) error {
 		FastModel                 string               `yaml:"fast_model,omitempty"`
 		FastProvider              string               `yaml:"fast_provider,omitempty"`
 		ServiceTier               string               `yaml:"service_tier,omitempty"`
+		Safe                      *bool                `yaml:"safe,omitempty"`
 		UsePreviousResponseID     *bool                `yaml:"use_previous_response_id,omitempty"`
 		RequestEncryptedReasoning *bool                `yaml:"request_encrypted_reasoning,omitempty"`
 		Responses                 ResponsesConfig      `yaml:"responses,omitempty"`
@@ -114,6 +115,7 @@ func Save(cfg *Config) error {
 			FastModel:                 p.FastModel,
 			FastProvider:              p.FastProvider,
 			ServiceTier:               p.ServiceTier,
+			Safe:                      p.Safe,
 			UsePreviousResponseID:     p.UsePreviousResponseID,
 			RequestEncryptedReasoning: p.RequestEncryptedReasoning,
 			Responses:                 p.Responses,

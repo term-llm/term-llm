@@ -468,9 +468,9 @@ describe('syntax theme', () => {
     expect(lightTheme).toContain('--syntax-string: #0a3069');
   });
 
-  it('scopes tokens to highlighted markdown and diff code', () => {
+  it('scopes tokens to highlighted markdown, diff, and file preview code', () => {
     expect(pageCSS).toMatch(
-      /:is\(\.markdown-body,\s*\.diff-code\)\s*:is\(\s*\.hljs-doctag,\s*\.hljs-keyword/,
+      /:is\(\.markdown-body,\s*\.diff-code,\s*\.file-preview-code\)\s*:is\(\s*\.hljs-doctag,\s*\.hljs-keyword/,
     );
     expect(pageCSS).toMatch(/\.diff-code\s*:is\(\s*\.hljs-addition,\s*\.hljs-deletion\)/);
     expect(pageCSS).toContain('background: transparent');

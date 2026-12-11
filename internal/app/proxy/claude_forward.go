@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/app/proxy/forwardhttp"
 )
 
 const (
@@ -324,7 +326,7 @@ func (s *Service) claudeForwardNative(w http.ResponseWriter, r *http.Request, tu
 	if r.ProtoMajor != 1 || r.ProtoMinor != 1 || (r.Host != tunnel.host && r.Host != tunnel.host+":443") ||
 		r.Method == http.MethodConnect || r.URL.IsAbs() || r.URL.Host != "" || r.URL.User != nil ||
 		!strings.HasPrefix(r.RequestURI, "/") || strings.HasPrefix(r.URL.EscapedPath(), "//") || !safePath(r.URL.EscapedPath()) ||
-		len(r.Header.Values("Upgrade")) > 0 || hasConnectionToken(r.Header, "upgrade") {
+		len(r.Header.Values("Upgrade")) > 0 || forwardhttp.HasConnectionToken(r.Header, "upgrade") {
 		w.Header().Set("Connection", "close")
 		http.Error(w, "unsupported native request target", 400)
 		return

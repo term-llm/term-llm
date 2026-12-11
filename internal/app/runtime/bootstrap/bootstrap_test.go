@@ -1,9 +1,12 @@
 package bootstrap
 
 import (
+	"testing"
+
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
-	"testing"
+	"github.com/term-llm/term-llm/internal/llm/engine"
+	"github.com/term-llm/term-llm/internal/llm/mockprovider"
 )
 
 func TestApplyProviderOverridesWithAgentResolvesFastModelAlias(t *testing.T) {
@@ -113,6 +116,86 @@ func TestRegisterModelLimitsRegistersVLLMReasoningEnabled(t *testing.T) {
 	}
 }
 
+func TestRegisterModelLimitsUsesPerModelContextWindow(t *testing.T) {
+	t.Cleanup(func() { RegisterModelLimits(&config.Config{}) })
+	RegisterModelLimits(&config.Config{Providers: map[string]config.ProviderConfig{
+		"strata": {
+			Type: config.ProviderTypeVLLM,
+			ModelConfigs: []config.ProviderModelConfig{{
+				ID: "qwen4-35b-a3b", Alias: "qwen4", ContextWindow: 65536, MaxOutputTokens: 4096,
+				ReasoningEfforts: []string{"none", "low", "xhigh"},
+			}},
+		},
+		"other": {
+			Type: config.ProviderTypeOpenAICompat, ContextWindow: 100000, MaxOutputTokens: 10000,
+			Model: "custom-context-xhigh", Models: []string{"custom-default"},
+			ModelConfigs: []config.ProviderModelConfig{
+				{ID: "custom-context", ContextWindow: 60000, ReasoningEfforts: []string{"xhigh"}},
+				{ID: "custom-output", MaxOutputTokens: 20000},
+				{ID: "custom-invalid", ContextWindow: 8000},
+			},
+		},
+	}})
+
+	for _, tc := range []struct {
+		provider, model string
+		want            int
+	}{
+		{"strata", "qwen4-35b-a3b", 61440},
+		{"strata", "qwen4-35b-a3b-xhigh", 61440},
+		{"strata", "qwen4-xhigh", 61440},
+		{"other", "custom-context-xhigh", 50000},
+		{"other", "custom-output", 80000},
+		{"other", "custom-default", 90000},
+		{"other", "custom-invalid", 0},
+	} {
+		t.Run(tc.provider+":"+tc.model, func(t *testing.T) {
+			provider := mockprovider.NewMockProvider(tc.provider)
+			e := engine.NewEngine(provider, nil)
+			e.ConfigureContextManagement(provider, tc.provider, tc.model, false)
+			if got := e.InputLimit(); got != tc.want {
+				t.Errorf("chat input limit = %d, want %d", got, tc.want)
+			}
+		})
+	}
+	if got := llm.ClampOutputTokens(8192, "qwen4-35b-a3b"); got != 8192 {
+		t.Errorf("unscoped output request clamped to %d, want 8192", got)
+	}
+}
+
+func TestRegisterModelLimitsRespectsProviderAndModelIdentity(t *testing.T) {
+	t.Cleanup(func() { RegisterModelLimits(&config.Config{}) })
+	RegisterModelLimits(&config.Config{Providers: map[string]config.ProviderConfig{
+		"strata": {Type: config.ProviderTypeVLLM, ModelConfigs: []config.ProviderModelConfig{
+			{ID: "qwen4-35b-a3b", Alias: "qwen4", ContextWindow: 65536, MaxOutputTokens: 4096, ReasoningEfforts: []string{"xhigh"}},
+			{ID: "qwen4-35b-a3b-xhigh", ContextWindow: 131072, MaxOutputTokens: 8192},
+			{ID: "gpt-5-nano", Alias: "nano", ContextWindow: 65536, MaxOutputTokens: 4096},
+		}},
+		"local": {Type: config.ProviderTypeVLLM, ModelConfigs: []config.ProviderModelConfig{
+			{ID: "qwen4-35b-a3b"},
+			{ID: "different-qwen", Alias: "qwen4"},
+		}},
+	}})
+	for _, tc := range []struct {
+		provider, model string
+		want            int
+	}{
+		{"strata", "qwen4-35b-a3b-xhigh", 122880}, // literal ID, not the base model's effort variant
+		{"strata", "qwen4-xhigh", 61440},
+		{"strata", "gpt-5-nano", 61440}, // deployment budget wins over the canonical table
+		{"strata", "nano", 61440},
+		{"local", "qwen4-35b-a3b", 0},
+		{"local", "qwen4", 0},
+	} {
+		if got := llm.InputLimitForProviderModel(tc.provider, tc.model); got != tc.want {
+			t.Errorf("%s:%s input limit = %d, want %d", tc.provider, tc.model, got, tc.want)
+		}
+	}
+	if got := llm.InputLimitForModel("qwen4"); got != 0 {
+		t.Errorf("unscoped alias input limit = %d, want unknown", got)
+	}
+}
+
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -142,5 +225,8 @@ func TestRegisterChatGPTContextOverrides(t *testing.T) {
 		if got := llm.InputLimitForProviderModel(tc.provider, tc.model); got != tc.want {
 			t.Fatalf("%s:%s got %d want %d", tc.provider, tc.model, got, tc.want)
 		}
+	}
+	if got := llm.InputLimitForModel("astra"); got != 0 {
+		t.Errorf("unscoped ChatGPT alias input limit = %d, want unknown", got)
 	}
 }

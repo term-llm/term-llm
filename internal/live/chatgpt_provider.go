@@ -12,6 +12,8 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/credentials"
 	"github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 const chatGPTCallTimeout = 30 * time.Second
@@ -71,6 +73,10 @@ func (p *ChatGPTProvider) Start(ctx context.Context, offerSDP string, opts Sessi
 	if err != nil {
 		return nil, err
 	}
+	callHeaders, sideHeaders, err := chatGPTLiveHeaders(p.cfg.ChatGPT.Headers, callBase, sideBase)
+	if err != nil {
+		return nil, err
+	}
 	resolved.cfg.ChatGPT.CallBaseURL = callBase
 	resolved.cfg.ChatGPT.SidebandBaseURL = sideBase
 	p = &resolved
@@ -84,13 +90,13 @@ func (p *ChatGPTProvider) Start(ctx context.Context, offerSDP string, opts Sessi
 	if err != nil {
 		return nil, err
 	}
-	call, err := CreateCall(ctx, p.client, p.callBaseURL(), auth, opts.SessionID, request)
+	call, err := createChatGPTCall(ctx, p.client, p.callBaseURL(), auth, callHeaders, opts.SessionID, request)
 	if errors.Is(err, ErrUnauthorized) {
 		refreshed, refreshErr := p.auth(ctx, true)
 		if refreshErr != nil {
 			return nil, fmt.Errorf("%w (refresh failed: %v)", err, refreshErr)
 		}
-		call, err = CreateCall(ctx, p.client, p.callBaseURL(), refreshed, opts.SessionID, request)
+		call, err = createChatGPTCall(ctx, p.client, p.callBaseURL(), refreshed, callHeaders, opts.SessionID, request)
 	}
 	if err != nil {
 		return nil, err
@@ -101,12 +107,51 @@ func (p *ChatGPTProvider) Start(ctx context.Context, offerSDP string, opts Sessi
 		CallID:    call.CallID,
 		SessionID: opts.SessionID,
 		Auth:      p.auth,
+		Headers:   sideHeaders,
 		Dialer:    p.dialer,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &chatGPTSession{answerSDP: call.AnswerSDP, channel: channel, initialVoice: ConfigCapabilities(p.cfg).Voice}, nil
+}
+
+// The built-in call/sideband roots are explicitly paired. For custom
+// connections, only roots configured for that connection receive extras:
+// overriding one half does not send its headers to the untouched default.
+func chatGPTLiveHeaders(raw map[string]string, callBase, sideBase string) (call, side map[string]string, err error) {
+	callDefault := providerhttp.SameRoot(callBase, config.DefaultLiveChatGPTCallBaseURL)
+	// Compare the actual handshake destination so an explicit wss:// URL
+	// or a trailing /live does not turn the built-in sideband into a custom root.
+	const comparisonCall = "rtc_scope"
+	sideEndpoint, err := sidebandURL(sideBase, comparisonCall)
+	if err != nil {
+		return nil, nil, err
+	}
+	defaultSideEndpoint, _ := sidebandURL(config.DefaultLiveChatGPTSidebandBaseURL, comparisonCall)
+	sideDefault := providerhttp.SameRoot(sideEndpoint, defaultSideEndpoint)
+	callEndpoint, err := callURL(callBase)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, callDelegated := proxyclient.Lookup(callEndpoint)
+	_, sideDelegated := proxyclient.Lookup(sideEndpoint)
+	useCall := !callDelegated && (!callDefault || sideDefault)
+	useSide := !sideDelegated && (!sideDefault || callDefault)
+	if !useCall && !useSide {
+		return nil, nil, nil
+	}
+	headers, err := resolveLiveHeaders(raw, config.ProviderTypeChatGPT, "User-Agent", "Origin")
+	if err != nil {
+		return nil, nil, fmt.Errorf("live.chatgpt.%w", err)
+	}
+	if useCall {
+		call = headers
+	}
+	if useSide {
+		side = headers
+	}
+	return call, side, nil
 }
 
 func (p *ChatGPTProvider) callBaseURL() string {

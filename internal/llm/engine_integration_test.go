@@ -16,6 +16,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/llm/mockprovider"
+	"github.com/term-llm/term-llm/internal/llm/providers/agyacp"
 	"github.com/term-llm/term-llm/internal/llm/providers/anthropic"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
 	"github.com/term-llm/term-llm/internal/llm/providers/gemini"
@@ -248,7 +249,7 @@ func TestRushUsesNormalContinuationAcrossProviders(t *testing.T) {
 		"openai": &rp.OpenAIProvider{}, "openai-websocket": rp.NewOpenAIProviderWithOptions("", "", rp.OpenAIProviderOptions{UseWebSocket: true}),
 		"compat": &opencompat.OpenAICompatProvider{}, "anthropic": &anthropic.AnthropicProvider{}, "gemini": &gemini.Provider{},
 		"claude-bin": &clibin.ClaudeBinProvider{}, "cursor-bin": &clibin.CursorBinProvider{},
-		"agy-bin": &clibin.AgyBinProvider{}, "grok-acp": &clibin.GrokBinProvider{},
+		"agy-bin": &agyacp.Provider{}, "grok-acp": &clibin.GrokBinProvider{},
 		"custom": mockprovider.NewMockProvider("custom"), "retry": &RetryProvider{inner: mockprovider.NewMockProvider("custom")},
 	}
 	for name, provider := range providers {

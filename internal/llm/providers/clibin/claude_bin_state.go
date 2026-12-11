@@ -52,10 +52,97 @@ func (p *ClaudeBinProvider) recordTurnBoundary(req core.Request, resumedSessionI
 		// an orphan session per exchange and no accumulating session for a
 		// promoted conversation to continue. Only stop forking once the CLI has
 		// actually moved us onto a different session.
-		if p.forkSession && p.sessionID != "" && p.sessionID != resumedSessionID {
+		if p.shouldForkSession(req) && p.sessionID != "" && p.sessionID != resumedSessionID {
 			p.forkSession = false
 		}
+		if !p.forkSession {
+			if owner := strings.TrimSpace(req.SessionID); owner != "" {
+				p.owner = owner
+			}
+		}
 	}
+}
+
+func (p *ClaudeBinProvider) shouldForkSession(req core.Request) bool {
+	if p.forkSession {
+		return true
+	}
+	reqOwner := strings.TrimSpace(req.SessionID)
+	return p.owner != "" && reqOwner != "" && p.owner != reqOwner
+}
+
+type claudeBinProviderState struct {
+	SessionID        string `json:"session_id"`
+	Owner            string `json:"owner,omitempty"`
+	ForkSession      bool   `json:"fork_session,omitempty"`
+	InFlight         bool   `json:"in_flight,omitempty"`
+	MessagesSent     int    `json:"messages_sent"`
+	TranscriptDigest string `json:"transcript_digest,omitempty"`
+	WorkingDir       string `json:"working_dir,omitempty"`
+	ContextModel     string `json:"context_model,omitempty"`
+	ContextWindow    int    `json:"context_window,omitempty"`
+	ContextSelector  string `json:"context_selector,omitempty"`
+}
+
+// ExportProviderState persists Claude Code's session id plus the term-llm
+// transcript boundary already submitted to that session. On runtime rehydrate,
+// ImportProviderState lets claude-bin continue with --resume instead of
+// replaying the whole stored transcript as fresh stdin.
+func (p *ClaudeBinProvider) ExportProviderState() ([]byte, bool) {
+	if p.sessionID == "" {
+		return nil, false
+	}
+	state := claudeBinProviderState{
+		SessionID:        p.sessionID,
+		Owner:            p.owner,
+		ForkSession:      p.forkSession,
+		InFlight:         p.activeStream.Load(),
+		MessagesSent:     p.messagesSent,
+		TranscriptDigest: p.transcriptDigest,
+		WorkingDir:       p.sessionWorkingDir,
+	}
+	if p.contextReport.window > 0 && p.contextReport.selector != "" {
+		state.ContextModel, state.ContextWindow = p.contextReport.model, p.contextReport.window
+		state.ContextSelector = p.contextReport.selector
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+// ImportProviderState restores Claude Code resume state previously returned by
+// ExportProviderState.
+func (p *ClaudeBinProvider) ImportProviderState(data []byte) error {
+	var state claudeBinProviderState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return fmt.Errorf("decode claude-bin provider state: %w", err)
+	}
+	state.SessionID = strings.TrimSpace(state.SessionID)
+	if state.SessionID == "" {
+		return fmt.Errorf("decode claude-bin provider state: missing session_id")
+	}
+	if state.MessagesSent < 0 {
+		return fmt.Errorf("decode claude-bin provider state: negative messages_sent")
+	}
+	if state.ForkSession && state.InFlight {
+		return fmt.Errorf("decode claude-bin provider state: parent session is in flight")
+	}
+	p.sessionID = state.SessionID
+	p.owner = strings.TrimSpace(state.Owner)
+	p.forkSession = state.ForkSession
+	p.messagesSent = state.MessagesSent
+	// State written before transcript fingerprinting carries no digest. Treat it
+	// as unverifiable rather than diverged so in-flight sessions keep resuming;
+	// the next completed turn records a digest and verification resumes.
+	p.transcriptDigest = state.TranscriptDigest
+	// The cached prompt may belong to another session; use the caller's until
+	// this session's next turn.
+	p.sessionWorkingDir, p.lastSystemPrompt = state.WorkingDir, ""
+	// The optional window is a hint until the next main assistant confirms its model.
+	p.contextReport.restoreWindow(state.ContextModel, state.ContextWindow, state.ContextSelector)
+	return nil
 }
 
 // claudeTranscriptDigest fingerprints the first n messages of a transcript so a

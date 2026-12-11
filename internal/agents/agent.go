@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/config"
+	toolschema "github.com/term-llm/term-llm/internal/llm/schema"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 	"gopkg.in/yaml.v3"
 )
@@ -516,16 +517,25 @@ func validAllowedModelEntry(entry string) bool {
 }
 
 func (a *Agent) validateOutputTool() error {
-	if a.OutputTool.Schema != nil && a.OutputTool.Name == "" {
+	return a.OutputTool.Validate()
+}
+
+// Validate checks an output tool configuration. A typed schema must compile for
+// local enforcement; otherwise the tool would reject every submission.
+func (c *OutputToolConfig) Validate() error {
+	if c.Schema != nil && c.Name == "" {
 		return fmt.Errorf("output_tool.name is required when output_tool.schema is configured")
 	}
-	if a.OutputTool.IsConfigured() {
-		if a.OutputTool.Param != "" && a.OutputTool.Schema != nil {
+	if c.IsConfigured() {
+		if c.Param != "" && c.Schema != nil {
 			return fmt.Errorf("output_tool cannot configure both param and schema")
 		}
-		if a.OutputTool.Schema != nil {
-			if schemaType, ok := a.OutputTool.Schema["type"]; !ok || schemaType != "object" {
+		if c.Schema != nil {
+			if schemaType, ok := c.Schema["type"]; !ok || schemaType != "object" {
 				return fmt.Errorf("output_tool.schema must have \"type\": \"object\" at root")
+			}
+			if _, err := toolschema.NewOutputValidator(c.Schema); err != nil {
+				return fmt.Errorf("output_tool.schema: %w", err)
 			}
 		}
 	}

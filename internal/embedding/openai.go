@@ -117,15 +117,16 @@ func embedOpenAICompatible(ctx context.Context, call openAICompatibleEmbedCall) 
 	if err != nil {
 		return nil, fmt.Errorf("create %s embedding request: %w", call.label, err)
 	}
-	for key, value := range call.headers {
-		httpReq.Header.Set(key, value)
-	}
 	httpReq.Header.Set("Authorization", "Bearer "+call.apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	client := call.client
-	if client == nil {
-		client = http.DefaultClient
+	if _, delegated := proxyclient.Lookup(endpoint); !delegated {
+		headers, err := providerhttp.NormalizeHeaders(call.headers)
+		if err != nil {
+			return nil, err
+		}
+		client = providerhttp.WithHeaders(client, call.baseURL, false, headers)
 	}
 	resp, err := proxyclient.Do(client, httpReq)
 	if err != nil {

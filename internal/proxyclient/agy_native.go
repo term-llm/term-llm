@@ -2,17 +2,22 @@ package proxyclient
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/fileprivacy"
 	"github.com/term-llm/term-llm/internal/mitmca"
+	"github.com/term-llm/term-llm/internal/proxyprofile"
+	"github.com/term-llm/term-llm/internal/secrettext"
 )
 
 const AgyNativeKind = "agy-bin"
@@ -44,6 +49,21 @@ func ResolveAgyNativeBinding(root string) (Binding, error) {
 		return Binding{}, err
 	}
 	return binding, nil
+}
+
+// RegisteredAgyNativeRoots lists the delegated roots available for native history
+// cleanup without exposing tokens or enumerating arbitrary credential stores.
+func RegisteredAgyNativeRoots() []string {
+	registry.RLock()
+	defer registry.RUnlock()
+	var roots []string
+	for root, b := range registry.bindings {
+		if b.Kind == AgyNativeKind {
+			roots = append(roots, root)
+		}
+	}
+	slices.Sort(roots)
+	return roots
 }
 
 // AgyNativeStateDir is shared by the native launcher and worker for one
@@ -123,8 +143,7 @@ func (p AgyNativeProxy) SeedSharedIdentity(home string) error {
 }
 
 // WithSystemTrust prepares a separate launcher bundle for both the public
-// HTTPS CONNECT origin and the constrained upstream interception CA. Workers
-// pass the original CAFile to the local rewrite proxy instead.
+// HTTPS CONNECT origin and the constrained upstream interception CA, for both launchers and ACP workers.
 func (p AgyNativeProxy) WithSystemTrust() (AgyNativeProxy, error) {
 	ca, err := os.ReadFile(p.CAFile)
 	if err != nil {
@@ -138,12 +157,12 @@ func (p AgyNativeProxy) WithSystemTrust() (AgyNativeProxy, error) {
 	return p, nil
 }
 
-// AgyNativeWorkerBase is a private namespace for resumable worker homes.
-func AgyNativeWorkerBase(stateDir string) (string, error) {
+// AgyNativeACPRoot ensures the ACP store and its binding namespace are private.
+func AgyNativeACPRoot(stateDir string) (string, error) {
 	if err := ensureAgyState(stateDir); err != nil {
 		return "", err
 	}
-	return ensureAgyPrivateDir(filepath.Join(stateDir, "workers"))
+	return ensureAgyPrivateDir(filepath.Join(stateDir, "acp"))
 }
 
 func ensureAgyState(stateDir string) error {
@@ -196,4 +215,65 @@ func AgyNativeEnvironment(env []string, home string, proxy AgyNativeProxy) []str
 		// Do not set SSL_CERT_DIR: an inherited override was already discarded,
 		// and the native client must retain the default system directories.
 	)
+}
+
+var basicAuthValuePattern = regexp.MustCompile(`(?i)\bbasic\s+([A-Za-z0-9+/=]{12,})`)
+
+// RedactAgyProxyText removes proxy credentials from child/transport diagnostics,
+// covering literal tokens, URL-encoded forms, Basic authorization values, and
+// generic secret patterns.
+func RedactAgyProxyText(text, token, proxyURL string) string {
+	if text == "" {
+		return ""
+	}
+	out := secrettext.Redact(text)
+	var needles []string
+	add := func(s string) {
+		if s != "" && !slices.Contains(needles, s) {
+			needles = append(needles, s)
+		}
+	}
+	secret := ""
+	if token != "" {
+		add(token)
+		secret, _ = proxyprofile.SplitCallerToken(token)
+		add(secret)
+		add(url.QueryEscape(token))
+		add(url.PathEscape(token))
+		add(url.QueryEscape(secret))
+		add(url.PathEscape(secret))
+		add(strings.TrimPrefix(url.UserPassword("x", token).String(), "x:"))
+		add(strings.TrimPrefix(url.UserPassword("x", secret).String(), "x:"))
+	}
+	if proxyURL != "" {
+		if u, err := url.Parse(proxyURL); err == nil && u.User != nil {
+			add(u.User.String())
+			if pwd, ok := u.User.Password(); ok {
+				add(pwd)
+				add(base64.StdEncoding.EncodeToString([]byte(u.User.Username() + ":" + pwd)))
+			}
+		}
+	}
+	if secret != "" {
+		out = basicAuthValuePattern.ReplaceAllStringFunc(out, func(match string) string {
+			parts := basicAuthValuePattern.FindStringSubmatch(match)
+			if len(parts) < 2 {
+				return match
+			}
+			decoded, err := base64.StdEncoding.DecodeString(parts[1])
+			if err != nil {
+				decoded, err = base64.RawStdEncoding.DecodeString(parts[1])
+			}
+			if err == nil && strings.Contains(string(decoded), secret) {
+				return strings.Replace(match, parts[1], "[redacted]", 1)
+			}
+			return match
+		})
+	}
+	// Replace longer needles first so substrings do not leave partial fragments.
+	slices.SortFunc(needles, func(a, b string) int { return len(b) - len(a) })
+	for _, needle := range needles {
+		out = strings.ReplaceAll(out, needle, "[redacted]")
+	}
+	return out
 }

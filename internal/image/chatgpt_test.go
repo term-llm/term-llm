@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/term-llm/term-llm/internal/config"
 
 	"github.com/term-llm/term-llm/internal/credentials"
 )
@@ -196,5 +201,37 @@ func TestChatGPTImageSize(t *testing.T) {
 		if got := chatGPTImageSize(tc.size, tc.aspectRatio); got != tc.want {
 			t.Errorf("chatGPTImageSize(%q, %q) = %q, want %q", tc.size, tc.aspectRatio, got, tc.want)
 		}
+	}
+}
+
+func TestConfiguredChatGPTImageHeadersStayBelowOAuthIdentity(t *testing.T) {
+	t.Setenv("TERM_LLM_CREDENTIALS_DIR", t.TempDir())
+	creds := &credentials.ChatGPTCredentials{AccessToken: "oauth-token", ExpiresAt: time.Now().Add(time.Hour).Unix()}
+	if err := credentials.SaveChatGPTCredentials(creds); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gateway") != "shared" || r.Header.Get("Authorization") != "Bearer oauth-token" || r.Header.Get("Originator") != "term-llm" || r.Header.Get("ChatGPT-Account-ID") != "" {
+			t.Error("gateway extras missing or replaced OAuth identity")
+		}
+		if r.URL.Path != "/codex/images/generations" && r.URL.Path != "/codex/images/edits" {
+			t.Errorf("unexpected image endpoint: %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"data":[{"b64_json":"cG5n"}]}`)
+	}))
+	defer server.Close()
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"chatgpt": {
+		BaseURL: server.URL + "/codex", Headers: map[string]string{"X-Gateway": "shared", "ChatGPT-Account-ID": "spoof", "originator": "spoof"},
+	}}}
+	p, err := NewImageProvider(cfg, "chatgpt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := p.Generate(ctx, GenerateRequest{Prompt: "generate"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Edit(ctx, EditRequest{Prompt: "edit", InputImages: []InputImage{{Path: "original.png", Data: []byte("original")}}}); err != nil {
+		t.Fatal(err)
 	}
 }

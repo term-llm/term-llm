@@ -2,6 +2,15 @@ import type { ProxyPreset, ProxyRoute, ProxyState } from '../src/api/proxy-clien
 import { button, card, el } from './dom';
 import { providerFamilies } from './provider-groups';
 
+const relayChoice: ProxyPreset = {
+  id: 'relay',
+  label: 'Relay to an HTTPS API',
+  family: 'relay',
+  upstream: '',
+  auth: { header: 'Authorization', prefix: 'Bearer ' },
+  note: 'Hold a key for any service. Clients get their own revocable token; the proxy swaps it for your key on the way to one fixed host, for the requests you allow.',
+};
+
 const featured = ['claude-bin', 'chatgpt'];
 
 /** A blank profile has no default endpoint, so the operator must supply the root. */
@@ -39,6 +48,7 @@ const hints: Record<string, string> = {
 };
 
 function presetHint(preset: ProxyPreset): string {
+  if (preset.family === 'relay') return preset.note ?? '';
   if (hints[preset.id]) return hints[preset.id];
   if (preset.family !== 'inference' || inferenceGroup(preset) !== 'Self-hosted') return '';
   return preset.upstream ? new URL(preset.upstream).host : 'Your server URL';
@@ -68,7 +78,7 @@ export function routePresetPicker(
 ): HTMLElement {
   // Companions are created with their parent, never chosen on their own.
   const companions = new Set(presets.flatMap((preset) => preset.companions ?? []));
-  const offered = presets
+  const offered = [...presets, relayChoice]
     .filter((preset) => !companions.has(preset.id))
     .map((preset, index) => ({ preset, rank: featured.indexOf(preset.id) >>> 0, index }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
@@ -93,7 +103,15 @@ export function routePresetPicker(
       control.setAttribute('aria-label', label);
       control.append(mark, name);
       const hint = presetHint(preset);
-      if (hint) control.append(el('small', hint));
+      if (hint) {
+        const description = el('small', hint);
+        control.append(description);
+        if (preset.family === 'relay') {
+          description.id = 'route-relay-preset-description';
+          control.setAttribute('aria-describedby', description.id);
+          control.classList.add('route-preset-relay');
+        }
+      }
       rows.push({
         node: control,
         text: `${label} ${preset.id} ${hint}`.toLowerCase(),

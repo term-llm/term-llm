@@ -5,6 +5,9 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/providerspec"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 // IsGeminiProvider reports whether name selects the built-in Gemini provider
@@ -60,7 +63,15 @@ func NewConfiguredGeminiProvider(cfg *config.Config, name string) (*GeminiProvid
 	if err != nil {
 		return nil, err
 	}
-	return newGeminiProvider(apiKey, root), nil
+	p := newGeminiProvider(apiKey, root)
+	if _, bound := proxyclient.Lookup(root); !bound && pc.ProxyBinding == "" {
+		headers, err := config.ResolveHeaderValues(pc.Headers, providerspec.ManagedHeaders(config.ProviderTypeGemini)...)
+		if err != nil {
+			return nil, fmt.Errorf("providers.%s: %w", name, err)
+		}
+		p.client = providerhttp.WithHeaders(p.client, root, false, headers)
+	}
+	return p, nil
 }
 
 func geminiMusicKey(name string, pc config.ProviderConfig) (string, error) {
@@ -94,22 +105,24 @@ func geminiMusicKey(name string, pc config.ProviderConfig) (string, error) {
 
 // NewConfiguredVeniceProvider configures the Venice music API root.
 func NewConfiguredVeniceProvider(cfg *config.Config, apiKey string) (*VeniceProvider, error) {
-	root, err := cfg.ProviderBaseURL("venice", cfg.Music.Venice.BaseURL, veniceBaseURL)
+	endpoint, err := cfg.ResolveFeatureEndpoint("venice", "music.venice.base_url", cfg.Music.Venice.BaseURL, veniceBaseURL, cfg.Music.Venice.Headers)
 	if err != nil {
-		return nil, fmt.Errorf("music.venice.base_url: %w", err)
+		return nil, err
 	}
 	p := NewVeniceProvider(apiKey)
-	p.baseURL = root
+	p.client = endpoint.Client(p.client)
+	p.baseURL = endpoint.BaseURL
 	return p, nil
 }
 
 // NewConfiguredElevenLabsProvider configures the ElevenLabs music API root.
 func NewConfiguredElevenLabsProvider(cfg *config.Config, apiKey string) (*ElevenLabsProvider, error) {
-	root, err := cfg.ProviderBaseURL("elevenlabs", cfg.Music.ElevenLabs.BaseURL, elevenLabsBaseURL)
+	endpoint, err := cfg.ResolveFeatureEndpoint("elevenlabs", "music.elevenlabs.base_url", cfg.Music.ElevenLabs.BaseURL, elevenLabsBaseURL, cfg.Music.ElevenLabs.Headers)
 	if err != nil {
-		return nil, fmt.Errorf("music.elevenlabs.base_url: %w", err)
+		return nil, err
 	}
 	p := NewElevenLabsProvider(apiKey)
-	p.baseURL = root
+	p.client = endpoint.Client(p.client)
+	p.baseURL = endpoint.BaseURL
 	return p, nil
 }

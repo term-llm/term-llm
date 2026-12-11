@@ -16,7 +16,6 @@ func TestCLIProvidersBridgeDoesNotExecuteRawCallback(t *testing.T) {
 	claude := NewClaudeBinProvider("sonnet", nil)
 	cursor := NewCursorBinProvider("auto", nil)
 	grok := NewGrokBinProvider("grok", nil)
-	agy := NewAgyBinProvider("", nil)
 	vibe := NewVibeBinProvider("", nil)
 	cases := []struct {
 		name   string
@@ -26,7 +25,6 @@ func TestCLIProvidersBridgeDoesNotExecuteRawCallback(t *testing.T) {
 		{"claude", claude, &claude.cliToolBridgeState},
 		{"cursor", cursor, &cursor.cliToolBridgeState},
 		{"grok", grok, &grok.cliToolBridgeState},
-		{"agy", agy, &agy.cliToolBridgeState},
 		{"vibe", vibe, &vibe.cliToolBridgeState},
 	}
 	for _, tc := range cases {

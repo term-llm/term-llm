@@ -30,18 +30,3 @@ func ResolveBaseURL(path, raw, fallback string) (string, error) {
 	}
 	return strings.TrimRight(value, "/"), nil
 }
-
-// ProviderBaseURL selects a feature override, then the same-named native
-// provider's API root, then fallback. Only endpoint fields are resolved: an
-// unused inference key or header must not unlock a vault for a media request.
-// A custom provider of another type never supplies a native feature's root.
-func (c *Config) ProviderBaseURL(name, raw, fallback string) (string, error) {
-	value, err := ResolveBaseURL(name+".base_url", raw, "")
-	if err != nil || value != "" {
-		return value, err
-	}
-	if pc := c.GetProviderConfig(name); pc != nil && string(InferProviderType(name, pc.Type)) == name {
-		return ResolveBaseURL("providers."+name+".base_url", pc.BaseURL, fallback)
-	}
-	return ResolveBaseURL(name+".base_url", "", fallback)
-}

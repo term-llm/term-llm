@@ -50,6 +50,27 @@ type HelperBoundaryForker interface {
 	ForkConversationAtBoundary(state []byte, requestMessages []core.Message) (core.Provider, bool)
 }
 
+// HelperPromptByteBudgeter is implemented by providers whose tool-free helper
+// requests (such as ephemeral side-question replays) enforce a hard serialized
+// prompt byte cap lower than the model's nominal token window.
+type HelperPromptByteBudgeter interface {
+	HelperPromptByteBudget() int
+}
+
+// HelperPromptByteBudget returns the provider's hard serialized prompt byte cap
+// for tool-free helper requests, or 0 when no extra byte cap applies.
+func HelperPromptByteBudget(provider core.Provider) int {
+	if provider == nil {
+		return 0
+	}
+	if budgeter, ok := provider.(HelperPromptByteBudgeter); ok {
+		if budget := budgeter.HelperPromptByteBudget(); budget > 0 {
+			return budget
+		}
+	}
+	return 0
+}
+
 func isolatedConversationProvider(provider core.Provider) core.Provider {
 	if isolator, ok := provider.(ExportedHelperConversationIsolator); ok {
 		if isolated := isolator.IsolateHelperConversation(); isolated != nil {

@@ -18,6 +18,29 @@ import type {
 } from './generated/types';
 export type SessionSearchSort = 'relevance' | 'newest' | 'oldest';
 
+export interface SessionFileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size?: number;
+}
+
+export interface SessionFileResponse {
+  kind: 'text' | 'binary' | 'directory';
+  name: string;
+  path: string;
+  display_path: string;
+  parent_path?: string;
+  language?: string;
+  markdown?: boolean;
+  size?: number;
+  line_count?: number;
+  truncated?: boolean;
+  mime_type?: string;
+  content?: string;
+  entries?: SessionFileEntry[];
+}
+
 export interface WidgetStatusResponse {
   widgets: Array<Record<string, unknown>>;
   load_errors?: string[];
@@ -778,6 +801,12 @@ export const endpoints = (api: APIClient) => ({
       `/v1/sessions/${encoded(id)}/skill-runs/${encoded(runId)}`,
       { method: 'DELETE', headers: sessionHeaders(id) },
       { policy: 'idempotent-mutation', auth: 'session' },
+    ),
+  sessionFile: (id: string, path: string, signal?: AbortSignal) =>
+    api.get<SessionFileResponse>(
+      `/v1/sessions/${encoded(id)}/file?path=${encoded(path)}`,
+      signal,
+      sessionReviewRead,
     ),
   fileChanges: (id: string, scope: string) =>
     api.get<Record<string, unknown>>(

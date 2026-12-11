@@ -107,8 +107,9 @@ func (s *Service) manageAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 type manageGrantInput struct {
-	Grants   []string `json:"grants"`
-	Revision *int64   `json:"revision"`
+	ClientValues routeClientValues `json:"client_values,omitempty"`
+	Grants       []string          `json:"grants"`
+	Revision     *int64            `json:"revision"`
 }
 
 type manageCreateInput struct {
@@ -200,7 +201,7 @@ func (s *Service) commitManage(w http.ResponseWriter, r *http.Request, auth mana
 	if action == manageCreate {
 		return s.createManageClient(r, key, in, snap), true
 	}
-	c, err := s.store.regrantManagedCaller(r.Context(), id, in.Grants, snap)
+	c, err := s.store.regrantManagedCaller(r.Context(), id, in.Grants, snap, in.ClientValues)
 	if err == nil {
 		s.cancelCallerSockets(c.ID)
 		auditManage("regrant", key, c, len(in.Grants))
@@ -219,7 +220,7 @@ func (s *Service) createManageClient(r *http.Request, key string, in manageCreat
 			return manageResult{err: inputError("Invalid external_id")}
 		}
 	}
-	c, token, err := s.store.insertCaller(r.Context(), name, in.Grants, snap, key, external)
+	c, token, err := s.store.insertCaller(r.Context(), name, in.Grants, snap, key, external, in.ClientValues)
 	if err == nil {
 		auditManage("create", key, c, len(in.Grants))
 	}
@@ -287,15 +288,18 @@ type manageRuleInfo struct {
 }
 
 type manageRouteInfo struct {
-	Provider     string           `json:"provider"`
-	Profile      string           `json:"profile"`
-	Name         string           `json:"name"`
-	LocalPrefix  string           `json:"local_prefix"`
-	Enabled      bool             `json:"enabled"`
-	WebSocket    bool             `json:"websocket"`
-	AccountState string           `json:"account_state,omitempty"`
-	CallerAuth   manageAuthInfo   `json:"caller_auth"`
-	Rules        []manageRuleInfo `json:"rules"`
+	Family             string           `json:"family,omitempty"`
+	ClientValues       []string         `json:"client_values,omitempty"`
+	RateLimitPerMinute *int             `json:"rate_limit_per_minute,omitempty"`
+	Provider           string           `json:"provider"`
+	Profile            string           `json:"profile"`
+	Name               string           `json:"name"`
+	LocalPrefix        string           `json:"local_prefix"`
+	Enabled            bool             `json:"enabled"`
+	WebSocket          bool             `json:"websocket"`
+	AccountState       string           `json:"account_state,omitempty"`
+	CallerAuth         manageAuthInfo   `json:"caller_auth"`
+	Rules              []manageRuleInfo `json:"rules"`
 }
 
 func (s *Service) projectManageRoutes(ctx context.Context) ([]manageRouteInfo, error) {
@@ -309,6 +313,9 @@ func (s *Service) projectManageRoutes(ctx context.Context) ([]manageRouteInfo, e
 			Name: route.Name, Provider: route.Provider, Profile: route.Profile, LocalPrefix: route.LocalPrefix, Enabled: route.Enabled, WebSocket: route.WebSocket,
 			AccountState: accountStates[route.Account],
 			CallerAuth:   manageAuthInfo(route.CallerAuth), Rules: make([]manageRuleInfo, 0, len(route.rules)),
+		}
+		if route.relay {
+			entry.Family, entry.ClientValues, entry.RateLimitPerMinute = relayFamily, route.ClientValues, route.RateLimitPerMinute
 		}
 		for _, rule := range route.rules {
 			entry.Rules = append(entry.Rules, manageRuleInfo{rule.pathPrefix, manageAuthInfo(rule.CallerAuth)})

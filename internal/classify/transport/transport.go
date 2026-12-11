@@ -47,17 +47,22 @@ type Config struct {
 	// Headers are extra request headers. They cannot replace Authorization,
 	// Accept, or Content-Type.
 	Headers map[string]string
+	// ProtocolHeaders are adapter-owned fields, not user configuration. These
+	// form part of the wire protocol on both direct and delegated requests.
+	ProtocolHeaders http.Header
+	ReservedHeaders []string
 }
 
 // Client sends JSON requests to one classification API.
 type Client struct {
-	provider     string
-	apiKey       string
-	headers      http.Header
-	baseURL      *url.URL
-	http         *http.Client
-	timeout      time.Duration
-	errorMessage func([]byte) string
+	provider        string
+	apiKey          string
+	secrets         []string
+	protocolHeaders http.Header
+	baseURL         *url.URL
+	http            *http.Client
+	timeout         time.Duration
+	errorMessage    func([]byte) string
 }
 
 // APIError reports a non-successful API response.
@@ -105,27 +110,28 @@ func New(cfg Config) (*Client, error) {
 	if timeout < 0 {
 		return nil, fmt.Errorf("%s: timeout must not be negative", cfg.Provider)
 	}
-	var headers http.Header
-	for key, value := range cfg.Headers {
-		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if key == "" || value == "" {
-			continue
-		}
-		if headers == nil {
-			headers = http.Header{}
-		}
-		headers.Set(key, value)
+	headers, err := providerhttp.NormalizeHeaders(cfg.Headers, cfg.ReservedHeaders...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", cfg.Provider, err)
 	}
+	secrets := []string{strings.TrimSpace(cfg.APIKey)}
+	for _, value := range headers {
+		encoded, _ := json.Marshal(value)
+		secrets = append(secrets, value, string(encoded[1:len(encoded)-1]))
+	}
+	client := providerhttp.WithHeaders(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}, baseURL.String(), false, headers)
+
 	return &Client{
-		provider: cfg.Provider,
-		headers:  headers,
+		provider:        cfg.Provider,
+		secrets:         secrets,
+		protocolHeaders: cfg.ProtocolHeaders.Clone(),
 		// Keys routinely arrive from files or command substitution with a
 		// trailing newline, which makes the Authorization header invalid.
-		apiKey:  strings.TrimSpace(cfg.APIKey),
-		baseURL: baseURL,
-		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}},
+		apiKey:       strings.TrimSpace(cfg.APIKey),
+		baseURL:      baseURL,
+		http:         client,
 		timeout:      timeout,
 		errorMessage: cfg.ErrorMessage,
 	}, nil
@@ -179,7 +185,7 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body []byte, s
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: create request: %w", c.provider, err)
 	}
-	for key, values := range c.headers {
+	for key, values := range c.protocolHeaders {
 		req.Header[key] = append([]string(nil), values...)
 	}
 	req.Header.Set("Accept", "application/json")
@@ -204,7 +210,8 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body []byte, s
 	}
 	respBody := providerhttp.ReadBodyAndClose(resp, MaxBodyBytes)
 	message := c.message(respBody, state)
-	status := providerhttp.NewStatusErrorString(c.provider, resp.StatusCode, resp.Status, resp.Header, message)
+	status := providerhttp.NewStatusError(c.provider, resp, nil)
+	status.Body = message // Display the extracted, state-redacted message, not the raw body.
 	var delay *time.Duration
 	if d, ok := status.RetryAfterDelay(); ok {
 		delay = &d
@@ -223,12 +230,12 @@ func (c *Client) message(body []byte, state json.RawMessage) string {
 	if msg == "" {
 		msg = string(body)
 	}
-	return Truncate(classify.Redact(msg, state, c.apiKey))
+	return Truncate(classify.Redact(msg, state, c.secrets...))
 }
 
-// Redact redacts state and the client's API key from msg and bounds it.
+// Redact redacts state, the client's API key and extra header values from msg and bounds it.
 func (c *Client) Redact(msg string, state json.RawMessage) string {
-	return Truncate(classify.Redact(msg, state, c.apiKey))
+	return Truncate(classify.Redact(msg, state, c.secrets...))
 }
 
 // BaseURL returns the normalized base URL.

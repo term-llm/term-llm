@@ -8,19 +8,19 @@ type VLLMProvider struct {
 	*OpenAICompatProvider
 }
 
-func NewVLLMProviderFull(baseURL, chatURL, apiKey, model, name string) *VLLMProvider {
+func NewVLLMProviderFull(baseURL, chatURL, apiKey, model, name string, headers map[string]string) *VLLMProvider {
 	if strings.TrimSpace(name) == "" {
 		name = "vLLM"
 	}
 	actualModel, effort := ParseModelEffort(model)
-	p := NewOpenAICompatProviderFull(baseURL, chatURL, apiKey, actualModel, name, nil)
+	p := NewOpenAICompatProviderFull(baseURL, chatURL, apiKey, actualModel, name, headers)
 	p.effort = effort
 	p.vllmThinking = true
 	return &VLLMProvider{OpenAICompatProvider: p}
 }
 
 func NewVLLMProvider(baseURL, apiKey, model, name string) *VLLMProvider {
-	return NewVLLMProviderFull(baseURL, "", apiKey, model, name)
+	return NewVLLMProviderFull(baseURL, "", apiKey, model, name, nil)
 }
 
 func vLLMThinkingSettings(model, effort, paramOverride string, configuredEfforts bool) (map[string]interface{}, int, string) {

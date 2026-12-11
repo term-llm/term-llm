@@ -95,7 +95,11 @@ func (r *RetryProvider) NativeToolDiscoverySupport(model string) core.NativeTool
 }
 
 func (r *RetryProvider) isolateHelperConversation() core.Provider {
-	return &RetryProvider{inner: isolatedConversationProvider(r.inner), config: r.config, checkModel: r.checkModel}
+	isolated := isolatedConversationProvider(r.inner)
+	if isolated == r.inner {
+		return r
+	}
+	return &RetryProvider{inner: isolated, config: r.config, checkModel: r.checkModel}
 }
 
 func (r *RetryProvider) forkHelperConversation() (core.Provider, bool) {
@@ -112,6 +116,10 @@ func (r *RetryProvider) ForkConversationAtBoundary(state []byte, requestMessages
 		return nil, false
 	}
 	return &RetryProvider{inner: forked, config: r.config, checkModel: r.checkModel}, true
+}
+
+func (r *RetryProvider) HelperPromptByteBudget() int {
+	return HelperPromptByteBudget(r.inner)
 }
 
 // ResetConversation forwards to the inner provider if it implements

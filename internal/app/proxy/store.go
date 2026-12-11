@@ -13,13 +13,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/proxy/grantscope"
 	"github.com/term-llm/term-llm/internal/app/proxy/moneytimeline"
 	"github.com/term-llm/term-llm/internal/app/proxy/requesthistory"
-	"github.com/term-llm/term-llm/internal/app/proxy/requestmeta"
-	"github.com/term-llm/term-llm/internal/app/proxy/usagetap"
 	"github.com/term-llm/term-llm/internal/fileprivacy"
 	"github.com/term-llm/term-llm/internal/sqliteutil"
 	_ "modernc.org/sqlite"
@@ -30,13 +28,13 @@ CREATE TABLE configuration (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER
 INSERT INTO configuration VALUES(1,0,'` + emptyProviderConfig + `');
 CREATE TABLE secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE callers (id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, created_by TEXT NOT NULL DEFAULT '', external_id TEXT NOT NULL DEFAULT '');
-CREATE TABLE grants (caller TEXT NOT NULL, route TEXT NOT NULL, authority TEXT NOT NULL, PRIMARY KEY(caller,route));
+CREATE TABLE grants (caller TEXT NOT NULL, route TEXT NOT NULL, authority TEXT NOT NULL, client_values TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(caller,route));
 CREATE TABLE requests (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, started INTEGER NOT NULL, caller TEXT NOT NULL, route TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, outcome TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX requests_time ON requests(started,seq);
 CREATE INDEX requests_caller ON requests(caller,seq);
 CREATE INDEX requests_route ON requests(route,seq);
 ` + requestFilterIndexesV10 + accountSchema + moneySchema + adminKeySchemaV6 + claudeSharedSchema + moneytimeline.RollupSchemaV12 + `
-PRAGMA user_version=12;`
+PRAGMA user_version=13;`
 
 func openStore(dir string, fileConfig ...*Config) (*store, error) {
 	if err := fileprivacy.MkdirAll(dir); err != nil {
@@ -203,61 +201,23 @@ func (s *store) saveConfig(snap *snapshot, fileMode bool) error {
 }
 
 type Caller struct {
-	Tag        string   `json:"-"`
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Created    int64    `json:"created"`
-	LastUsed   int64    `json:"last_used"`
-	Revoked    bool     `json:"revoked"`
-	Grants     []string `json:"grants"`
-	CreatedBy  string   `json:"created_by"`
-	ExternalID string   `json:"external_id"`
+	ClientValues map[string]grantscope.Values `json:"client_values,omitempty"`
+	Tag          string                       `json:"-"`
+	ID           string                       `json:"id"`
+	Name         string                       `json:"name"`
+	Created      int64                        `json:"created"`
+	LastUsed     int64                        `json:"last_used"`
+	Revoked      bool                         `json:"revoked"`
+	Grants       []string                     `json:"grants"`
+	CreatedBy    string                       `json:"created_by"`
+	ExternalID   string                       `json:"external_id"`
 }
 
 // The latest admission is an indexed tail lookup, not an aggregate over retained history.
 const callerSelect = "SELECT c.id,c.name,c.created,c.revoked,COALESCE((SELECT r.started FROM requests r WHERE r.caller=c.id ORDER BY r.seq DESC LIMIT 1),0),c.created_by,c.external_id FROM callers c"
 const callerOrder = " ORDER BY c.created,c.id"
-const callersQuery = callerSelect + callerOrder
 
-func (s *store) callers() ([]Caller, error) {
-	return listCallers(context.Background(), s.db, "")
-}
-
-func (s *store) createCaller(name string, grants []string, snap *snapshot) (Caller, string, error) {
-	return s.insertCaller(context.Background(), name, grants, snap, "", "")
-}
-
-type Record struct {
-	ResponseMeta          *usagetap.ResponseMetadata `json:"response_meta,omitempty"`
-	RequestMeta           *requestmeta.Metadata      `json:"request_meta,omitempty"`
-	Usage                 *ObservedUsage             `json:"usage,omitempty"`
-	Money                 *Money                     `json:"money,omitempty"`
-	SpeedTierBasis        string                     `json:"speed_tier_basis,omitempty"`
-	Provider              string                     `json:"provider,omitempty"`
-	App                   string                     `json:"app,omitempty"`
-	ID                    string                     `json:"id"`
-	Seq                   int64                      `json:"seq"`
-	Started               int64                      `json:"started"`
-	Ended                 int64                      `json:"ended"`
-	CallerID              string                     `json:"caller_id"`
-	CallerName            string                     `json:"caller_name"`
-	Tag                   string                     `json:"tag,omitempty"`
-	Route                 string                     `json:"route"`
-	Revision              int64                      `json:"revision"`
-	Method                string                     `json:"method"`
-	Path                  string                     `json:"path"`
-	LocalPrefix           string                     `json:"local_prefix"`
-	Peer                  string                     `json:"peer"`
-	Status                int                        `json:"status"`
-	Outcome               string                     `json:"outcome"`
-	Sent                  int64                      `json:"sent"`
-	Received              int64                      `json:"received"`
-	HeaderMS              int64                      `json:"header_ms"`
-	FirstByteMS           int64                      `json:"first_byte_ms"`
-	TotalMS               int64                      `json:"total_ms"`
-	UpstreamID            string                     `json:"upstream_id"`
-	WebSocketConnectionID string                     `json:"websocket_connection_id,omitempty"`
-}
+type Record = requesthistory.Record
 
 func (s *store) start(ctx context.Context, r *Record) error {
 	r.Provider, r.App = boundedAttribution(r.Provider), boundedAttribution(r.App)
@@ -286,49 +246,11 @@ func (s *store) finish(r Record) error {
 	return s.finishRequestAndMoney(ctx, r, b)
 }
 func (s *store) records(q url.Values, limit int) ([]Record, int64, error) {
-	where, args, err := requesthistory.Where(q)
-	if err != nil {
-		return nil, 0, err
-	}
-	args = append(args, limit+1)
-	rows, err := s.db.Query("SELECT seq,data FROM requests WHERE "+where+" ORDER BY seq DESC LIMIT ?", args...)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	return readRequestRecords(rows, limit)
+	return requesthistory.Read(s.db, q, limit)
 }
-
-func readRequestRecords(rows *sql.Rows, limit int) ([]Record, int64, error) {
-	out := []Record{}
-	var next int64
-	for rows.Next() {
-		var seq int64
-		var data string
-		if err := rows.Scan(&seq, &data); err != nil {
-			return nil, 0, err
-		}
-		if len(out) == limit {
-			next = out[len(out)-1].Seq
-			break
-		}
-		var r Record
-		if err := json.Unmarshal([]byte(data), &r); err != nil {
-			return nil, 0, err
-		}
-		r.Seq = seq
-		if !strings.HasPrefix(r.Path, "/") {
-			r.Path = "/" + r.Path
-		}
-		out = append(out, r)
-	}
-	return out, next, rows.Err()
-}
-
-const retainRequestsQuery = "DELETE FROM requests WHERE seq IN (SELECT seq FROM requests WHERE started<? ORDER BY started,seq LIMIT 500)"
 
 func (s *store) retain(ctx context.Context, days int) error {
-	_, err := s.db.ExecContext(ctx, retainRequestsQuery, time.Now().Add(-time.Duration(days)*24*time.Hour).UnixMilli())
+	_, err := s.db.ExecContext(ctx, requesthistory.RetainRequestsQuery, time.Now().Add(-time.Duration(days)*24*time.Hour).UnixMilli())
 	if err != nil {
 		return err
 	}

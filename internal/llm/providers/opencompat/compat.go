@@ -197,7 +197,9 @@ func newHTTPStatusErrorMessageFromResponsef(resp *http.Response, format string) 
 }
 
 func newHTTPStatusErrorWithDisplayBody(provider string, resp *http.Response, body []byte, displayBody string) *HTTPStatusError {
-	display := providerhttp.NewStatusErrorString(provider, resp.StatusCode, resp.Status, resp.Header, displayBody)
+	// Use only the numeric status to format the extracted detail; the final
+	// response-aware error redacts that message and retains the wire body.
+	display := providerhttp.NewStatusErrorString(provider, resp.StatusCode, "", nil, displayBody)
 	return providerhttp.NewStatusErrorMessage(display.Error(), resp, body)
 }
 

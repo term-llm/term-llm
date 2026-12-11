@@ -13,7 +13,7 @@ import { mountProxy } from './app';
 const state: ProxyState = {
   defaults: null,
   providers: [],
-  auth: 'token',
+  auth: 'bearer',
   mode: 'ui',
   revision: 1,
   routes: [],
@@ -25,7 +25,7 @@ const state: ProxyState = {
 };
 const empty: ProxyUsageSnapshot = { interval_minutes: 15, refreshing: false, providers: [] };
 const responses: Record<string, unknown> = {
-  'auth/status': { auth: 'token', csrf: 'auth-csrf' },
+  'auth/status': { auth: 'bearer', csrf: 'auth-csrf' },
   timeline: { timezone: 'UTC', range: '30d', start: '', end: '', currencies: [], buckets: [] },
   summary: { timezone: 'UTC', devices: [], apps: [], providers: [] },
 };

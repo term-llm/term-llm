@@ -17,15 +17,16 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/app/proxyrun"
+	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
-	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
+	"github.com/term-llm/term-llm/internal/llm/factory"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
-// This opt-in installed-binary check refuses external egress and never uses a
-// real Google login. Set an explicit absolute TERM_LLM_TEST_AGY_BINARY path.
-// Linux requires a loopback-only network namespace and exercises native login;
-// macOS exercises only shared workers through the production sandbox launcher.
+// Opt-in installed-binary check with synthetic credentials and no external
+// egress. Set an absolute TERM_LLM_TEST_AGY_BINARY path on a loopback-only
+// host. On macOS the worker sandbox allows the CONNECT port on any host, so
+// (as on Linux) the host must supply the loopback-only boundary.
 func TestAntigravityNativeBinary(t *testing.T) {
 	binary := os.Getenv("TERM_LLM_TEST_AGY_BINARY")
 	if binary == "" || runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
@@ -34,10 +35,13 @@ func TestAntigravityNativeBinary(t *testing.T) {
 	if !filepath.IsAbs(binary) {
 		t.Fatal("native compatibility test requires an absolute binary path")
 	}
-	if runtime.GOOS == "linux" {
-		interfaces, err := net.Interfaces()
-		if err != nil || len(interfaces) != 1 || interfaces[0].Flags&net.FlagLoopback == 0 {
-			t.Fatal("native compatibility test requires a loopback-only network namespace")
+	interfaces, err := net.Interfaces()
+	if err != nil || len(interfaces) == 0 {
+		t.Fatal("could not verify loopback-only test host")
+	}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0 {
+			t.Fatal("native compatibility test requires a loopback-only test host")
 		}
 	}
 	home := t.TempDir()
@@ -82,15 +86,11 @@ func TestAntigravityNativeBinary(t *testing.T) {
 	if err := proxyclient.Register([]proxyclient.Binding{{Root: launchRoot, Token: token, Kind: "agy-bin"}}); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS == "darwin" {
-		// Fail before any child (including --version) when production support is
-		// unavailable. All agy execution below must use the bound provider's
-		// sandbox-exec path, not a test-only wrapper or the standalone launcher.
-		if _, err := proxyclient.AgyNativeStateDir(launchRoot, token); err != nil {
-			t.Fatalf("macOS shared worker sandbox support is required before executing agy: %v", err)
-		}
+	provider, err := factory.NewAgyProvider(&config.ProviderConfig{Model: "gemini-2.5-pro", ProxyBinding: launchRoot})
+	if err != nil {
+		t.Fatal(err)
 	}
-	provider := clibin.NewAgyBinProvider("gemini-2.5-pro", map[string]string{"TERM_LLM_AGY_PROXY_ROOT": launchRoot})
+	defer provider.Close()
 	models, err := provider.ListModels(ctx)
 	if err != nil || len(models) != 1 || models[0].ID != "gemini-2.5-pro" {
 		t.Fatalf("proxied model listing: %+v, %v", models, err)
@@ -155,11 +155,7 @@ func agyNativeBinaryUpstream(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unexpected fixture generation request", 422)
 			return
 		}
-		var filtered struct{ Tools []json.RawMessage }
-		if json.Unmarshal(payload.Request, &filtered) != nil || len(filtered.Tools) != 0 {
-			http.Error(w, "worker forwarded tools in a tool-free turn", 422)
-			return
-		}
+		// ACP keeps the official harness tools; no generation rewrite is expected.
 		w.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(w, "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"AGY_FIXTURE_OK\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":4,\"totalTokenCount\":14}}}\n\n")
 	default:

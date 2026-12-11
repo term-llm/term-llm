@@ -21,7 +21,7 @@ const base = 'http://proxy.test/_proxy/';
 const snapshot: ProxyState = {
   defaults: null,
   providers: [],
-  auth: 'token',
+  auth: 'bearer',
   mode: 'ui',
   revision: 1,
   routes: [],
@@ -74,7 +74,7 @@ test('Requests refreshes filtered page one without replacing unchanged rows and 
       case 'assets/proxy.css':
         return route.fulfill({ contentType: 'text/css; charset=utf-8', body: css });
       case 'api/auth/status':
-        return route.fulfill({ json: { auth: 'token' } });
+        return route.fulfill({ json: { auth: 'bearer' } });
       case 'api/state':
         return route.fulfill({ json: snapshot });
       case 'api/requests': {

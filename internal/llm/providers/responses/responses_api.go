@@ -31,9 +31,10 @@ type ResponsesClient struct {
 	BaseURL            string            // Full URL for responses endpoint (e.g., "https://api.openai.com/v1/responses")
 	GetAuthHeader      func() string     // Dynamic auth (allows token refresh)
 	ExtraHeaders       map[string]string // Provider-specific headers
-	HTTPClient         *http.Client      // HTTP client to use
-	LastResponseID     string            // Track for conversation continuity (server state)
-	DisableServerState bool              // Set to true to disable previous_response_id (e.g., for Copilot)
+	configuredHeaders  map[string]string
+	HTTPClient         *http.Client // HTTP client to use
+	LastResponseID     string       // Track for conversation continuity (server state)
+	DisableServerState bool         // Set to true to disable previous_response_id (e.g., for Copilot)
 
 	// Optional Responses-over-WebSocket transport, controlled by provider config.
 	UseWebSocket bool
@@ -59,7 +60,7 @@ type ResponsesClient struct {
 	wsContinuationBaseline     *responsesWebSocketContinuationBaseline
 	// HandleError, if set, is called for non-200 responses before default handling.
 	// Return a non-nil error to short-circuit; return nil to fall through to defaults.
-	HandleError func(statusCode int, body []byte, headers http.Header) error
+	HandleError func(resp *http.Response, body []byte) error
 	// OnAuthRetry, if set, is called when a 401/403 is received.
 	// The current request context is passed so that refresh operations
 	// use a live context rather than a potentially canceled one.
@@ -364,11 +365,20 @@ func responsesAPIErrorDetail(body []byte) string {
 }
 
 type responsesAPIEventError struct {
-	Status   int
-	APIError *responsesError
+	Status         int
+	APIError       *responsesError
+	diagnosticText func(string) string
 }
 
 func (e *responsesAPIEventError) Error() string {
+	text := e.protocolError()
+	if e != nil && e.diagnosticText != nil {
+		return e.diagnosticText(text)
+	}
+	return text
+}
+
+func (e *responsesAPIEventError) protocolError() string {
 	if e == nil || e.APIError == nil {
 		return "Responses API error: unknown error"
 	}

@@ -37,7 +37,7 @@ func (s *store) prepareStatements() error {
 		query string
 		dest  **sql.Stmt
 	}{
-		{read, "authorization", "SELECT c.id,c.name FROM callers c JOIN grants g ON c.id=g.caller WHERE c.hash=? AND c.revoked=0 AND g.route=? AND g.authority=?", &s.authorizeStmt},
+		{read, "authorization", "SELECT c.id,c.name,g.client_values FROM callers c JOIN grants g ON c.id=g.caller WHERE c.hash=? AND c.revoked=0 AND g.route=? AND g.authority=?", &s.authorizeStmt},
 		{read, "price settings", "SELECT data FROM money_settings WHERE id=1", &s.settingsStmt},
 		{read, "stream authorization", "SELECT c.id FROM callers c JOIN grants g ON c.id=g.caller WHERE c.id=? AND c.revoked=0 AND g.route=? AND g.authority=?", &s.streamGrantStmt},
 		{s.db, "request start", "INSERT INTO requests(id,started,caller,route,method,path,outcome,data) VALUES(?,?,?,?,?,?,?,?)", &s.startStmt},

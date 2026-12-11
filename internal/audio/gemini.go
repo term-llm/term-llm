@@ -175,7 +175,7 @@ func (p *GeminiProvider) do(ctx context.Context, model string, payload any, debu
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if debug {
-		debugLog("Gemini Audio Response", "status=%d content-type=%s body_len=%d", resp.StatusCode, contentType, len(body))
+		debugLog("Gemini Audio Response", "status=%d content-type=%s body_len=%d", resp.StatusCode, providerhttp.DiagnosticText(resp, contentType), len(body))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", providerhttp.NewStatusError("Gemini", resp, body)

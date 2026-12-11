@@ -49,7 +49,7 @@ export function debugView(api: ProxyClient, context: UIContext) {
   const view = card(
     'Debug',
     status,
-    el('small', 'Capture toggle resets on restart. Oldest captures rotate out at the limit.'),
+    el('small', 'Capture setting survives restarts. Oldest captures rotate out at the limit.'),
     directory,
     el('p', quota),
     toolbar,

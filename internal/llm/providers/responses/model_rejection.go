@@ -32,8 +32,8 @@ func IsModelRejection(err error) bool {
 			Error  *responsesError `json:"error"`
 			Detail string          `json:"detail"`
 		}
-		if json.Unmarshal([]byte(statusErr.Body), &payload) != nil {
-			return codexModelRejectionRE.MatchString(strings.TrimSpace(statusErr.Body))
+		if json.Unmarshal([]byte(statusErr.ProtocolBody()), &payload) != nil {
+			return codexModelRejectionRE.MatchString(strings.TrimSpace(statusErr.ProtocolBody()))
 		}
 		apiErr = payload.Error
 		if apiErr == nil {

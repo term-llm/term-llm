@@ -172,9 +172,11 @@ func TestInferEmbeddingProvider(t *testing.T) {
 	}
 }
 
-func TestOllamaEmbeddingDoesNotInheritInferenceEndpoint(t *testing.T) {
+func TestOllamaEmbeddingDefaultsToLocalWhenInferenceIsRemote(t *testing.T) {
 	t.Setenv("OLLAMA_HOST", "https://env.invalid")
-	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"ollama": {BaseURL: "https://shared.invalid"}}}
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"ollama": {
+		BaseURL: "https://shared.invalid", APIKey: "$(exit 7)", Headers: map[string]string{"X-Route": "$(exit 8)"},
+	}}}
 	p, err := NewEmbeddingProvider(cfg, "ollama")
 	if err != nil {
 		t.Fatal(err)

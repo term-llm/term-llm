@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"mime/multipart"
@@ -196,11 +197,8 @@ type openAIAuth struct {
 	Headers map[string]string
 }
 
-// apply sets the extra headers first so they can never replace Authorization.
+// apply sets the adapter-owned bearer credential. The senders add scoped extras separately.
 func (a openAIAuth) apply(header http.Header) {
-	for key, value := range a.Headers {
-		header.Set(key, value)
-	}
 	header.Set("Authorization", "Bearer "+a.APIKey)
 }
 
@@ -230,7 +228,7 @@ func createOpenAICall(ctx context.Context, client *http.Client, baseURL string, 
 	if client == nil {
 		client = http.DefaultClient
 	}
-	resp, err := proxyclient.Do(client, req)
+	resp, err := proxyclient.Do(scopedLiveHTTPClient(client, baseURL, endpoint, auth.Headers), req)
 	if err != nil {
 		return openAICallResponse{}, fmt.Errorf("create OpenAI Realtime call: %w", err)
 	}
@@ -281,7 +279,7 @@ func createOpenAILiveCall(ctx context.Context, client *http.Client, baseURL stri
 	if client == nil {
 		client = http.DefaultClient
 	}
-	resp, err := proxyclient.Do(client, req)
+	resp, err := proxyclient.Do(scopedLiveHTTPClient(client, baseURL, endpoint, auth.Headers), req)
 	if err != nil {
 		return openAICallResponse{}, fmt.Errorf("create OpenAI GPT-Live session: %w", err)
 	}
@@ -360,11 +358,11 @@ func openAIHTTPError(resp *http.Response) string {
 	}
 	if json.Unmarshal(body, &envelope) == nil {
 		if message := strings.TrimSpace(envelope.Error.Message); message != "" {
-			return message
+			return providerhttp.DiagnosticText(resp, message)
 		}
 		if code := strings.TrimSpace(envelope.Error.Code); code != "" {
-			return code
+			return providerhttp.DiagnosticText(resp, code)
 		}
 	}
-	return trimmed
+	return providerhttp.DiagnosticText(resp, trimmed)
 }

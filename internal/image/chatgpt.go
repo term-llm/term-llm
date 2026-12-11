@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -46,6 +47,11 @@ func NewChatGPTProvider(model string) (*ChatGPTProvider, error) {
 
 // NewChatGPTProviderWithBaseURL resolves delegated authentication before local login.
 func NewChatGPTProviderWithBaseURL(model, baseURL string) (*ChatGPTProvider, error) {
+	return newChatGPTProviderWithEndpoint(model, providerhttp.Endpoint{BaseURL: baseURL})
+}
+
+func newChatGPTProviderWithEndpoint(model string, endpoint providerhttp.Endpoint) (*ChatGPTProvider, error) {
+	baseURL := endpoint.BaseURL
 	model = normalizeChatGPTImageModel(model)
 
 	creds, err := credentials.GetChatGPTCredentialsForEndpoint(baseURL)
@@ -58,9 +64,15 @@ func NewChatGPTProviderWithBaseURL(model, baseURL string) (*ChatGPTProvider, err
 		}
 	}
 
+	// The account identity is managed by OAuth, even when no ID is available.
+	endpoint.Headers = maps.Clone(endpoint.Headers)
+	delete(endpoint.Headers, http.CanonicalHeaderKey("ChatGPT-Account-ID"))
+	if creds.Delegated() {
+		endpoint.Headers = nil
+	}
 	return &ChatGPTProvider{
 		creds:            creds,
-		client:           chatGPTImageHTTPClient,
+		client:           endpoint.Client(chatGPTImageHTTPClient),
 		model:            model,
 		generateEndpoint: strings.TrimRight(baseURL, "/") + "/images/generations",
 		editEndpoint:     strings.TrimRight(baseURL, "/") + "/images/edits",
@@ -132,8 +144,13 @@ func (p *ChatGPTProvider) doRequest(ctx context.Context, endpoint string, payloa
 		Provider:       "ChatGPT image",
 		Headers:        headers,
 		ExpectedStatus: http.StatusOK,
-		OnResponse: func(status int, contentType string, body []byte) {
-			debugRawImageLog(debug, "ChatGPT Image Response", "status=%d content-type=%s body_len=%d", status, contentType, len(body))
+		Debug:          debug,
+		RedactPayload:  true,
+		ResponseLabel:  "ChatGPT Image Response",
+		Debugf: func(label, format string, args ...any) {
+			if label != "" { // The caller already logs request diagnostics.
+				debugRawImageLog(true, label, format, args...)
+			}
 		},
 	})
 	if err != nil {

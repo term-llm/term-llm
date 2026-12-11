@@ -402,15 +402,17 @@ fails rather than killing another process or silently selecting a different port
 ### macOS Local Network permission
 
 A LaunchAgent, unlike a command run from Terminal, needs macOS Local Network
-permission to connect to a Hub on a local-network address. When access is blocked,
-the Hub connection fails with `connect: no route to host` even though the same URL
-works from a terminal; the service log then includes recovery steps.
+permission to connect to a Hub or credential proxy on a local-network address.
+When access is blocked, the connection fails with `connect: no route to host`
+even though the same URL works from a terminal; the service log then includes
+recovery steps.
 
 macOS authorizes each new executable build separately, so the first connection
 after an upgrade or rebuild is blocked. macOS only completes that authorization
-while the blocked process is still running. Because the node keeps serving and
-retrying, the connection normally succeeds a few seconds later without any
-action.
+while the blocked process is still running. The node therefore keeps serving and
+retrying Hub connections, and waits up to 10 minutes at startup when proxy
+provider discovery is blocked instead of exiting into a launchd restart loop.
+The connection normally succeeds a few seconds later without any action.
 
 If it stays blocked, enable **Term LLM** under System Settings > Privacy &
 Security > Local Network. Alternatively, exempt the Hub's address from Local

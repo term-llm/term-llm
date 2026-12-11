@@ -13,10 +13,12 @@ func filterModelCompletions(cfg *config.Config, provider, modelPrefix string, is
 	splitEffort := discoveryEffortSplitter(cfg, provider)
 	catalog := completionSpeedCatalog(cfg, provider, isImage, providerCfg)
 	check := providerModelCheck(cfg, provider)
-	// Reveal suffixes only after their parent model name is fully typed.
+	// Ollama has always offered its native thinking levels alongside model IDs.
+	showEfforts := config.InferProviderType(provider, providerCfg.Type) == config.ProviderTypeOllama
+	// Otherwise reveal suffixes only after their parent model name is typed.
 	var completions []string
 	for _, model := range models {
-		if !isImage {
+		if !isImage && !showEfforts {
 			base, effort := splitEffort(model)
 			if effort != "" && !strings.HasPrefix(modelPrefix, base) {
 				continue
@@ -47,6 +49,9 @@ func completionSpeedCatalog(cfg *config.Config, provider string, isImage bool, p
 	}
 	if catalog, _, delegated := DelegatedModelCatalog(cfg, provider); delegated {
 		return catalog
+	}
+	if hasPrivateOAuthCatalog(provider, pc) {
+		return nil
 	}
 	catalog, _, _ := rp.CachedChatGPTModels()
 	return catalog

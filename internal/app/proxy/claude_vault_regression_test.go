@@ -76,10 +76,10 @@ func TestClaudeSharedInFlightCodeCannotSurviveIdenticalRegrant(t *testing.T) {
 		if err := f.service.store.db.QueryRow("SELECT count(*) FROM claude_shared_enrollment WHERE reserved=1 AND caller=?", scope.caller).Scan(&pending); err != nil || pending != 1 {
 			t.Error("code sent before reservation committed", pending, err)
 		}
-		if err := f.service.store.updateGrants(scope.caller, nil, f.service.snap); err != nil {
+		if err := f.service.store.updateGrants(scope.caller, nil, f.service.snap, nil); err != nil {
 			t.Error(err)
 		}
-		if err := f.service.store.updateGrants(scope.caller, []string{"claude"}, f.service.snap); err != nil {
+		if err := f.service.store.updateGrants(scope.caller, []string{"claude"}, f.service.snap, nil); err != nil {
 			t.Error(err)
 		}
 		io.WriteString(w, `{"access_token":"real-access","refresh_token":"real-refresh","token_type":"Bearer","expires_in":3600,"scope":"user:profile user:inference"}`)

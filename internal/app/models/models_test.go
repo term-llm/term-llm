@@ -17,6 +17,7 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/llm/providers/agyacp"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
 	"github.com/term-llm/term-llm/internal/providerspec"
 )
@@ -150,6 +151,9 @@ exit 1
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("TERM_LLM_AGY_PROXY_ROOT", "")
+	t.Setenv("TERM_LLM_CLI_WIRE_TRACE", "")
 
 	opts := Options{LoadConfig: config.Load}
 	oldProvider, oldJSON := opts.Provider, opts.JSON
@@ -197,14 +201,23 @@ exit 1
 	if !slices.Equal(models[2].ReasoningEfforts, []string{"medium"}) {
 		t.Fatalf("gpt-oss-120b efforts = %v, want [medium]", models[2].ReasoningEfforts)
 	}
-	if cached := clibin.GetCachedAgyBinModels(); !slices.Equal(cached, want) {
-		t.Fatalf("cached models = %v, want %v", cached, want)
+	cachedInfos := agyacp.CachedModels()
+	cached := make([]string, 0, len(cachedInfos))
+	for _, model := range cachedInfos {
+		cached = append(cached, model.ID)
+	}
+	if !slices.Equal(cached, want) {
+		t.Fatalf("cached safe models = %v, want %v", cached, want)
 	}
 }
 
 func TestRunModelsQueriesConfiguredOllamaEndpoint(t *testing.T) {
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ollama-key" || r.Header.Get("X-Gateway-Tenant") != "tenant" {
+			http.Error(w, "missing gateway identity", http.StatusUnauthorized)
+			t.Errorf("Ollama model request %s lacked the configured gateway identity", r.URL.Path)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/tags":
@@ -226,7 +239,7 @@ func TestRunModelsQueriesConfiguredOllamaEndpoint(t *testing.T) {
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	configYAML := fmt.Sprintf("default_provider: ollama\nproviders:\n  ollama:\n    type: ollama\n    base_url: %s\n    model: remote-only:latest\n", server.URL)
+	configYAML := fmt.Sprintf("default_provider: ollama\nproviders:\n  ollama:\n    type: ollama\n    base_url: %s\n    api_key: ollama-key\n    headers:\n      X-Gateway-Tenant: tenant\n    model: remote-only:latest\n", server.URL)
 	if err := os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte(configYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +434,10 @@ func TestRunGeminiModelsSnapshotsCredential(t *testing.T) {
 	if got := llm.ModelIDsForConfiguredProvider(cfg, "work"); len(got) != 0 {
 		t.Errorf("rotated credential got previous catalog: %v", got)
 	}
-	setKey("first")
+	// An offline lookup must use a known credential, not reread the file.
+	pc := cfg.Providers["work"]
+	pc.ResolvedAPIKey = "first"
+	cfg.Providers["work"] = pc
 	if got := llm.ModelIDsForConfiguredProvider(cfg, "work"); !slices.Equal(got, []string{"first-only"}) {
 		t.Errorf("request credential catalog = %v", got)
 	}

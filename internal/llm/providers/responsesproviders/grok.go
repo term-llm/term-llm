@@ -48,12 +48,13 @@ type grokOAuthAPI interface {
 }
 
 type GrokProvider struct {
-	baseURL          string
-	creds            *credentials.GrokCredentials
-	model            string
-	effort           string
-	responsesClient  *ResponsesClient
-	fileUploadPolicy *FileUploadPolicy
+	configuredHeaders map[string]string
+	baseURL           string
+	creds             *credentials.GrokCredentials
+	model             string
+	effort            string
+	responsesClient   *ResponsesClient
+	fileUploadPolicy  *FileUploadPolicy
 }
 
 type GrokProviderOptions struct {
@@ -264,6 +265,10 @@ func (p *GrokProvider) Stream(ctx context.Context, req Request) (Stream, error) 
 		if p.baseURL != "" {
 			p.responsesClient.BaseURL = p.baseURL + "/responses"
 		}
+		if err := p.responsesClient.SetConfiguredHeaders(p.configuredHeaders); err != nil {
+			p.responsesClient = nil
+			return nil, err
+		}
 	}
 	model, effort, catalog := p.resolveGrokModel(ctx, req.Model)
 	if strings.TrimSpace(req.ReasoningEffort) != "" {
@@ -356,12 +361,12 @@ func newGrokResponsesClient(creds *credentials.GrokCredentials) *ResponsesClient
 		},
 		HTTPClient:         grokHTTPClient,
 		DisableServerState: true,
-		HandleError: func(statusCode int, body []byte, headers http.Header) error {
-			switch statusCode {
+		HandleError: func(resp *http.Response, _ []byte) error {
+			switch resp.StatusCode {
 			case http.StatusForbidden:
 				return errors.New("Grok subscription access was denied (403); verify that this xAI account has an active Grok subscription and CLI entitlement")
 			case http.StatusTooManyRequests:
-				return &RateLimitError{Message: "Grok subscription rate limit exceeded", RetryAfter: grokRetryAfter(headers.Get("Retry-After"))}
+				return &RateLimitError{Message: "Grok subscription rate limit exceeded", RetryAfter: grokRetryAfter(resp.Header.Get("Retry-After"))}
 			default:
 				return nil
 			}

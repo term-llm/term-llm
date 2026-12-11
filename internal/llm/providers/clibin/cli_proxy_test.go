@@ -305,7 +305,7 @@ func TestCLIProxyMarkerWithoutBindingFailsBeforeExec(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	for provider, marker := range map[string]string{
 		"cursor-bin": cursorProxyRootEnv, "cursor-bin-models": cursorProxyRootEnv, "grok-bin": grokProxyRootEnv,
-		"grok-bin-models": grokProxyRootEnv, "vibe-bin": vibeProxyRootEnv, "agy-bin-models": agyProxyRootEnv,
+		"grok-bin-models": grokProxyRootEnv, "vibe-bin": vibeProxyRootEnv,
 	} {
 		env := []string{marker + "=https://unregistered-cli-proxy.example.test/" + provider, "HOME=/owned", "GROK_HOME=/owned", "VIBE_ACTIVE_MODEL=m"}
 		if _, _, err := startCLIWireAudit(provider, env); err == nil {
@@ -318,17 +318,12 @@ func TestCLIProxyMarkerWithoutBindingFailsBeforeExec(t *testing.T) {
 	if _, _, err := startCLIWireAudit("grok-bin", []string{grokProxyRootEnv + "=" + root, "GROK_HOME=/owned"}); err == nil {
 		t.Error("grok-bin accepted a binding of another credential kind")
 	}
-	// The generic launcher must not bypass the bound worker's rewrite/bootstrap path.
-	agyRoot := "https://agy-proxy-env.example.test/agy-bin"
-	registerCLIProxyBindings(t, "agy-bin", agyRoot)
-	if _, _, err := startCLIWireAudit("agy-bin", []string{agyProxyRootEnv + "=" + agyRoot}); err == nil {
-		t.Error("generic launch bypassed the Antigravity worker proxy")
-	}
+
 }
 
 func TestCLIProxyLeavesDirectLaunchesUntouched(t *testing.T) {
 	env := []string{"HOME=/home/user", "XAI_API_KEY=direct", "CURSOR_API_KEY=direct", "MISTRAL_API_KEY=direct", "GROK_HOME=/owned"}
-	for _, provider := range []string{"cursor-bin", "grok-bin", "vibe-bin", "agy-bin-models", "claude-bin"} {
+	for _, provider := range []string{"cursor-bin", "grok-bin", "vibe-bin", "claude-bin"} {
 		final, _, err := startCLIWireAudit(provider, env)
 		if err != nil || strings.Join(final, "\n") != strings.Join(env, "\n") {
 			t.Errorf("%s direct environment changed: %v %v", provider, final, err)
@@ -341,7 +336,7 @@ func TestCLIProxyLeavesDirectLaunchesUntouched(t *testing.T) {
 func TestCLIProxyMarkersMatchProfiles(t *testing.T) {
 	for kind, marker := range map[providerspec.Type]string{
 		providerspec.TypeClaudeBin: claudeProxyRootEnv, providerspec.TypeCursorBin: cursorProxyRootEnv,
-		providerspec.TypeGrokBin: grokProxyRootEnv, providerspec.TypeVibeBin: vibeProxyRootEnv, providerspec.TypeAgyBin: agyProxyRootEnv,
+		providerspec.TypeGrokBin: grokProxyRootEnv, providerspec.TypeVibeBin: vibeProxyRootEnv,
 	} {
 		if profile, ok := proxyprofile.ForProvider(kind); !ok || profile.CLIRootEnv != marker {
 			t.Errorf("%s profile marker = %q, adapter reads %q", kind, profile.CLIRootEnv, marker)

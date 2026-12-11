@@ -11,7 +11,7 @@ import (
 	"github.com/term-llm/term-llm/internal/sqliteutil"
 )
 
-const schemaVersion = 12
+const schemaVersion = 13
 
 // SQLite secondary indexes already carry the rowid (seq) as a tie-breaker.
 const requestFilterIndexesV10 = `
@@ -82,6 +82,7 @@ var migrations = []sqliteutil.Migration{{
 	}},
 	{Version: 11, Description: "shorten built-in provider display labels", Up: migrateProviderLabelsV11},
 	{Version: 12, Description: "index timeline evidence in dirty UTC slots", Up: migrateMoneyRollupV12},
+	{Version: 13, Description: "store relay header values with their grants", Up: migrateRelayValuesV13},
 }
 
 func migrateAdminKeys(tx sqliteutil.Executor) error {
@@ -331,4 +332,13 @@ func migrateMoneyRollupV12(tx sqliteutil.Executor) error {
 		return fmt.Errorf("seed dirty slots: %w", err)
 	}
 	return nil
+}
+
+func migrateRelayValuesV13(tx sqliteutil.Executor) error {
+	present, err := sqliteutil.ColumnExists(tx, "grants", "client_values")
+	if err != nil || present {
+		return err
+	}
+	_, err = tx.Exec("ALTER TABLE grants ADD COLUMN client_values TEXT NOT NULL DEFAULT '{}'")
+	return err
 }

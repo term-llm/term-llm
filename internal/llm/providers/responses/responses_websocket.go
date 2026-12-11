@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 )
 
 const (
@@ -683,6 +684,7 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 		return nil, err
 	}
 
+	diagnosticText := providerhttp.NewDiagnosticRedactor(c.configuredWebSocketHeaders())
 	return newEventStream(ctx, func(ctx context.Context, send eventSender) error {
 		defer c.wsMu.Unlock()
 		if err := ctx.Err(); err != nil {
@@ -691,7 +693,7 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 		}
 		if err := conn.startResponse(); err != nil {
 			c.discardWebSocketLocked()
-			return err
+			return providerhttp.ScrubDiagnosticError(err, diagnosticText)
 		}
 		leaseAdmittedAtStart, leaseActiveAtStart, poolConnectionsAtStart := conn.lease.diagnosticSnapshot()
 		responseActive := true
@@ -729,6 +731,7 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 		defer stopWatchingContext()
 
 		handler := newResponsesStreamEventHandler(c, responseStateGeneration, debugRaw, "Responses WebSocket", c.websocketServerStateEnabled(), wireReq.SessionID, wireReq.suppressReasoningSummaryDeltas())
+		handler.diagnosticText = diagnosticText
 		retriedFullState := false
 		var (
 			protocolEventCount    uint64
@@ -770,6 +773,13 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 				"ping_frame_count":                  activity.PingFrames,
 				"pong_frame_count":                  activity.PongFrames,
 			}
+			if diagnosticText != nil {
+				for key, value := range data {
+					if text, ok := value.(string); ok {
+						data[key] = diagnosticText(text)
+					}
+				}
+			}
 			addDebugAgeMillis(data, "connection_age_ms", now, activity.ConnectedAt)
 			addDebugAgeMillis(data, "response_elapsed_ms", now, activity.ResponseStartedAt)
 			addDebugAgeMillis(data, "last_application_frame_age_ms", now, activity.LastApplicationAt)
@@ -797,9 +807,9 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 					return frameTypeErr
 				}
 				if finishErr := handler.FinishIncomplete(send); finishErr != nil {
-					return &StreamIncompleteError{Transport: "Responses WebSocket", Terminal: "response.completed", Err: finishErr}
+					err = finishErr
 				}
-				return &StreamIncompleteError{Transport: "Responses WebSocket", Terminal: "response.completed", Err: err}
+				return &StreamIncompleteError{Transport: "Responses WebSocket", Terminal: "response.completed", Err: providerhttp.ScrubDiagnosticError(err, diagnosticText)}
 			}
 
 			eventType, err := responsesJSONEventType(data)
@@ -846,6 +856,7 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 					wireReq.PreviousResponseID = ""
 					wireReq.Input = fullRequestInput
 					handler = newResponsesStreamEventHandler(c, responseStateGeneration, debugRaw, "Responses WebSocket", c.websocketServerStateEnabled(), wireReq.SessionID, wireReq.suppressReasoningSummaryDeltas())
+					handler.diagnosticText = diagnosticText
 					if debugRaw {
 						debugRawSection(debugRaw, "Responses WebSocket Full-State Retry", err.Error())
 					}
@@ -944,6 +955,7 @@ func contextCauseString(ctx context.Context) string {
 }
 
 func isPreviousResponseIDRejected(err error) bool {
+	text := err.Error()
 	if wsErr, ok := err.(*responsesAPIEventError); ok && wsErr.APIError != nil {
 		if wsErr.APIError.Code == "previous_response_not_found" {
 			return true
@@ -951,8 +963,9 @@ func isPreviousResponseIDRejected(err error) bool {
 		if wsErr.APIError.Param == "previous_response_id" {
 			return true
 		}
+		text = wsErr.protocolError()
 	}
-	msg := strings.ToLower(err.Error())
+	msg := strings.ToLower(text)
 	return strings.Contains(msg, "previous_response_id") &&
 		(strings.Contains(msg, "invalid") || strings.Contains(msg, "unsupported") || strings.Contains(msg, "not found"))
 }
@@ -1304,24 +1317,9 @@ func jsonStringValueForCompare(v reflect.Value) (string, bool) {
 	return v.String(), true
 }
 
-// headerValueFold returns the value of name in headers, matching the key
-// case-insensitively.
-func headerValueFold(headers map[string]string, name string) string {
-	if value, ok := headers[name]; ok {
-		return value
-	}
-	for key, value := range headers {
-		if strings.EqualFold(key, name) {
-			return value
-		}
-	}
-	return ""
-}
-
 func (c *ResponsesClient) ensureWebSocket(ctx context.Context, req ResponsesRequest) (*responsesWebSocketConnection, bool, error) {
-	// Header names arrive lowercased from config, so match the
-	// configured beta case-insensitively like applyResponsesHeaders does.
-	betaHeader := headerValueFold(c.ExtraHeaders, "OpenAI-Beta")
+	configured := c.configuredWebSocketHeaders()
+	betaHeader := composeBetaHeader(headerValueFold(c.ExtraHeaders, "OpenAI-Beta"), headerValueFold(configured, "OpenAI-Beta"))
 	betaHeader = composeBetaHeader(betaHeader, headerValueFold(req.ExtraHeaders, "OpenAI-Beta"))
 	betaHeader = composeBetaHeader(betaHeader, responsesWebSocketBetaHeader)
 	cacheRoutingID := req.effectiveCacheRoutingID()
@@ -1352,7 +1350,7 @@ func (c *ResponsesClient) ensureWebSocket(ctx context.Context, req ResponsesRequ
 	applyResponsesHeaders(header, c.ExtraHeaders, req.ExtraHeaders)
 	// WebSocket transport and request-scoped feature betas are additive.
 	header.Set("OpenAI-Beta", betaHeader)
-
+	providerhttp.ApplyHeaders(header, configured)
 	lease, err := sharedResponsesWebSocketPool.acquire(c.websocketAdmissionKey())
 	if err != nil {
 		return nil, false, err

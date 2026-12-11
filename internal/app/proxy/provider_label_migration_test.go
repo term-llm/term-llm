@@ -61,7 +61,10 @@ INSERT INTO callers(id,name,hash,created) VALUES('caller','Test','test-hash',1);
 INSERT INTO grants VALUES('caller','grok','fixture-authority');
 INSERT INTO requests VALUES(12,'req',10,'caller','grok','GET','/models','ok','{}');`, v10ProviderLabels)
 	state := func() string {
-		return claudeSetupDBState(t, &Service{store: st}, "secrets", "accounts", "callers", "grants", "requests")
+		return claudeSetupDBState(t, &Service{store: st}, "secrets", "accounts", "callers", "requests")
+	}
+	grantIntact := func() bool {
+		return proxyCount(t, st, "SELECT count(*) FROM grants WHERE caller='caller' AND route='grok' AND authority='fixture-authority'") == 1
 	}
 	before := state()
 	// A failed write must leave the v10 database intact and permit a retry.
@@ -69,14 +72,14 @@ INSERT INTO requests VALUES(12,'req',10,'caller','grok','GET','/models','ok','{}
 	if err := st.initialize(); err == nil || !strings.Contains(err.Error(), "write provider label updates") {
 		t.Fatalf("expected label migration to fail: %v", err)
 	}
-	if proxyCount(t, st, "PRAGMA user_version") != 10 || proxyV11ConfigData(t, st) != v10ProviderLabels || state() != before {
+	if proxyCount(t, st, "PRAGMA user_version") != 10 || proxyV11ConfigData(t, st) != v10ProviderLabels || state() != before || !grantIntact() {
 		t.Fatal("failed upgrade did not leave v10 state intact")
 	}
 	execProxySQL(t, st, "DROP TRIGGER reject_label_update")
 	if err := st.initialize(); err != nil {
 		t.Fatal(err)
 	}
-	if proxyCount(t, st, "PRAGMA user_version") != schemaVersion || proxyCount(t, st, "SELECT revision FROM configuration") != 17 || state() != before {
+	if !grantIntact() || proxyCount(t, st, "PRAGMA user_version") != schemaVersion || proxyCount(t, st, "SELECT revision FROM configuration") != 17 || state() != before {
 		t.Fatal("upgrade changed grants, accounts, credentials, history, or revision")
 	}
 	assertV11ConfigLabels(t, proxyV11ConfigData(t, st))

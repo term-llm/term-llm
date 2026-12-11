@@ -54,6 +54,7 @@ term-llm ships with these built-in agents:
 | `web-researcher` | Information gathering with web search. |
 | `widget-builder` | Builds, edits, and debugs local Web UI widget applications. |
 | `extension-builder` | Personalizes the web interface with local CSS/JavaScript extensions and config. |
+| `extension-reviewer` | Reviews a web extension's code for safety; `term-llm extensions install` and `update` use it. |
 | `reviewer` | Code review with git-aware inspection tools. |
 | `shell` | General shell command helper. |
 | `sysadmin` | Diagnoses and administers the local host with host facts and host-wide reads. |
@@ -356,7 +357,9 @@ on_complete: |
   jq -e . > result.json
 ```
 
-For a typed schema, `on_complete` receives the complete argument object as compact JSON. The schema root must have `type: object`. Whether field constraints are enforced depends on the provider; term-llm checks only that the output is a JSON object, not that it matches the schema. The example hook saves the JSON to `result.json` but does not validate it against the schema. Validate the result against the schema before using it.
+For a typed schema, `on_complete` receives the complete argument object as compact JSON. The schema root must have `type: object`. term-llm validates each submission against the schema itself, whatever the provider enforces. A call that does not match is rejected, nothing is captured, and the error names the failing schema location and keyword without repeating the submitted values. The model can then correct the call within its remaining turns. If no valid call is captured, `ask` treats it as a missing output tool call, as described above.
+
+The schema is compiled when the agent loads, and an agent whose schema cannot be enforced fails validation. Omit `$schema` or declare draft-07 or 2020-12. Use only local `$ref` references such as `#/$defs/item`, because remote references are never fetched. Write `pattern` and `patternProperties` in Go's RE2 regular expression syntax, which has no lookaround or backreferences.
 
 The legacy `param` shorthand remains available when the tool should capture one string value:
 

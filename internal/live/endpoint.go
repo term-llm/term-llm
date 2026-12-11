@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/providerspec"
 )
 
 // WebSocket/full-endpoint settings retain their existing URL contract and are
@@ -21,4 +23,14 @@ func resolveLiveEndpoint(path, raw, fallback string) (string, error) {
 		return fallback, nil
 	}
 	return value, nil
+}
+
+// resolveLiveHeaders filters adapter-owned fields before resolving deferred
+// values. The shared config resolver validates the resolved header values.
+func resolveLiveHeaders(raw map[string]string, kind providerspec.Type, reserved ...string) (map[string]string, error) {
+	filtered, err := providerhttp.NormalizeHeaders(raw, append(providerspec.ManagedHeaders(kind), reserved...)...)
+	if err != nil {
+		return nil, err
+	}
+	return config.ResolveHeaderValues(filtered)
 }

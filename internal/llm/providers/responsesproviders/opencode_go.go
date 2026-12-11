@@ -14,6 +14,7 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/providers/anthropic"
 	"github.com/term-llm/term-llm/internal/llm/providers/gemini"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 )
@@ -60,16 +61,35 @@ func openCodeGoCatalogScope(apiKey, baseURL string) string {
 }
 
 func sharedOpenCodeGoCatalog(apiKey, baseURL string) *opencodeGoModelCatalog {
-	scope := openCodeGoCatalogScope(apiKey, baseURL)
+	return sharedOpenCodeGoCatalogWithHeaders(apiKey, baseURL, nil)
+}
+
+func openCodeGoCatalogKey(apiKey, baseURL string, headers map[string]string) string {
+	if len(headers) != 0 {
+		return opencodeGoModelCacheKey + "-" + providerhttp.ScopeFingerprint([]string{"opencode-go-v1", baseURL, apiKey}, headers)
+	}
+	return openCodeGoCatalogScope(apiKey, baseURL)
+}
+
+func sharedOpenCodeGoCatalogWithHeaders(apiKey, baseURL string, headers map[string]string) *opencodeGoModelCatalog {
+	scope := openCodeGoCatalogKey(apiKey, baseURL, headers)
 	openCodeGoCatalogs.Lock()
 	defer openCodeGoCatalogs.Unlock()
 	catalog := openCodeGoCatalogs.byScope[scope]
 	if catalog == nil {
-		catalog = &opencodeGoModelCatalog{cacheKey: scope}
+		catalog = &opencodeGoModelCatalog{cacheKey: scope, configuredHeaders: headers}
 		openCodeGoCatalogs.byScope[scope] = catalog
 	}
-	openCodeGoCatalogs.latest = catalog
 	return catalog
+}
+
+func (c *opencodeGoModelCatalog) publishPublic(baseURL string) {
+	if _, bound := proxyclient.Lookup(baseURL); bound || len(c.configuredHeaders) != 0 || !providerhttp.SameRoot(baseURL, opencodeGoBaseURL) {
+		return
+	}
+	openCodeGoCatalogs.Lock()
+	openCodeGoCatalogs.latest = c
+	openCodeGoCatalogs.Unlock()
 }
 
 func latestOpenCodeGoCatalog() *opencodeGoModelCatalog {
@@ -245,6 +265,12 @@ func (p *OpenCodeGoProvider) ListModelsWithFreshness(ctx context.Context) ([]Mod
 		out = append(out, info)
 	}
 	return out, loaded.fresh, nil
+}
+
+// EffectiveInputLimit uses the active provider's catalog rather than the global native fallback.
+func (p *OpenCodeGoProvider) EffectiveInputLimit(ctx context.Context, model string) (int, error) {
+	metadata, err := p.catalog.model(ctx, p.httpClient, p.apiKey, p.baseURL, p.catalogURL, model)
+	return metadata.InputLimit, err
 }
 
 func (p *OpenCodeGoProvider) RefreshModelMetadata(ctx context.Context) error {

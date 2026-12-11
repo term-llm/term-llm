@@ -92,7 +92,7 @@ function baseState(overrides: Partial<ProxyState> = {}): ProxyState {
   return {
     defaults: null,
     providers: [],
-    auth: 'token',
+    auth: 'bearer',
     mode: 'ui',
     revision: 7,
     routes: [],

@@ -125,42 +125,52 @@ The index below follows the canonical config schema. A dash means no default or 
 | `edit.diff_format` | string | `auto` | — |
 | `image.provider` | string | `gemini` | — |
 | `image.output_dir` | string | `~/Pictures/term-llm` | — |
+| `image.gemini.headers` | map | — | — |
 | `image.gemini.base_url` | string | — | — |
 | `image.gemini.api_key` | string | — | — |
 | `image.gemini.model` | string | `gemini-2.5-flash-image` | — |
 | `image.gemini.image_size` | string | — | — |
+| `image.openai.headers` | map | — | — |
 | `image.openai.base_url` | string | — | — |
 | `image.openai.api_key` | string | — | — |
 | `image.openai.model` | string | `gpt-image-2` | — |
+| `image.chatgpt.headers` | map | — | — |
 | `image.chatgpt.base_url` | string | — | — |
 | `image.chatgpt.model` | string | `gpt-image-2.5-flare` | — |
+| `image.xai.headers` | map | — | — |
 | `image.xai.base_url` | string | — | — |
 | `image.xai.api_key` | string | — | — |
 | `image.xai.model` | string | `grok-2-image-1212` | — |
+| `image.venice.headers` | map | — | — |
 | `image.venice.base_url` | string | — | — |
 | `image.venice.api_key` | string | — | — |
 | `image.venice.model` | string | `nano-banana-pro` | — |
 | `image.venice.edit_model` | string | — | — |
 | `image.venice.resolution` | string | `2K` | — |
+| `image.flux.headers` | map | — | — |
 | `image.flux.base_url` | string | — | — |
 | `image.flux.api_key` | string | — | — |
 | `image.flux.model` | string | `flux-2-pro` | — |
+| `image.openrouter.headers` | map | — | — |
 | `image.openrouter.base_url` | string | — | — |
 | `image.openrouter.api_key` | string | — | — |
 | `image.openrouter.model` | string | `google/gemini-2.5-flash-image` | — |
 | `image.debug.delay` | number | `0` | — |
 | `audio.provider` | string | `venice` | — |
 | `audio.output_dir` | string | `~/Music/term-llm` | — |
+| `audio.venice.headers` | map | — | — |
 | `audio.venice.base_url` | string | — | — |
 | `audio.venice.api_key` | string | — | — |
 | `audio.venice.model` | string | `tts-kokoro` | — |
 | `audio.venice.voice` | string | `af_sky` | — |
 | `audio.venice.format` | string | `mp3` | — |
+| `audio.gemini.headers` | map | — | — |
 | `audio.gemini.base_url` | string | — | — |
 | `audio.gemini.api_key` | string | — | — |
 | `audio.gemini.model` | string | `gemini-3.1-flash-tts-preview` | — |
 | `audio.gemini.voice` | string | `Kore` | — |
 | `audio.gemini.format` | string | `wav` | — |
+| `audio.elevenlabs.headers` | map | — | — |
 | `audio.elevenlabs.base_url` | string | — | — |
 | `audio.elevenlabs.api_key` | string | — | — |
 | `audio.elevenlabs.model` | string | `eleven_multilingual_v2` | — |
@@ -168,22 +178,30 @@ The index below follows the canonical config schema. A dash means no default or 
 | `audio.elevenlabs.format` | string | `mp3_44100_128` | — |
 | `music.provider` | string | `venice` | — |
 | `music.output_dir` | string | `~/Music/term-llm` | — |
+| `music.venice.headers` | map | — | — |
 | `music.venice.base_url` | string | — | — |
 | `music.venice.api_key` | string | — | — |
 | `music.venice.model` | string | `elevenlabs-sound-effects-v2` | — |
 | `music.venice.format` | string | `mp3` | — |
+| `music.elevenlabs.headers` | map | — | — |
 | `music.elevenlabs.base_url` | string | — | — |
 | `music.elevenlabs.api_key` | string | — | — |
 | `music.elevenlabs.model` | string | `music_v1` | — |
 | `music.elevenlabs.format` | string | `mp3_44100_128` | — |
 | `transcription.provider` | string | `openai` | — |
+| `transcription.openai.api_key` | string | — | — |
+| `transcription.openai.base_url` | string | — | — |
+| `transcription.openai.headers` | map | — | — |
+| `transcription.chatgpt.headers` | map | — | — |
 | `transcription.chatgpt.base_url` | string | — | — |
 | `transcription.model` | string | — | — |
 | `transcription.save_dir` | string | `""` | — |
 | `transcription.timestamps` | boolean | `false` | — |
+| `transcription.venice.headers` | map | — | — |
 | `transcription.venice.base_url` | string | — | — |
 | `transcription.venice.api_key` | string | — | — |
 | `transcription.venice.model` | string | `nvidia/parakeet-tdt-0.6b-v3` | — |
+| `transcription.elevenlabs.headers` | map | — | — |
 | `transcription.elevenlabs.base_url` | string | — | — |
 | `transcription.elevenlabs.api_key` | string | — | — |
 | `transcription.elevenlabs.model` | string | `scribe_v2` | — |
@@ -207,29 +225,41 @@ The index below follows the canonical config schema. A dash means no default or 
 | `live.openai.voice` | string | `marin` | — |
 | `live.openai.base_url` | string | `https://api.openai.com/v1` | — |
 | `live.openai.headers` | map | — | — |
+| `live.gemini.headers` | map | — | — |
 | `live.gemini.api_key` | string | — | — |
 | `live.gemini.model` | string | `gemini-3.8-live` | — |
 | `live.gemini.voice` | string | `Kore` | — |
 | `live.gemini.base_url` | string | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | — |
+| `live.chatgpt.headers` | map | — | — |
 | `live.chatgpt.model` | string | `gpt-live-1-codex` | — |
 | `live.chatgpt.voice` | string | `cove` | — |
 | `live.chatgpt.call_base_url` | string | `https://chatgpt.com/backend-api/codex` | — |
 | `live.chatgpt.sideband_base_url` | string | `https://api.openai.com/v1` | — |
 | `embed.provider` | string | — | — |
+| `embed.chatgpt.headers` | map | — | — |
 | `embed.chatgpt.base_url` | string | — | — |
 | `embed.batch_size` | integer | `32` | — |
+| `embed.openai.headers` | map | — | — |
 | `embed.openai.base_url` | string | — | — |
 | `embed.openai.api_key` | string | — | — |
 | `embed.openai.model` | string | `text-embedding-3-small` | — |
+| `embed.gemini.headers` | map | — | — |
 | `embed.gemini.base_url` | string | — | — |
 | `embed.gemini.api_key` | string | — | — |
 | `embed.gemini.model` | string | `gemini-embedding-001` | — |
+| `embed.jina.headers` | map | — | — |
 | `embed.jina.base_url` | string | — | — |
 | `embed.jina.api_key` | string | — | — |
 | `embed.jina.model` | string | `jina-embeddings-v3` | — |
+| `embed.venice.base_url` | string | — | — |
+| `embed.venice.api_key` | string | — | — |
+| `embed.venice.headers` | map | — | — |
+| `embed.voyage.headers` | map | — | — |
 | `embed.voyage.base_url` | string | — | — |
 | `embed.voyage.api_key` | string | — | — |
 | `embed.voyage.model` | string | `voyage-3.5` | — |
+| `embed.ollama.api_key` | string | — | — |
+| `embed.ollama.headers` | map | — | — |
 | `embed.ollama.base_url` | string | `http://127.0.0.1:11434` | — |
 | `embed.ollama.model` | string | `nomic-embed-text` | — |
 | `search.provider` | string | `exa_mcp` | — |
@@ -258,6 +288,8 @@ The index below follows the canonical config schema. A dash means no default or 
 | `search.keenable.api_key` | string | — | — |
 | `search.sofya.base_url` | string | — | — |
 | `search.sofya.api_key` | string | — | — |
+| `search.specstream.base_url` | string | — | — |
+| `search.specstream.api_key` | string | — | — |
 | `classify.default_provider` | string | `typesafe` | — |
 | `classify.providers.typesafe.type` | string | — | — |
 | `classify.providers.typesafe.api_key` | string | — | — |
@@ -1093,6 +1125,9 @@ search:
   sofya:
     api_key: ${SOFYA_API_KEY}
 
+  specstream:
+    api_key: ${SPECSTREAM_API_KEY}
+
   tavily:
     api_key: ${TAVILY_API_KEY}
 
@@ -1184,6 +1219,18 @@ subscription login; sign in with `claude` normally. Do not put a copied vendor
 token in `env` for interactive use. With the proxy block, the launcher replaces
 vendor credentials, cloud auth switches, proxy variables and `CLAUDE_CONFIG_DIR`
 regardless of `env` values, so do not set a vendor token alongside it.
+
+Antigravity (`type: agy-bin`) always runs `agy acp`. The local `safe` boolean
+is deprecated: omit it. `safe: true` is a no-op; `safe: false` warns once and
+also uses ACP. Other provider types reject this field. It is not merged from
+discovered proxy profiles.
+
+An unbound profile uses agy's own login and real HOME for inference. An
+explicit [shared-login binding](/guides/credential-proxy/#run-personal-antigravity-through-the-proxy)
+uses the same harness with a private HOME and the proxy's identity. Neither
+profile supports CLI wire audit or falls back to the removed legacy provider.
+See [Antigravity (ACP)](/reference/providers-and-models/#antigravity-acp) for
+login, storage, and the scope of the personal-profile compliance statement.
 
 `providers.<name>.env` values support the same resolution rules as other deferred config values:
 

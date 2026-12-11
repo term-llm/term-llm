@@ -9,11 +9,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/term-llm/term-llm/internal/cache"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/llm/factory"
 	"github.com/term-llm/term-llm/internal/llm/mockprovider"
+	"github.com/term-llm/term-llm/internal/llm/providers/agyacp"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
 )
 
@@ -22,19 +24,33 @@ func TestCreateProviderFromConfigAgyBin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := provider.(*clibin.AgyBinProvider); !ok {
+	if _, ok := provider.(*agyacp.Provider); !ok {
 		t.Fatalf("provider = %T", provider)
+	}
+	yes := true
+	safeProvider, err := factory.Create("agy-bin", &config.ProviderConfig{Model: "gemini-4-neon-high", Safe: &yes}, factoryOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := WrapWithRetry(safeProvider, DefaultRetryConfig())
+	if got := HelperPromptByteBudget(wrapped); got != 150_000 {
+		t.Fatalf("HelperPromptByteBudget(wrapped agy-bin safe) = %d, want 150000", got)
+	}
+	if !SupportsHelperBoundaryFork(wrapped) {
+		t.Fatal("wrapped agy-bin safe provider does not advertise HelperBoundaryForker")
+	}
+	if _, ok := wrapped.(engine.ProviderCleaner); !ok {
+		t.Fatal("wrapped agy-bin safe provider does not implement ProviderCleaner")
 	}
 }
 
 func TestProviderModelIDsPrefersAgyBinCache(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	clibin.RefreshAgyBinCacheSync([]core.ModelInfo{
-		{ID: "gemini-4-neon-high"},
-		{ID: "gemini-4-neon-xhigh"},
-		{ID: "gemini-4-neon-low"},
-		{ID: "claude-sonnet-4-6"},
-	})
+	if err := cache.WriteModelInfoCache(agyacp.ModelCacheKey, []cache.CachedModel{
+		{ID: "gemini-4-neon", ReasoningEfforts: []string{"low", "high", "xhigh"}}, {ID: "claude-sonnet-4-6"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{"gemini-4-neon", "claude-sonnet-4-6"}
 	if got := ProviderModelIDs("agy-bin"); !equalSlice(got, want) {
 		t.Fatalf("ProviderModelIDs = %v, want %v", got, want)

@@ -3,8 +3,10 @@ package responsesproviders
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/term-llm/term-llm/internal/credentials"
+	"github.com/term-llm/term-llm/internal/providerspec"
 )
 
 // Exports for the parent llm package's model registry, completion, usage and
@@ -68,6 +70,29 @@ func OpenCodeGoCachedReasoningEfforts(model string) []string {
 
 func GetCachedOpenCodeGoModelsForScope(apiKey, baseURL string) []string {
 	return getCachedOpenCodeGoModelsForScope(apiKey, baseURL)
+}
+
+// CachedOpenCodeGoModelInfosForScope reads a resolved profile's catalog without
+// publishing it as the global native catalog or resolving any secrets.
+func CachedOpenCodeGoModelInfosForScope(apiKey, baseURL string, headers map[string]string) []ModelInfo {
+	if strings.TrimSpace(baseURL) == "" {
+		baseURL = opencodeGoBaseURL
+	}
+	var extras map[string]string
+	if err := configureHeaders(&extras, headers, providerspec.TypeOpenCodeGo); err != nil {
+		return nil
+	}
+	cached, err := readCachedOpenCodeGoModels(openCodeGoCatalogKey(strings.TrimSpace(apiKey), strings.TrimRight(baseURL, "/"), extras))
+	if err != nil {
+		return nil
+	}
+	var models []ModelInfo
+	for _, model := range sortedOpenCodeGoModels(cached.models) {
+		if !model.Deprecated && model.ID != "" {
+			models = append(models, model.ModelInfo)
+		}
+	}
+	return models
 }
 
 // PrimeOpenCodeGoCatalogScope loads the credential-scoped OpenCode Go disk

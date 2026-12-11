@@ -40,7 +40,7 @@ type Host interface {
 	MentionConfig() *config.Config
 	MentionProviders() []providers.Info
 	MentionSearchRoot(context.Context, string, string, string, bool, bool) (string, error)
-	ResolveMentionCatalog(provider string, now time.Time) ModelCatalog
+	ResolveMentionCatalog(provider string, live bool, now time.Time) ModelCatalog
 }
 
 type cacheEntry struct {

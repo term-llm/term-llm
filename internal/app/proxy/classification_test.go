@@ -141,7 +141,7 @@ func TestClassificationDiscoveryNegotiatesWithoutChangingGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Simulate a disabled route that was granted while enabled.
-	if err := s.store.changeProviderGrants(t.Context(), client.ID, map[string]string{"cloudflare-clef": s.snap.routes[4].authority}); err != nil {
+	if err := s.store.changeProviderGrants(t.Context(), client.ID, map[string]string{"cloudflare-clef": s.snap.routes[4].authority}, nil); err != nil {
 		t.Fatal(err)
 	}
 	query := func(token string, capabilities []string, wantStatus int, wantIDs []string, wantClassifyDefault bool) {
@@ -185,7 +185,7 @@ func TestClassificationDiscoveryNegotiatesWithoutChangingGrants(t *testing.T) {
 	query(token, []string{"future", " other, classification "}, 200, optedIn, false)
 	query(token, []string{"classification, classification-default"}, 200, optedIn, true)
 	query("wrong-token", []string{"classification"}, 401, nil, false)
-	if err := s.store.changeProviderGrants(t.Context(), client.ID, map[string]string{"typesafe": ""}); err != nil {
+	if err := s.store.changeProviderGrants(t.Context(), client.ID, map[string]string{"typesafe": ""}, nil); err != nil {
 		t.Fatal(err)
 	}
 	query(token, []string{"classification, classification-default"}, 200, legacy, false)
@@ -263,7 +263,7 @@ func TestClassificationBackendsThroughProxy(t *testing.T) {
 					}
 				}
 			}
-			if err := s.store.changeProviderGrants(t.Context(), client.ID, map[string]string{r.Name: ""}); err != nil {
+			if err := s.store.changeProviderGrants(t.Context(), client.ID, map[string]string{r.Name: ""}, nil); err != nil {
 				t.Fatal(err)
 			}
 			_, err = backend.Classify(t.Context(), req)

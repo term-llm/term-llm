@@ -9,6 +9,8 @@ import (
 )
 
 type providerCreateInput struct {
+	Family   string               `json:"family,omitempty"`
+	Route    *Route               `json:"route,omitempty"`
 	Revision int64                `json:"revision"`
 	Name     string               `json:"name"`
 	Label    string               `json:"label"`
@@ -64,11 +66,38 @@ func (s *Service) createProvider(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Secret does not exist")
 		return
 	}
-	if err := addPresetProvider(&c, in); err != nil {
+	if err := addProvider(&c, in); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
 	s.commitProviderEdit(w, r, c, secrets, addSecret, nil, http.StatusCreated)
+}
+
+func addProvider(c *Config, in providerCreateInput) error {
+	if in.Family == "" && in.Route == nil {
+		return addPresetProvider(c, in)
+	}
+	if in.Family != relayFamily || in.Route == nil || in.Preset != "" || len(in.Routes) != 0 {
+		return inputError("A relay provider requires family relay and one route, not a preset")
+	}
+	r := *in.Route
+	if r.Provider != "" && r.Provider != in.Name {
+		return inputError("The relay route must belong to the new provider")
+	}
+	r.Provider = in.Name
+	if r.Name == "" {
+		r.Name = in.Name
+	}
+	if in.Secret != "" && !slices.Contains(routeSecretReferences([]Route{r})[in.Secret], r.Name) {
+		return inputError("The relay route must reference the selected secret in set_headers")
+	}
+	c.Routes = append(slices.Clone(c.Routes), r)
+	c.Providers = maps.Clone(c.Providers)
+	if c.Providers == nil {
+		c.Providers = make(map[string]Provider)
+	}
+	c.Providers[in.Name] = Provider{Family: relayFamily, Label: strings.TrimSpace(in.Label)}
+	return nil
 }
 
 func addPresetProvider(c *Config, in providerCreateInput) error {

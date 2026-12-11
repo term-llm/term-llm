@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"net/http"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 const (
@@ -20,17 +20,44 @@ const (
 	ollamaEmbedTimeout = 2 * time.Minute
 )
 
-// OllamaProvider implements EmbeddingProvider using Ollama's native API
+// OllamaOptions holds the resolved settings for an Ollama embedding connection.
+type OllamaOptions struct {
+	Headers map[string]string // Extra headers; managed auth and protocol headers are ignored.
+	APIKey  string            // Optional native Bearer credential.
+}
+
+// OllamaProvider implements EmbeddingProvider using Ollama's native API.
 type OllamaProvider struct {
 	baseURL string
 	model   string
+	client  *http.Client
+	direct  *http.Client
 }
 
-func NewOllamaProvider(baseURL string) *OllamaProvider {
+func NewOllamaProvider(baseURL string, opts OllamaOptions) *OllamaProvider {
+	baseURL = strings.TrimRight(baseURL, "/")
+	// Config callers validate up front; direct callers get only the safe subset.
+	headers, _ := providerhttp.NormalizeHeaders(opts.Headers)
+	if opts.APIKey != "" {
+		if headers == nil {
+			headers = make(map[string]string, 1)
+		}
+		headers["Authorization"] = "Bearer " + opts.APIKey
+	}
+	client := &http.Client{Timeout: ollamaEmbedTimeout}
 	return &OllamaProvider{
 		baseURL: baseURL,
 		model:   ollamaDefaultModel,
+		client:  client,
+		direct:  providerhttp.WithHeaders(client, baseURL, false, headers),
 	}
+}
+
+func (p *OllamaProvider) do(req *http.Request) (*http.Response, error) {
+	if _, bound := proxyclient.Lookup(req.URL.String()); bound {
+		return proxyclient.Do(p.client, req)
+	}
+	return p.direct.Do(req)
 }
 
 func (p *OllamaProvider) Name() string {
@@ -60,15 +87,14 @@ func (p *OllamaProvider) Embed(ctx context.Context, req EmbedRequest) (*Embeddin
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	url := strings.TrimRight(p.baseURL, "/") + "/api/embed"
+	url := p.baseURL + "/api/embed"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: ollamaEmbedTimeout}
-	resp, err := proxyclient.Do(client, httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("Ollama request failed (is Ollama running at %s?): %w", p.baseURL, err)
 	}

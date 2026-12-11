@@ -85,7 +85,7 @@ func Run(opts Options, args []string) error {
 
 // BuildList builds the provider list using real local-credential probes.
 func BuildList(cfg *config.Config) []Info {
-	return BuildListWith(cfg, llm.ProviderHasLocalCredentials)
+	return BuildListWith(cfg, func(name string) bool { return llm.ProviderHasLocalCredentialsForConfig(cfg, name) })
 }
 
 // BuildListWith builds the provider list, using hasLocalCredentials to

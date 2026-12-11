@@ -9,14 +9,39 @@ import type {
 } from '../src/api/proxy-client';
 import { actions, button, disclosure, el, field, input, submit, type UIContext } from './dom';
 import { requireProviderName, slugPattern } from './provider-name';
+import { confirmConnection } from './provider-check';
 
 const chatGPTDeviceURL = 'https://auth.openai.com/codex/device';
+const gitHubDeviceURL = 'https://github.com/login/device';
+
+const deviceLabels: Record<ProxyDeviceProvider, [label: string, issuer: string]> = {
+  chatgpt: ['ChatGPT', 'OpenAI'],
+  grok: ['Grok', 'xAI'],
+  copilot: ['GitHub Copilot', 'GitHub'],
+};
+
+// Server failures the user can act on; anything else gets a generic retry hint.
+const actionableFailures = new Set([
+  'Sign in to the original ChatGPT account and workspace, or create a separate route',
+  'Sign in to the original Grok account, or create a separate route',
+  'Sign in to the original GitHub account, or create a separate route',
+  'ChatGPT sign-in was declined; start again',
+  'Grok sign-in was declined; start again',
+  'GitHub Copilot sign-in was declined; start again',
+  'Signed in to GitHub, but this account has no Copilot access. Check its Copilot plan or organization policy, then start again',
+  'Signed in to GitHub, but this account is not signed up for Copilot. Sign up for Copilot Free at https://github.com/features/copilot/plans, then start again',
+]);
 
 export function isDeviceProvider(id?: string): id is ProxyDeviceProvider {
-  return id === 'grok' || id === 'chatgpt';
+  return id === 'grok' || id === 'chatgpt' || id === 'copilot';
 }
 
 function deviceURL(provider: ProxyDeviceProvider, value: string): string | undefined {
+  if (provider === 'copilot') {
+    return value === gitHubDeviceURL || value === 'https://github.com:443/login/device'
+      ? gitHubDeviceURL
+      : undefined;
+  }
   if (provider === 'chatgpt') {
     return value === chatGPTDeviceURL || value === 'https://auth.openai.com:443/codex/device'
       ? chatGPTDeviceURL
@@ -58,8 +83,7 @@ export function deviceSignIn(
   const view = el('div');
   view.className = 'provider-onboarding';
   const name = input();
-  const label = provider === 'chatgpt' ? 'ChatGPT' : 'Grok';
-  const issuer = provider === 'chatgpt' ? 'OpenAI' : 'xAI';
+  const [label, issuer] = deviceLabels[provider];
   name.placeholder = provider;
   name.pattern = slugPattern;
   name.maxLength = 64;
@@ -69,10 +93,25 @@ export function deviceSignIn(
       'p',
       route
         ? 'Sign in again to renew this provider’s account. Existing client access stays in place.'
-        : `Sign in with your ${label} subscription. The proxy keeps the login; you approve clients separately.`,
+        : provider === 'copilot'
+          ? 'Use a GitHub account that has Copilot.'
+          : `Use your ${label} subscription.`,
     ),
   );
   if (!route) {
+    // There is no separate Save: finishing sign-in creates the provider.
+    const steps = el(
+      'ol',
+      el('li', `Choose Sign in to ${label}. The proxy shows a one-time code.`),
+      el('li', `Enter the code at ${issuer} and approve.`),
+      el(
+        'li',
+        `The proxy ${provider === 'copilot' ? 'checks Copilot access, ' : ''}saves the login, creates the provider and tests the connection. There is no separate Save step.`,
+      ),
+      el('li', 'Approve the clients that may use it on the provider’s Access tab.'),
+    );
+    steps.className = 'provider-onboarding-steps';
+    form.append(steps);
     form.append(disclosure('Provider name (optional)', field('Provider name', name)));
     form.append(button('Cancel', close));
   }
@@ -165,18 +204,28 @@ export function deviceSignIn(
           if (result.status === 'failed') {
             view.replaceChildren(form);
             const message =
-              result.error ===
-              (provider === 'chatgpt'
-                ? 'Sign in to the original ChatGPT account and workspace, or create a separate route'
-                : 'Sign in to the original Grok account, or create a separate route')
+              result.error && actionableFailures.has(result.error)
                 ? result.error
                 : `${label} sign-in did not finish. Start again to get a fresh code.`;
             throw new Error(message);
           }
-          const message = route
-            ? `${label} reconnected. Existing client access is unchanged.`
-            : `${label} connected. Approve clients for ${label} when you’re ready.`;
           // Don’t invite another sign-in if setup succeeded but the view refresh fails.
+          const testing = el('p', `${label} connected. Testing the connection…`);
+          testing.role = 'status';
+          view.replaceChildren(testing);
+          const target = route?.provider ?? result.route;
+          const check = target ? await confirmConnection(target, api) : undefined;
+          const models = check?.models ?? 0;
+          const tested = !check
+            ? ''
+            : !check.ok
+              ? ` The connection test failed: ${check.message}.`
+              : models
+                ? ` Test passed: ${models} ${models === 1 ? 'model' : 'models'} available.`
+                : ' Test passed.';
+          const message = route
+            ? `${label} reconnected.${tested} Existing client access is unchanged.`
+            : `${label} connected.${tested} Approve clients for ${label} when you’re ready.`;
           view.replaceChildren(el('p', message));
           if (!context.hasProtectedToken?.()) {
             const routeName = result.route ?? route?.name;

@@ -24,7 +24,7 @@ const deepseekRoute: ProxyAdminRoute = {
 function baseState(overrides: Partial<ProxyState> = {}): ProxyState {
   return {
     defaults: null,
-    auth: 'token',
+    auth: 'bearer',
     mode: 'ui',
     revision: 4,
     routes: [deepseekRoute],

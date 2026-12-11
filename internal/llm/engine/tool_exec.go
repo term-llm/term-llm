@@ -15,10 +15,21 @@ import (
 	"github.com/term-llm/term-llm/internal/restart"
 )
 
+// finishStatus is ordered so a successful finish wins within a batch, even
+// when another tool failed. Ordinary tools never affect this decision.
+type finishStatus uint8
+
+const (
+	notFinishing finishStatus = iota
+	finishRejected
+	finishAccepted
+)
+
 // toolCallOutcome is the provider-neutral result of one engine-owned tool
 // execution. Both API providers and synchronous CLI bridges adapt this same
 // value to their respective result protocols.
 type toolCallOutcome struct {
+	finish            finishStatus
 	call              core.ToolCall
 	output            core.ToolOutput
 	err               error
@@ -70,39 +81,50 @@ func (e *Engine) executeToolCallOutcomes(ctx context.Context, calls []core.ToolC
 }
 
 // executeToolCalls executes multiple tool calls, potentially in parallel.
-func (e *Engine) executeToolCalls(ctx context.Context, calls []core.ToolCall, parallel bool, send corestream.Sender, debug bool, debugRaw bool, transcriptOpt ...[]core.Message) ([]core.Message, error) {
+func (e *Engine) executeToolCalls(ctx context.Context, calls []core.ToolCall, parallel bool, send corestream.Sender, debug bool, debugRaw bool, transcriptOpt ...[]core.Message) ([]core.Message, finishStatus, error) {
 	var transcript []core.Message
 	if len(transcriptOpt) > 0 {
 		transcript = transcriptOpt[0]
 	}
 	outcomes, err := e.executeToolCallOutcomes(ctx, calls, parallel, send, debug, debugRaw, transcript)
 	if err != nil {
-		return nil, err
+		return nil, notFinishing, err
 	}
+	var finish finishStatus
 	messages := make([]core.Message, len(outcomes))
 	for i, outcome := range outcomes {
 		messages[i] = outcome.message()
+		finish = max(finish, outcome.finish)
 	}
-	return messages, nil
+	return messages, finish, nil
 }
 
 // executeSingleToolCallOutcomeSafe wraps execution with panic recovery.
 func (e *Engine) executeSingleToolCallOutcomeSafe(ctx context.Context, call core.ToolCall, send corestream.Sender, debug bool, debugRaw bool) (outcome toolCallOutcome) {
+	var finishing bool
 	defer func() {
 		if r := recover(); r != nil {
 			err := fmt.Errorf("tool panicked: %v", r)
 			sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ParentToolCallID: nestedParent(ctx), ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: false, ToolOutput: scriptToolErrorOutput(ctx, call.Name, fmt.Sprintf("Error: %v", err))})
 			outcome = toolCallOutcome{call: call, err: err}
 		}
+		if finishing {
+			outcome.finish = finishRejected
+			if outcome.err == nil && !outcome.output.IsError && !outcome.output.TimedOut {
+				outcome.finish = finishAccepted
+			}
+		}
 	}()
-	return e.executeSingleToolCallOutcome(ctx, call, send, debug, debugRaw)
-}
-
-// executeSingleToolCallSafe is retained as the message adapter used by callers
-// that execute one call outside a complete batch.
-func (e *Engine) executeSingleToolCallSafe(ctx context.Context, call core.ToolCall, send corestream.Sender, debug bool, debugRaw bool) ([]core.Message, error) {
-	outcome := e.executeSingleToolCallOutcomeSafe(ctx, call, send, debug, debugRaw)
-	return []core.Message{outcome.message()}, nil
+	tool, ok := e.tools.Get(call.Name)
+	if override, _ := ctx.Value(nestedToolOverrideKey{}).(core.Tool); override != nil {
+		tool, ok = override, true
+	}
+	// Use the resolved execution binding, not a provider-supplied name or a
+	// second registry lookup after the tool may have replaced itself.
+	if ft, isFinisher := tool.(core.FinishingTool); isFinisher {
+		finishing = ft.IsFinishingTool()
+	}
+	return e.executeBoundToolCall(ctx, call, send, debug, debugRaw, tool, ok)
 }
 
 type toolExecutionResult struct {
@@ -247,7 +269,7 @@ func sendToolExecEnd(send corestream.Sender, event core.Event) {
 // executeSingleToolCall is the historical message adapter used by focused
 // tests and non-batch callers.
 func (e *Engine) executeSingleToolCall(ctx context.Context, call core.ToolCall, send corestream.Sender, debug bool, debugRaw bool) ([]core.Message, error) {
-	outcome := e.executeSingleToolCallOutcome(ctx, call, send, debug, debugRaw)
+	outcome := e.executeSingleToolCallOutcomeSafe(ctx, call, send, debug, debugRaw)
 	return []core.Message{outcome.message()}, nil
 }
 
@@ -263,13 +285,9 @@ func scriptToolErrorOutput(ctx context.Context, name, text string) string {
 	return ""
 }
 
-// executeSingleToolCallOutcome executes a single tool call and retains its
+// executeBoundToolCall executes a single tool call and retains its
 // structured output for both transcript and bridge result adapters.
-func (e *Engine) executeSingleToolCallOutcome(ctx context.Context, call core.ToolCall, send corestream.Sender, debug bool, debugRaw bool) toolCallOutcome {
-	tool, ok := e.tools.Get(call.Name)
-	if override, _ := ctx.Value(nestedToolOverrideKey{}).(core.Tool); override != nil {
-		tool, ok = override, true
-	}
+func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, send corestream.Sender, debug bool, debugRaw bool, tool core.Tool, ok bool) toolCallOutcome {
 	if !ok && nestedExecution(ctx) {
 		return toolCallOutcome{call: call, err: fmt.Errorf("nested tool not registered: %s", call.Name)}
 	}

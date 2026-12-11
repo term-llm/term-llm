@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/config"
@@ -14,15 +15,17 @@ func LocalDiscoveryModels(cfg *config.Config, provider string) []core.ModelInfo 
 		return appendDiscoveryIDs(nil, geminiDiscoveryIDs(cfg, provider, pc))
 	}
 	var models []core.ModelInfo
-	cached, _, delegated := DelegatedModelCatalog(cfg, provider)
+	cached, scoped := scopedDiscoveryCatalog(cfg, provider)
 	models = append(models, cached...)
 	if cfg != nil {
 		pc := cfg.Providers[provider]
 		models = appendDiscoveryIDs(models, pc.Models)
 		models = appendDiscoveryIDs(models, []string{pc.Model})
 	}
-	if !delegated {
+	if !scoped {
 		models = appendDiscoveryIDs(models, ResolveProviderModelIDs(provider))
+	} else if len(cached) == 0 && len(pc.Models) == 0 {
+		models = append(models, curatedScopedDiscoveryFacts(cfg, provider)...)
 	}
 	return models
 }
@@ -39,6 +42,11 @@ func appendDiscoveryIDs(models []core.ModelInfo, ids []string) []core.ModelInfo 
 // DiscoveryModelCatalog normalizes model facts for pickers that show efforts separately.
 func DiscoveryModelCatalog(cfg *config.Config, provider string, raw []core.ModelInfo) []core.ModelInfo {
 	models := ProviderModelsForDiscovery(cfg, provider, raw)
+	_, scoped := scopedDiscoveryCatalog(cfg, provider)
+	var curated []core.ModelInfo
+	if scoped {
+		curated = curatedScopedDiscoveryFacts(cfg, provider)
+	}
 	split := discoveryEffortSplitter(cfg, provider)
 	byID := make(map[string]core.ModelInfo, len(models))
 	ids := make([]string, 0, len(models))
@@ -65,7 +73,7 @@ func DiscoveryModelCatalog(cfg *config.Config, provider string, raw []core.Model
 	ordered := make([]core.ModelInfo, 0, len(kept))
 	for _, id := range SortModelIDsByPopularity(provider, defaultModel, kept) {
 		if model, ok := byID[id]; ok {
-			ordered = append(ordered, discoveryModelFacts(cfg, provider, model, check, split))
+			ordered = append(ordered, discoveryModelFacts(cfg, provider, model, check, split, scoped, curated))
 		}
 	}
 	return ordered
@@ -81,7 +89,7 @@ func discoveryModelBase(cfg *config.Config, provider, id string, split func(stri
 	return id
 }
 
-func discoveryModelFacts(cfg *config.Config, provider string, model core.ModelInfo, check func(string) error, split func(string) (string, string)) core.ModelInfo {
+func discoveryModelFacts(cfg *config.Config, provider string, model core.ModelInfo, check func(string) error, split func(string) (string, string), scoped bool, curated []core.ModelInfo) core.ModelInfo {
 	if entry, ok := config.ModelConfigForProviderModel(cfg, provider, model.ID); ok {
 		if len(model.ReasoningEfforts) == 0 {
 			model.ReasoningEfforts = entry.ReasoningEfforts
@@ -90,8 +98,12 @@ func discoveryModelFacts(cfg *config.Config, provider string, model core.ModelIn
 			model.DefaultReasoningEffort = entry.DefaultReasoningEffort
 		}
 	}
-	if len(model.ReasoningEfforts) == 0 && !usesScopedClaudeModelCatalog(cfg, provider) {
-		model.ReasoningEfforts = ReasoningEffortsForProviderModel(provider, model.ID)
+	if len(model.ReasoningEfforts) == 0 {
+		if i := slices.IndexFunc(curated, func(info core.ModelInfo) bool { return info.ID == model.ID }); i >= 0 {
+			model.ReasoningEfforts = curated[i].ReasoningEfforts
+		} else if !scoped {
+			model.ReasoningEfforts = ReasoningEffortsForProviderModel(provider, model.ID)
+		}
 	}
 	model.DefaultReasoningEffort = strings.TrimSpace(model.DefaultReasoningEffort)
 	if providerModelsRestricted(cfg, provider) {

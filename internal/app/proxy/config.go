@@ -4,21 +4,17 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
 	"slices"
-	"sort"
-	"strconv"
 	"strings"
 
+	"github.com/term-llm/term-llm/internal/app/proxy/forwardhttp"
 	"github.com/term-llm/term-llm/internal/app/proxy/grantscope"
 	"github.com/term-llm/term-llm/internal/fileprivacy"
 	"github.com/term-llm/term-llm/internal/proxyprofile"
-	"golang.org/x/net/http/httpguts"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,11 +26,7 @@ type Auth struct {
 	Header string `json:"header" yaml:"header"`
 	Prefix string `json:"prefix" yaml:"prefix,omitempty"`
 }
-type HeaderRule struct {
-	Secret string  `json:"secret,omitempty" yaml:"secret,omitempty"`
-	Prefix string  `json:"prefix,omitempty" yaml:"prefix,omitempty"`
-	Value  *string `json:"value,omitempty" yaml:"value,omitempty"`
-}
+type HeaderRule = forwardhttp.HeaderRule
 
 // RouteRule maps a canonical subpath of the parent mount to one fixed upstream.
 // Caller authentication and allow policies apply only to the selected rule.
@@ -47,23 +39,26 @@ type RouteRule struct {
 }
 
 type Route struct {
-	Rules           []RouteRule           `json:"rules,omitempty" yaml:"rules,omitempty"`
-	Billing         string                `json:"billing,omitempty" yaml:"billing,omitempty"`
-	Account         string                `json:"account,omitempty" yaml:"account,omitempty"`
-	WebSocket       bool                  `json:"websocket,omitempty" yaml:"websocket,omitempty"`
-	Allow           []string              `json:"allow,omitempty" yaml:"allow,omitempty"`
-	Redirects       string                `json:"redirects,omitempty" yaml:"redirects,omitempty"`
-	Usage           string                `json:"usage,omitempty" yaml:"usage,omitempty"`
-	Name            string                `json:"name" yaml:"name"`
-	Provider        string                `json:"provider" yaml:"provider"`
-	Profile         string                `json:"profile,omitempty" yaml:"profile,omitempty"`
-	LocalPrefix     string                `json:"local_prefix" yaml:"local_prefix"`
-	Upstream        string                `json:"upstream" yaml:"upstream"`
-	Enabled         bool                  `json:"enabled" yaml:"enabled"`
-	AllowHTTP       bool                  `json:"allow_insecure_http" yaml:"allow_insecure_http,omitempty"`
-	CallerAuth      Auth                  `json:"caller_auth" yaml:"caller_auth"`
-	SetHeaders      map[string]HeaderRule `json:"set_headers" yaml:"set_headers"`
-	RequestIDHeader string                `json:"request_id_header,omitempty" yaml:"request_id_header,omitempty"`
+	ClientValues       []string `json:"client_values,omitempty" yaml:"client_values,omitempty"`
+	RateLimitPerMinute *int     `json:"rate_limit_per_minute,omitempty" yaml:"rate_limit_per_minute,omitempty"`
+	relay              bool
+	Rules              []RouteRule           `json:"rules,omitempty" yaml:"rules,omitempty"`
+	Billing            string                `json:"billing,omitempty" yaml:"billing,omitempty"`
+	Account            string                `json:"account,omitempty" yaml:"account,omitempty"`
+	WebSocket          bool                  `json:"websocket,omitempty" yaml:"websocket,omitempty"`
+	Allow              []string              `json:"allow,omitempty" yaml:"allow,omitempty"`
+	Redirects          string                `json:"redirects,omitempty" yaml:"redirects,omitempty"`
+	Usage              string                `json:"usage,omitempty" yaml:"usage,omitempty"`
+	Name               string                `json:"name" yaml:"name"`
+	Provider           string                `json:"provider" yaml:"provider"`
+	Profile            string                `json:"profile,omitempty" yaml:"profile,omitempty"`
+	LocalPrefix        string                `json:"local_prefix" yaml:"local_prefix"`
+	Upstream           string                `json:"upstream" yaml:"upstream"`
+	Enabled            bool                  `json:"enabled" yaml:"enabled"`
+	AllowHTTP          bool                  `json:"allow_insecure_http" yaml:"allow_insecure_http,omitempty"`
+	CallerAuth         Auth                  `json:"caller_auth" yaml:"caller_auth"`
+	SetHeaders         map[string]HeaderRule `json:"set_headers" yaml:"set_headers"`
+	RequestIDHeader    string                `json:"request_id_header,omitempty" yaml:"request_id_header,omitempty"`
 }
 type Provider struct {
 	Label  string                             `json:"label" yaml:"label"`
@@ -103,41 +98,8 @@ type snapshot struct {
 }
 
 // Origin normalizes an HTTP(S) upstream origin, including the effective port.
-func Origin(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return "", fmt.Errorf("upstream must be an HTTP(S) URL without userinfo, query or fragment")
-	}
-	port := u.Port()
-	if port == "" {
-		if u.Scheme == "https" {
-			port = "443"
-		} else {
-			port = "80"
-		}
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
-		return "", fmt.Errorf("upstream port must be between 1 and 65535")
-	}
-	host := u.Hostname()
-	if ip, err := netip.ParseAddr(host); err == nil {
-		// Canonicalize IP spelling without lowercasing case-sensitive IPv6 zones.
-		host = ip.String()
-	} else {
-		host = strings.ToLower(host)
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: net.JoinHostPort(host, strconv.Itoa(n))}).String(), nil
-}
+func Origin(raw string) (string, error) { return forwardhttp.Origin(raw) }
 
-func forbiddenHeader(name string) bool {
-	switch strings.ToLower(name) {
-	case "host", "connection", "proxy-connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "content-length", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "x-original-url", "x-rewrite-url", "cookie":
-		return true
-	}
-	return strings.HasPrefix(strings.ToLower(name), "x-term-llm-proxy-")
-}
-func validHeader(h string) bool { return httpguts.ValidHeaderFieldName(h) && !forbiddenHeader(h) }
 func decodeConfig(data []byte) (Config, error) {
 	var c Config
 	if len(data) > maxConfig {
@@ -276,9 +238,15 @@ func compileWithDiscovery(c Config, revision int64, secrets map[string]material,
 		if err := validatePrefix(*r, s.routes); err != nil {
 			return nil, err
 		}
+		r.relay = c.Providers[r.Provider].Family == relayFamily
 		ar, err := compileRoute(r, secrets, &discovery)
 		if err != nil {
 			return nil, fmt.Errorf("route %s: %w", r.Name, err)
+		}
+		client := c.Providers[r.Provider].Client // static provider headers; route substitutions win
+		ar.headers = client.MergeUpstreamHeaders(ar.headers)
+		for i := range ar.rules {
+			ar.rules[i].headers = client.MergeUpstreamHeaders(ar.rules[i].headers)
 		}
 		s.routes = append(s.routes, ar)
 	}
@@ -304,46 +272,10 @@ func validatePrefix(r Route, routes []activeRoute) error {
 }
 
 func compileHeaders(r Route, secrets map[string]material) (http.Header, error) {
-	if len(r.SetHeaders) > 32 {
-		return nil, fmt.Errorf("at most 32 header substitutions")
-	}
-	headers := make(http.Header)
-	keys := make([]string, 0, len(r.SetHeaders))
-	for key := range r.SetHeaders {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		rule := r.SetHeaders[key]
-		if rule.Secret != "" && !slug.MatchString(rule.Secret) {
-			return nil, fmt.Errorf("substitution secret reference must be a name of at most 64 letters, numbers, - or _")
-		}
-		if !validHeader(key) || headers.Values(key) != nil || (rule.Secret == "") == (rule.Value == nil) {
-			return nil, fmt.Errorf("header rules need unique valid names and either secret or value")
-		}
-		value := ""
-		if rule.Value != nil {
-			if rule.Prefix != "" {
-				return nil, fmt.Errorf("literal headers cannot have a prefix")
-			}
-			value = *rule.Value
-		} else {
-			v, ok := secrets[rule.Secret]
-			if !ok {
-				if r.Enabled {
-					return nil, fmt.Errorf("header substitution references an unavailable secret; store it first or disable the route")
-				}
-			} else {
-				value = v.Value
-			}
-			value = rule.Prefix + value
-		}
-		if !httpguts.ValidHeaderFieldValue(value) || len(value) > 16<<10 {
-			return nil, fmt.Errorf("invalid substitution header value")
-		}
-		headers.Set(key, value)
-	}
-	return headers, nil
+	return forwardhttp.CompileHeaders(r.SetHeaders, r.Enabled, slug.MatchString, func(name string) (string, bool) {
+		m, ok := secrets[name]
+		return m.Value, ok
+	})
 }
 
 func routeAuthority(r Route, origin string, u *url.URL) string {
@@ -354,6 +286,12 @@ func routeScope(r Route) grantscope.Scope {
 	scope := grantscope.Scope{Account: r.Account, WebSocket: r.WebSocket, Allow: r.Allow, Rules: make([]grantscope.HeaderRule, 0, len(r.SetHeaders))}
 	for key, v := range r.SetHeaders {
 		scope.Rules = append(scope.Rules, grantscope.HeaderRule{Header: strings.ToLower(key), Secret: v.Secret, Prefix: v.Prefix, Value: v.Value})
+	}
+	if r.relay {
+		scope.CallerAuthHeader = strings.ToLower(r.CallerAuth.Header)
+		scope.CallerAuthPrefix = r.CallerAuth.Prefix
+		scope.Redirects = r.Redirects
+		scope.ClientValues = grantscope.HeaderNames(r.ClientValues)
 	}
 	return scope
 }

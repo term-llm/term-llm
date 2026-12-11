@@ -459,6 +459,26 @@ func (r *SpawnAgentRunner) runAgentInternal(ctx context.Context, agentName strin
 	}, err
 }
 
+// childRunAgent applies a child request's completion overrides. A host output
+// tool replaces the agent's own and must be enforceable before admission.
+func childRunAgent(agent *agents.Agent, request runpkg.ChildRunRequest) (*agents.Agent, error) {
+	if !request.SkipOnComplete && request.OutputTool == nil {
+		return agent, nil
+	}
+	agentCopy := *agent
+	if request.SkipOnComplete {
+		agentCopy.OnComplete = ""
+		agentCopy.Output = ""
+	}
+	if output := request.OutputTool; output != nil {
+		agentCopy.OutputTool = agents.OutputToolConfig{Name: output.Name, Param: output.Param, Description: output.Description, Schema: output.Schema}
+		if err := agentCopy.OutputTool.Validate(); err != nil {
+			return nil, fmt.Errorf("invalid host output tool %q: %w", output.Name, err)
+		}
+	}
+	return &agentCopy, nil
+}
+
 func (r *SpawnAgentRunner) runChildInternal(ctx context.Context, request runpkg.ChildRunRequest, callback runpkg.ChildRunEventCallback) (runpkg.ChildRunResult, error) {
 	startedAt := time.Now()
 	emptyResult := runpkg.ChildRunResult{RunID: request.RunID, StartedAt: startedAt}
@@ -475,16 +495,8 @@ func (r *SpawnAgentRunner) runChildInternal(ctx context.Context, request runpkg.
 	if err != nil {
 		return emptyResult, &tools.AgentRunAdmissionError{Err: err}
 	}
-	if request.SkipOnComplete || request.OutputTool != nil {
-		agentCopy := *agent
-		if request.SkipOnComplete {
-			agentCopy.OnComplete = ""
-			agentCopy.Output = ""
-		}
-		if output := request.OutputTool; output != nil {
-			agentCopy.OutputTool = agents.OutputToolConfig{Name: output.Name, Param: output.Param, Description: output.Description, Schema: output.Schema}
-		}
-		agent = &agentCopy
+	if agent, err = childRunAgent(agent, request); err != nil {
+		return emptyResult, &tools.AgentRunAdmissionError{Err: err}
 	}
 	if strings.TrimSpace(request.ModelOverride) != "" {
 		agentCopy := *agent

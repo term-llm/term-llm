@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/awsauth"
+	"github.com/term-llm/term-llm/internal/oauth"
 )
 
 const maxAccountSigningBody = 16 << 20
@@ -93,7 +94,7 @@ func (t *accountTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 			req.Header.Set("X-XAI-Token-Auth", "xai-grok-cli")
 		}
 		if a.Kind == "copilot" {
-			setCopilotHeaders(req.Header)
+			oauth.SetCopilotAPIHeaders(req.Header)
 			req.Header.Set("Copilot-Integration-Id", "vscode-chat")
 			req.Header.Set("Openai-Intent", "conversation-panel")
 		}

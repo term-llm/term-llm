@@ -3,10 +3,10 @@ package proxy
 import (
 	"fmt"
 	"net/http"
-	"path"
 	"sort"
 	"strings"
 
+	"github.com/term-llm/term-llm/internal/app/proxy/pathpolicy"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -43,54 +43,15 @@ func validatePolicy(r *Route) error {
 	return nil
 }
 
-func validAllowPath(p string) bool {
-	if exact, ok := strings.CutPrefix(p, "="); ok {
-		p = exact
-	} else if strings.HasSuffix(p, "/*") {
-		p = strings.TrimSuffix(p, "*")
-	}
-	return !strings.ContainsRune(p, '*') && canonicalPolicyPath(p)
-}
+// Path checks live in pathpolicy; these names keep proxy call sites short.
+var (
+	safePath            = pathpolicy.Safe
+	validAllowPath      = pathpolicy.ValidAllowPath
+	canonicalPolicyPath = pathpolicy.Canonical
+	allowEntryMatches   = pathpolicy.EntryMatches
+)
 
-func canonicalPolicyPath(p string) bool {
-	return safePath(p) && !strings.ContainsAny(p, "%?# ") && (path.Clean(p) == p || p != "/" && path.Clean(p)+"/" == p)
-}
-
-// Policy paths are relative to the upstream base, not the local mount. Exact
-// and plain entries require canonical paths; a catch-all permits a safe opaque tail.
-func policyAllows(r Route, method, p string) bool {
-	if len(r.Allow) == 0 {
-		return true
-	}
-	plainMatch := false
-	for _, entry := range r.Allow {
-		if !allowEntryMatches(entry, method, p) {
-			continue
-		}
-		if strings.HasSuffix(entry, "/*") {
-			return safePath(p)
-		}
-		plainMatch = true
-	}
-	return plainMatch && canonicalPolicyPath(p)
-}
-
-// Match literally against the escaped path. The slash before a terminal * is
-// part of the prefix, unlike plain entries which have no segment boundary.
-// Callers enforce canonical/safe path checks or Bedrock's fixed model shape.
-func allowEntryMatches(entry, method, path string) bool {
-	m, prefix, ok := strings.Cut(entry, " ")
-	if !ok || m != method {
-		return false
-	}
-	if exact, ok := strings.CutPrefix(prefix, "="); ok {
-		return path == exact
-	}
-	if strings.HasSuffix(prefix, "/*") {
-		prefix = strings.TrimSuffix(prefix, "*")
-	}
-	return strings.HasPrefix(path, prefix)
-}
+func policyAllows(r Route, method, p string) bool { return pathpolicy.Allows(r.Allow, method, p) }
 
 // ResponseBodyTap is an optional response-only observer seam. It must preserve
 // bytes/backpressure and leave resp.Body with the same Close ownership. For 101 it

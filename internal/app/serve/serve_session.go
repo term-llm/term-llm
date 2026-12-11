@@ -224,6 +224,18 @@ func (m *serveSessionManager) makeRoomForNewSessionLocked() (*serveRuntime, erro
 	return nil, nil
 }
 
+// HasActiveRun reports whether session id currently has a cached runtime with
+// an active main run in this server process.
+func (m *serveSessionManager) HasActiveRun(id string) bool {
+	if m == nil || id == "" {
+		return false
+	}
+	m.mu.Lock()
+	rt := m.sessions[id]
+	m.mu.Unlock()
+	return rt != nil && rt.hasActiveRun()
+}
+
 // Get returns an existing session runtime without creating one.
 // Returns (nil, false) if the session does not exist.
 func (m *serveSessionManager) Get(id string) (*serveRuntime, bool) {
@@ -256,6 +268,9 @@ func (m *serveSessionManager) attachBorrowedRuntime(id string, rt *serveRuntime)
 		m.borrowed = make(map[string]*serveRuntime)
 	}
 	rt.Touch()
+	if rt.sessionRunActive == nil {
+		rt.sessionRunActive = m.HasActiveRun
+	}
 	m.sessions[id] = rt
 	m.borrowed[id] = rt
 	m.reserved.Store(id, struct{}{})
@@ -328,6 +343,9 @@ func (m *serveSessionManager) GetOrCreate(ctx context.Context, id string) (*serv
 			duplicate = rt
 		} else {
 			rt.Touch()
+			if rt.sessionRunActive == nil {
+				rt.sessionRunActive = m.HasActiveRun
+			}
 			evicted, inflight.err = m.makeRoomForNewSessionLocked()
 			if inflight.err == nil {
 				m.sessions[id] = rt

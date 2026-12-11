@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ func TestEveryProxyProviderConstructsOrNamesItsExplicitGate(t *testing.T) {
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/_proxy/client/v2/providers" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"revision":1,"providers":[]}`))
+			_, _ = w.Write([]byte(`{"revision":1,"providers":[{"id":"agy-bin","family":"inference","routes":[{"name":"shared-agy","profile":"agy-bin","local_prefix":"/shared-agy/"}]}]}`))
 			return
 		}
 		http.NotFound(w, r)
@@ -43,7 +44,7 @@ func TestEveryProxyProviderConstructsOrNamesItsExplicitGate(t *testing.T) {
 	for _, spec := range config.BuiltinProviders() {
 		providers[spec.Name] = map[string]any{"api_key": "$(exit 99)", "headers": map[string]string{"Authorization": "$(exit 98)"}}
 	}
-	data, err := json.Marshal(map[string]any{"provider_discovery": "config", "proxy": map[string]any{"url": proxySrv.URL, "token": strings.Repeat("p", 40)}, "providers": providers})
+	data, err := json.Marshal(map[string]any{"provider_discovery": "config", "proxy": map[string]any{"url": proxySrv.URL, "token": "sk-tlp-" + strings.Repeat("a", 64)}, "providers": providers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +66,12 @@ func TestEveryProxyProviderConstructsOrNamesItsExplicitGate(t *testing.T) {
 				t.Fatal("missing explicit proxy decision")
 			}
 			provider, err := NewProviderByNameNoRetry(cfg, spec.Name, "")
+			if spec.Type == config.ProviderTypeAgyBin && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+				if err == nil || !strings.Contains(err.Error(), "no direct fallback") {
+					t.Fatalf("missing platform gate for delegated ACP: %v", err)
+				}
+				return
+			}
 			if profile.Gate != "" {
 				if err == nil || !strings.Contains(err.Error(), "credentiallessly through the proxy") {
 					t.Fatalf("missing named fail-closed gate: %v", err)

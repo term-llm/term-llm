@@ -12,6 +12,7 @@ export const providerFamilies: [ProxyProviderFamily, string][] = [
   ['search', 'Search'],
   ['media', 'Media'],
   ['embeddings', 'Embeddings'],
+  ['relay', 'Relay'],
 ];
 
 export interface ProviderGroup extends Omit<ProxyProvider, 'routes'> {

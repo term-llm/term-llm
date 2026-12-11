@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 const (
@@ -32,6 +34,7 @@ type sidebandConfig struct {
 	CallID         string
 	SessionID      string
 	Auth           AuthFunc
+	Headers        map[string]string
 	Dialer         *websocket.Dialer
 	InitialBackoff time.Duration // zero uses sidebandInitialBackoff
 }
@@ -169,6 +172,9 @@ func (s *sideband) dial(ctx context.Context, endpoint string, refresh bool) (*we
 	}
 	header := http.Header{}
 	auth.apply(header, s.cfg.SessionID)
+	if _, delegated := proxyclient.Lookup(endpoint); !delegated {
+		providerhttp.ApplyHeaders(header, s.cfg.Headers)
+	}
 	dialer := s.cfg.Dialer
 	if dialer == nil {
 		dialer = websocket.DefaultDialer

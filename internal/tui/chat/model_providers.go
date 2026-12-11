@@ -13,11 +13,11 @@ type ProviderInfo = llm.ProviderInfo
 
 // providerHasLocalCredentials detects local login state for built-ins; tests
 // replace it to avoid depending on the developer's machine.
-var providerHasLocalCredentials = llm.DefaultProviderCredentials.Has
+var providerHasLocalCredentials func(string) bool
 
 // GetAvailableProviders returns the same configured providers as the web picker.
 func GetAvailableProviders(cfg *config.Config) []ProviderInfo {
-	return llm.AvailableProviders(cfg, providerHasLocalCredentials)
+	return llm.AvailableProviders(cfg, llm.LocalCredentialsCheck(cfg, providerHasLocalCredentials))
 }
 
 func cachedOAuthPickerModels(cfg *config.Config, provider string) ([]core.ModelInfo, bool, error) {

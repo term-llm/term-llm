@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/credentials"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 )
 
 func TestPaidImageDeadlinesAcrossProviders(t *testing.T) {
@@ -24,7 +25,7 @@ func TestPaidImageDeadlinesAcrossProviders(t *testing.T) {
 					case "openai":
 						provider = NewOpenAIProvider("test-only", "gpt-image-2")
 					case "openai-compatible":
-						provider = &OpenAICompatibleProvider{name: "local", endpoint: "https://fixture.invalid/images/generations", model: "synthetic"}
+						provider = &OpenAICompatibleProvider{name: "local", endpoint: providerhttp.Endpoint{BaseURL: "https://fixture.invalid"}, model: "synthetic"}
 					case "chatgpt":
 						provider = &ChatGPTProvider{creds: &credentials.ChatGPTCredentials{AccessToken: "test-only"}, client: chatGPTImageHTTPClient, model: "synthetic", generateEndpoint: "https://fixture.invalid/images/generations", editEndpoint: "https://fixture.invalid/images/edits"}
 					case "gemini":

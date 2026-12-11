@@ -8,9 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"time"
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/credentials"
@@ -18,7 +16,7 @@ import (
 	"github.com/term-llm/term-llm/internal/oauth"
 )
 
-func inspectProvider(ctx context.Context, cfg *config.Config, id string) providerStatus {
+func inspectProvider(_ context.Context, cfg *config.Config, id string) providerStatus {
 	p := providerStatus{ID: id}
 	if cfg != nil {
 		p.Enabled = cfg.ProviderConfiguredVia(id, nil) != ""
@@ -39,7 +37,7 @@ func inspectProvider(ctx context.Context, cfg *config.Config, id string) provide
 	}
 	switch id {
 	case "claude-bin", "agy-bin":
-		p.State, p.Executable, p.Reason = inspectExecutable(ctx, id)
+		p.State, p.Executable, p.Reason = inspectExecutable(id)
 	case "chatgpt", "grok":
 		p.State, p.Reason = inspectOAuth(cfg, id)
 	}
@@ -58,10 +56,10 @@ func proxyManaged(cfg *config.Config, id string) bool {
 }
 
 func eligible(p providerStatus) bool {
-	return p.State == "credentials_found" || p.ID == "claude-bin" && p.State == "installed"
+	return p.State == "credentials_found" || (p.ID == "claude-bin" || p.ID == "agy-bin") && p.State == "installed"
 }
 
-func inspectExecutable(ctx context.Context, id string) (state, executable, reason string) {
+func inspectExecutable(id string) (state, executable, reason string) {
 	name := "claude"
 	if id == "agy-bin" {
 		name = "agy"
@@ -70,13 +68,8 @@ func inspectExecutable(ctx context.Context, id string) (state, executable, reaso
 	if executable == "" {
 		return "missing", "", "Executable not found."
 	}
-	if id == "claude-bin" {
-		return "installed", executable, "Sign-in was not verified."
-	}
-	if agyCredentialsFound(ctx) {
-		return "credentials_found", executable, "Local sign-in credentials found."
-	}
-	return "needs_sign_in", executable, "Sign in using the Antigravity CLI."
+	// These CLIs own their logins. Do not inspect personal tokens or the Keychain.
+	return "installed", executable, "Sign-in was not verified."
 }
 
 func lookupExecutable(name string) string {
@@ -91,29 +84,6 @@ func lookupExecutable(name string) string {
 		}
 	}
 	return ""
-}
-
-func agyCredentialsFound(ctx context.Context) bool {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false
-	}
-	path := filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
-	if file, err := openRegular(path); err == nil {
-		info, statErr := file.Stat()
-		file.Close()
-		if statErr == nil && info.Size() > 0 {
-			return true
-		}
-	}
-	if runtime.GOOS != "darwin" {
-		return false
-	}
-	// Same local keychain query as the AGY provider, with a fixed system path,
-	// without reading the secret or running an executable from PATH.
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", "gemini", "-a", "antigravity").Run() == nil
 }
 
 func inspectOAuth(cfg *config.Config, id string) (state, reason string) {

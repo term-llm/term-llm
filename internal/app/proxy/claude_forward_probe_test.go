@@ -212,7 +212,7 @@ func TestClaudeForwardProbeRequiresCurrentScopedCallerAndGrant(t *testing.T) {
 				_, principal, err := f.service.claudeForwardRouteLocked("claude", f.token)
 				if err == nil {
 					if kind == "grant" {
-						err = f.service.store.updateGrants(principal.ID, nil, f.service.snap)
+						err = f.service.store.updateGrants(principal.ID, nil, f.service.snap, nil)
 					} else {
 						err = f.service.store.revokeCaller(context.Background(), principal.ID)
 					}

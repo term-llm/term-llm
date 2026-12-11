@@ -32,7 +32,7 @@
     },
     {
       "path": "internal/config/config.go",
-      "lines": 2920
+      "lines": 2219
     },
     {
       "path": "internal/filetrack/store.go",

@@ -69,6 +69,7 @@ type Spec struct {
 	CredentialLabel         string
 	Wizard                  WizardSpec
 	ModelListing            ModelListing
+	HeaderPolicy            HeaderPolicy
 	ModelListTimeoutSeconds int
 	// FixedToolBridge marks CLI-backed providers whose tool set is fixed by an
 	// external bridge (tool discovery cannot add or remove tools).
@@ -95,6 +96,14 @@ type Spec struct {
 	// derived from ModelListing (anything but ModelListingCurated or empty).
 	ListModels bool
 }
+
+// HeaderPolicy records whether term-llm owns a provider's HTTP transport.
+type HeaderPolicy string
+
+const (
+	HeaderPolicyHTTP     HeaderPolicy = "http"
+	HeaderPolicyExternal HeaderPolicy = "external"
+)
 
 // ModelListing selects the model-lister implementation in cmd; curated means
 // the provider has a local catalog and cannot list models upstream.
@@ -251,7 +260,7 @@ func ByType(t Type) (Spec, bool) {
 // Types returns every supported provider type, including generic custom endpoints.
 func Types() []Spec { out := All(); return append(out, customSpec) }
 
-var customSpec = Spec{Name: "openai_compatible", Type: TypeOpenAICompat, ModelListing: ModelListingCompatible, Credential: CredentialNone}
+var customSpec = Spec{Name: "openai_compatible", Type: TypeOpenAICompat, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingCompatible, Credential: CredentialNone}
 
 func init() {
 	for i := range specs {
@@ -264,127 +273,127 @@ func listsModels(l ModelListing) bool { return l != "" && l != ModelListingCurat
 
 var specs = []Spec{
 	{
-		Name: "anthropic", Type: TypeAnthropic, ModelListing: ModelListingAnthropic, Wizard: WizardSpec{Order: 4, Label: "Anthropic - API key", Hint: "set ANTHROPIC_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "anthropic", Type: TypeAnthropic, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAnthropic, Wizard: WizardSpec{Order: 4, Label: "Anthropic - API key", Hint: "set ANTHROPIC_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "claude-sonnet-4-6"}, {"fast_model", "claude-haiku-4-5"}},
 		Description: "Anthropic API (Claude models)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "ANTHROPIC_API_KEY",
 	},
 	{
-		Name: "openai", Type: TypeOpenAI, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 9, Label: "OpenAI - OPENAI_API_KEY", Hint: "set OPENAI_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "openai", Type: TypeOpenAI, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 9, Label: "OpenAI - OPENAI_API_KEY", Hint: "set OPENAI_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "gpt-6.1-sol"}, {"fast_model", "gpt-6-luna"}, {"use_websocket", false}},
 		Description: "OpenAI Responses API",
 		Credential:  CredentialAPIKey, APIKeyEnv: "OPENAI_API_KEY",
 	},
 	{
-		Name: "chatgpt", ModelListTimeoutSeconds: 30, CredentialLabel: "ChatGPT OAuth (interactive)", Type: TypeChatGPT, ModelListing: ModelListingChatGPT, Availability: AvailabilityChatGPT, Wizard: WizardSpec{Order: 2, Label: "ChatGPT (Codex) - ChatGPT OAuth", Hint: "run 'term-llm auth login chatgpt' to sign in", Bootstrap: true}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "chatgpt", ModelListTimeoutSeconds: 30, CredentialLabel: "ChatGPT OAuth (interactive)", Type: TypeChatGPT, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingChatGPT, Availability: AvailabilityChatGPT, Wizard: WizardSpec{Order: 2, Label: "ChatGPT (Codex) - ChatGPT OAuth", Hint: "run 'term-llm auth login chatgpt' to sign in", Bootstrap: true}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "gpt-6.1-sol-medium"}, {"fast_model", "gpt-6-luna"}, {"use_websocket", true}},
 		Description: "ChatGPT via native OAuth (ChatGPT Plus/Pro subscription)",
 		Credential:  CredentialOAuth, Setup: "run term-llm auth login chatgpt",
 	},
 	{
-		Name: "grok", ModelListTimeoutSeconds: 30, CredentialLabel: "Grok subscription OAuth (interactive)", Type: TypeGrok, ModelListing: ModelListingGrok, Availability: AvailabilityGrok, Wizard: WizardSpec{Order: 3, Label: "Grok Subscription - xAI OAuth", Hint: "run 'term-llm auth login grok' to sign in", Bootstrap: true}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "grok", ModelListTimeoutSeconds: 30, CredentialLabel: "Grok subscription OAuth (interactive)", Type: TypeGrok, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingGrok, Availability: AvailabilityGrok, Wizard: WizardSpec{Order: 3, Label: "Grok Subscription - xAI OAuth", Hint: "run 'term-llm auth login grok' to sign in", Bootstrap: true}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "grok-4.6"}, {"fast_model", "grok-4.6"}},
 		Description: "Grok subscription via native xAI device OAuth and Responses API",
 		Credential:  CredentialOAuth, Setup: "run term-llm auth login grok",
 	},
 	{
-		Name: "gemini", ModelListing: ModelListingAPIKey, Type: TypeGemini, Wizard: WizardSpec{Order: 10, Label: "Gemini - GEMINI_API_KEY", Hint: "set GEMINI_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "gemini", ModelListing: ModelListingAPIKey, Type: TypeGemini, HeaderPolicy: HeaderPolicyHTTP, Wizard: WizardSpec{Order: 10, Label: "Gemini - GEMINI_API_KEY", Hint: "set GEMINI_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "gemini-3-flash-preview"}, {"fast_model", "gemini-2.5-flash-lite"}},
 		Description: "Google Gemini API (consumer API key)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "GEMINI_API_KEY",
 	},
 	{
-		Name: "openrouter", Type: TypeOpenRouter, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 1, Label: "OpenRouter - free models (API key required)", Hint: "set OPENROUTER_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "openrouter", Type: TypeOpenRouter, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 1, Label: "OpenRouter - free models (API key required)", Hint: "set OPENROUTER_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "openrouter/free"}, {"fast_model", "openrouter/free"}, {"app_url", "https://github.com/term-llm/term-llm"}, {"app_title", "term-llm"}},
 		Description: "OpenRouter API (access to many providers)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "OPENROUTER_API_KEY",
 	},
 	{
-		Name: "xai", Type: TypeXAI, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 11, Label: "xAI - XAI_API_KEY", Hint: "set XAI_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "xai", Type: TypeXAI, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 11, Label: "xAI - XAI_API_KEY", Hint: "set XAI_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "grok-4-1-fast"}, {"fast_model", "grok-3-mini-fast"}},
 		Description: "xAI API (Grok models)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "XAI_API_KEY",
 	},
 	{
-		Name: "venice", Type: TypeVenice, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 12, Label: "Venice - VENICE_API_KEY", Hint: "set VENICE_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "venice", Type: TypeVenice, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 12, Label: "Venice - VENICE_API_KEY", Hint: "set VENICE_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "venice-uncensored"}, {"fast_model", "llama-3.2-3b"}},
 		Description: "Venice AI (private, uncensored inference — OpenAI-compatible)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "VENICE_API_KEY",
 	},
 	{
-		Name: "nearai", Type: TypeNearAI, ModelListing: ModelListingNearAI, Wizard: WizardSpec{Order: 13, Label: "NEAR AI Cloud - NEARAI_API_KEY", Hint: "set NEARAI_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "nearai", Type: TypeNearAI, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingNearAI, Wizard: WizardSpec{Order: 13, Label: "NEAR AI Cloud - NEARAI_API_KEY", Hint: "set NEARAI_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "zai-org/GLM-5.1-FP8"}, {"fast_model", "Qwen/Qwen3.6-35B-A3B-FP8"}},
 		Description: "NEAR AI Cloud (TEE-backed private inference — OpenAI-compatible)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "NEARAI_API_KEY",
 	},
 	{
-		Name: "sambanova", Type: TypeSambaNova, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 14, Label: "SambaNova - SAMBANOVA_API_KEY", Hint: "set SAMBANOVA_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "sambanova", Type: TypeSambaNova, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 14, Label: "SambaNova - SAMBANOVA_API_KEY", Hint: "set SAMBANOVA_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "gpt-oss-120b"}, {"fast_model", "Meta-Llama-3.3-70B-Instruct"}},
 		Description: "SambaNova Cloud (RDU-hosted inference — OpenAI-compatible)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "SAMBANOVA_API_KEY",
 	},
 	{
-		Name: "obscurify", Type: TypeObscurify, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 17, Label: "Obscurify.ai - OBSCURIFY_API_KEY", Hint: "set OBSCURIFY_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "obscurify", Type: TypeObscurify, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 17, Label: "Obscurify.ai - OBSCURIFY_API_KEY", Hint: "set OBSCURIFY_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "z-ai/glm-5.3"}, {"fast_model", "deepseek/deepseek-v4-flash"}},
 		Description: "Obscurify.ai (privacy-focused, no-email accounts — OpenAI-compatible)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "OBSCURIFY_API_KEY",
 	},
 	{
-		Name: "trustedrouter", Type: TypeTrustedRouter, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 19, Label: "TrustedRouter - TRUSTEDROUTER_API_KEY", Hint: "set TRUSTEDROUTER_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "trustedrouter", Type: TypeTrustedRouter, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 19, Label: "TrustedRouter - TRUSTEDROUTER_API_KEY", Hint: "set TRUSTEDROUTER_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "trustedrouter/auto"}, {"fast_model", "trustedrouter/fast"}},
 		Description: "TrustedRouter (OpenAI-compatible multi-model gateway)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "TRUSTEDROUTER_API_KEY",
 	},
 	{
-		Name: "zen", Type: TypeZen, ModelListing: ModelListingZen, Wizard: WizardSpec{Order: 15, Label: "Zen - ZEN_API_KEY", Hint: "set ZEN_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "zen", Type: TypeZen, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingZen, Wizard: WizardSpec{Order: 15, Label: "Zen - ZEN_API_KEY", Hint: "set ZEN_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "deepseek-v4-flash"}, {"fast_model", "deepseek-v4-flash"}},
 		Description: "OpenCode Zen API (paid models)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "ZEN_API_KEY",
 	},
 	{
-		Name: "opencode-go", CacheOnly: true, Type: TypeOpenCodeGo, ModelListing: ModelListingOpenCodeGo, Wizard: WizardSpec{Order: 16, Label: "OpenCode Go - OPENCODE_API_KEY", Hint: "set OPENCODE_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Name: "opencode-go", CacheOnly: true, Type: TypeOpenCodeGo, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingOpenCodeGo, Wizard: WizardSpec{Order: 16, Label: "OpenCode Go - OPENCODE_API_KEY", Hint: "set OPENCODE_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
 		Defaults:    []DefaultField{{"model", "glm-5.2"}, {"fast_model", "deepseek-v4-flash"}},
 		Description: "OpenCode Go subscription (dynamic Chat Completions, Responses, Messages, and Gemini routing)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "OPENCODE_API_KEY",
 	},
 	{
-		Name: "copilot", CacheOnly: true, ModelListTimeoutSeconds: 360, CredentialLabel: "GitHub Copilot OAuth (interactive)", Aliases: []string{"github copilot"}, Type: TypeCopilot, ModelListing: ModelListingCopilot, Availability: AvailabilityCopilot,
+		Name: "copilot", CacheOnly: true, ModelListTimeoutSeconds: 360, CredentialLabel: "GitHub Copilot OAuth (interactive)", Aliases: []string{"github copilot"}, Type: TypeCopilot, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingCopilot, Availability: AvailabilityCopilot,
 		Defaults:    []DefaultField{{"model", "gpt-4.1"}, {"fast_model", "gpt-4.1"}},
 		Description: "GitHub Copilot API (chat via OAuth; usage via GITHUB_TOKEN/GH_TOKEN)",
 		Credential:  CredentialOAuth, Setup: "run term-llm auth login copilot",
 	},
 	{
-		Name: "claude-bin", ModelListing: ModelListingClaudeBin, ModelListTimeoutSeconds: 45, FixedToolBridge: true, CredentialLabel: "claude-bin CLI (no key needed)", Aliases: []string{"claude cli"}, Type: TypeClaudeBin, Availability: AvailabilityClaude, Wizard: WizardSpec{Order: 5, Label: "Claude Code CLI - local credentials", Hint: "install Claude Code CLI"},
+		Name: "claude-bin", ModelListing: ModelListingClaudeBin, ModelListTimeoutSeconds: 45, FixedToolBridge: true, CredentialLabel: "claude-bin CLI (no key needed)", Aliases: []string{"claude cli"}, Type: TypeClaudeBin, HeaderPolicy: HeaderPolicyExternal, Availability: AvailabilityClaude, Wizard: WizardSpec{Order: 5, Label: "Claude Code CLI - local credentials", Hint: "install Claude Code CLI"},
 		Defaults:    []DefaultField{{"model", "sonnet"}, {"fast_model", "haiku"}},
 		Description: "Local Claude Code credentials (claude-bin CLI)",
 		Credential:  CredentialNone, Setup: "install Claude Code (claude on PATH)",
 	},
 	{
-		Name: "grok-bin", FixedToolBridge: true, ModelListTimeoutSeconds: 45, CredentialLabel: "grok CLI login (no key needed)", Aliases: []string{"grok cli"}, Type: TypeGrokBin, ModelListing: ModelListingGrokBin, Availability: AvailabilityGrokBin, Wizard: WizardSpec{Order: 6, Label: "Grok Build CLI - grok.com OAuth", Hint: "install and log in with the Grok Build CLI"},
+		Name: "grok-bin", FixedToolBridge: true, ModelListTimeoutSeconds: 45, CredentialLabel: "grok CLI login (no key needed)", Aliases: []string{"grok cli"}, Type: TypeGrokBin, HeaderPolicy: HeaderPolicyExternal, ModelListing: ModelListingGrokBin, Availability: AvailabilityGrokBin, Wizard: WizardSpec{Order: 6, Label: "Grok Build CLI - grok.com OAuth", Hint: "install and log in with the Grok Build CLI"},
 		Defaults:    []DefaultField{{"model", "grok-4.6"}, {"fast_model", "grok-composer-2.5-fast"}},
 		Description: "Grok Build CLI via local grok.com OAuth login",
 		Credential:  CredentialOAuth, Setup: "install the Grok Build CLI and log in",
 	},
 	{
-		Name: "cursor-bin", FixedToolBridge: true, ModelListTimeoutSeconds: 45, CredentialLabel: "Cursor Agent login or CURSOR_API_KEY", Aliases: []string{"cursor cli"}, Type: TypeCursorBin, ModelListing: ModelListingCursorBin, Availability: AvailabilityCursorBin, Wizard: WizardSpec{Order: 7, Label: "Cursor Agent CLI - Cursor login", Hint: "install Cursor Agent and run 'cursor-agent login'"},
+		Name: "cursor-bin", FixedToolBridge: true, ModelListTimeoutSeconds: 45, CredentialLabel: "Cursor Agent login or CURSOR_API_KEY", Aliases: []string{"cursor cli"}, Type: TypeCursorBin, HeaderPolicy: HeaderPolicyExternal, ModelListing: ModelListingCursorBin, Availability: AvailabilityCursorBin, Wizard: WizardSpec{Order: 7, Label: "Cursor Agent CLI - Cursor login", Hint: "install Cursor Agent and run 'cursor-agent login'"},
 		Defaults:    []DefaultField{{"model", "auto-smart"}, {"fast_model", "composer-2.5"}},
 		Description: "Cursor Agent via local Cursor login or CURSOR_API_KEY",
 		Credential:  CredentialOAuth, APIKeyEnv: "CURSOR_API_KEY", Setup: "run cursor-agent login or set CURSOR_API_KEY",
 	},
 	{
-		Name: "agy-bin", FixedToolBridge: true, ModelListTimeoutSeconds: 45, CredentialLabel: "agy Antigravity login (no key needed)", Aliases: []string{"agy cli"}, Type: TypeAgyBin, ModelListing: ModelListingAgyBin, Availability: AvailabilityAgyBin, Wizard: WizardSpec{Order: 8, Label: "Antigravity agy CLI - Google subscription", Hint: "install agy and complete its Antigravity login"},
+		Name: "agy-bin", FixedToolBridge: true, ModelListTimeoutSeconds: 45, CredentialLabel: "agy Antigravity login (no key needed)", Aliases: []string{"agy cli"}, Type: TypeAgyBin, HeaderPolicy: HeaderPolicyExternal, ModelListing: ModelListingAgyBin, Availability: AvailabilityAgyBin, Wizard: WizardSpec{Order: 8, Label: "Antigravity agy CLI - Google subscription", Hint: "install agy; use term-llm agy-login for a personal profile"},
 		Defaults:    []DefaultField{{"model", "gemini-3.6-flash-high"}, {"fast_model", "gemini-3.6-flash-low"}},
 		Description: "Antigravity subscription through the local agy CLI",
-		Credential:  CredentialOAuth, Setup: "install agy and complete its login",
+		Credential:  CredentialOAuth, Setup: "install agy; use term-llm agy-login or a shared-login proxy",
 	},
 	{
-		Name: "vibe-bin", FixedToolBridge: true, ModelListTimeoutSeconds: 90, CredentialLabel: "Mistral Vibe CLI sign-in (no key needed)", Aliases: []string{"vibe cli", "mistral vibe"}, Type: TypeVibeBin, ModelListing: ModelListingVibeBin, Availability: AvailabilityVibeBin, Wizard: WizardSpec{Order: 18, Label: "Mistral Vibe CLI - Vibe subscription", Hint: "install Mistral Vibe and sign in with 'vibe'"},
+		Name: "vibe-bin", FixedToolBridge: true, ModelListTimeoutSeconds: 90, CredentialLabel: "Mistral Vibe CLI sign-in (no key needed)", Aliases: []string{"vibe cli", "mistral vibe"}, Type: TypeVibeBin, HeaderPolicy: HeaderPolicyExternal, ModelListing: ModelListingVibeBin, Availability: AvailabilityVibeBin, Wizard: WizardSpec{Order: 18, Label: "Mistral Vibe CLI - Vibe subscription", Hint: "install Mistral Vibe and sign in with 'vibe'"},
 		Defaults:    []DefaultField{{"model", "mistral-large-4-0"}, {"fast_model", "zai-glm-5-3-flash"}},
 		Description: "Mistral Vibe subscription through the local vibe-acp CLI",
 		Credential:  CredentialOAuth, Setup: "install Mistral Vibe and sign in with vibe",
 	},
 	{
-		Name: "ollama", Type: TypeOllama, ModelListing: ModelListingOllama,
+		Name: "ollama", Type: TypeOllama, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingOllama,
 		Defaults:    []DefaultField{{"model", "qwen2.5-coder:7b"}, {"fast_model", "qwen2.5-coder:7b"}, {"base_url", "http://127.0.0.1:11434"}},
 		Description: "Ollama local inference (native /api/chat, supports think/options.*)",
 		Credential:  CredentialNone, HostEnv: "OLLAMA_HOST", Setup: "set OLLAMA_HOST or add providers.ollama to config.yaml",
@@ -392,7 +401,7 @@ var specs = []Spec{
 	{
 		// vLLM has no default endpoint, so it needs a providers.vllm block; its
 		// optional VLLM_API_KEY resolves like any openai_compatible provider.
-		Name: "vllm", Type: TypeVLLM, ModelListing: ModelListingCompatible,
+		Name: "vllm", Type: TypeVLLM, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingCompatible,
 		Defaults:    []DefaultField{{"fast_model", "Qwen/Qwen3.5-122B-A10B"}},
 		Description: "vLLM OpenAI-compatible server with Qwen thinking controls",
 		Credential:  CredentialNone, Setup: "add providers.vllm (base_url) to config.yaml",
@@ -400,7 +409,7 @@ var specs = []Spec{
 	{
 		// Generic AWS variables (AWS_PROFILE, AWS_ACCESS_KEY_ID) are too common
 		// to prove Bedrock is set up, so it needs a providers.bedrock block.
-		Name: "bedrock", ModelListing: ModelListingCurated, Type: TypeBedrock,
+		Name: "bedrock", ModelListing: ModelListingCurated, Type: TypeBedrock, HeaderPolicy: HeaderPolicyHTTP,
 		Defaults:    []DefaultField{{"fast_model", "claude-haiku-4-5"}},
 		Description: "AWS Bedrock (Anthropic Claude models via AWS credentials)",
 		Credential:  CredentialAWS,
@@ -423,6 +432,7 @@ var fields = []FieldSpec{
 	{Path: "env", Placeholder: map[string]any{}},
 	{Path: "headers", Placeholder: map[string]any{}},
 	{Path: "enable_hooks", Placeholder: false},
+	{Path: "safe", Placeholder: true, Description: "agy-bin only: deprecated and ignored; the unmodified ACP harness is always used (false warns once)"},
 	{Path: "thinking_summaries", Placeholder: true, Description: "claude-bin: stream Claude's thinking summaries (default true); false keeps them hidden and Claude Code's experimental betas off"},
 	{Path: "use_websocket", Placeholder: false},
 	{Path: "use_previous_response_id", Placeholder: true, Description: "OpenAI Responses: use server-state continuation (default true)"},

@@ -16,6 +16,33 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 )
 
+func TestGeminiSetupRedactsReflectedCloseReason(t *testing.T) {
+	const secret = "gemini-gateway-secret"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		if _, _, err := conn.ReadMessage(); err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, r.Header.Get("X-Gateway")))
+	}))
+	defer server.Close()
+	cfg := config.LiveConfig{Gemini: config.LiveGeminiConfig{BaseURL: server.URL + "/live", APIKey: "test", Headers: map[string]string{"X-Gateway": secret}}}
+	_, err := NewGeminiProvider(cfg).Start(t.Context(), "", SessionOptions{})
+	var closeErr *websocket.CloseError
+	if !errors.As(err, &closeErr) || closeErr.Code != websocket.ClosePolicyViolation {
+		t.Fatalf("lost close-error classification: %v", err)
+	}
+	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatal("Gemini setup exposed a configured header")
+	}
+}
+
 func TestGeminiProviderProtocolMediaTranscriptsAndDelegation(t *testing.T) {
 	requests := make(chan *http.Request, 1)
 	clientMessages := make(chan []byte, 32)
@@ -46,6 +73,7 @@ func TestGeminiProviderProtocolMediaTranscriptsAndDelegation(t *testing.T) {
 	cfg := config.LiveConfig{Provider: config.LiveProviderGemini}
 	cfg.Gemini.APIKey = "gemini-secret"
 	cfg.Gemini.BaseURL = server.URL + "/live"
+	cfg.Gemini.Headers = map[string]string{"X-Gateway": "$(printf tenant)", "Authorization": "must-not-win", "X-Goog-Api-Key": "$(exit 9)", "Sec-WebSocket-Key": "must-not-win"}
 	provider := NewGeminiProvider(cfg)
 	session, err := provider.Start(context.Background(), "", SessionOptions{
 		Context: "authoritative host facts",
@@ -71,6 +99,9 @@ func TestGeminiProviderProtocolMediaTranscriptsAndDelegation(t *testing.T) {
 	request := <-requests
 	if request.URL.Path != "/live" || request.URL.Query().Get("key") != "gemini-secret" {
 		t.Fatalf("handshake URL = %s", request.URL.String())
+	}
+	if request.Header.Get("X-Gateway") != "tenant" || request.Header.Get("Authorization") != "" || request.Header.Get("X-Goog-Api-Key") != "" || request.Header.Get("Sec-WebSocket-Key") == "must-not-win" {
+		t.Errorf("unexpected handshake headers: %v", request.Header)
 	}
 	setupPayload := <-clientMessages
 	var setup geminiSetupMessage

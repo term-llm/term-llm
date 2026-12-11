@@ -20,7 +20,7 @@ func TestNativeVaultSchema4Migration(t *testing.T) {
 	token := caller(t, s, route.Name)
 	// Faithful version-4 schema: native vault did not exist; pairing receipts
 	// and managed route records did. Ordinary clients and grants are unchanged.
-	if _, err := s.store.db.Exec(removeProxyV12 + removeProxyV10 + removeProxyV7 + removeProxyV6 + "" + legacyConnectSchemaV4 + " PRAGMA user_version=4;"); err != nil {
+	if _, err := s.store.db.Exec(removeProxyV13 + removeProxyV12 + removeProxyV10 + removeProxyV7 + removeProxyV6 + "" + legacyConnectSchemaV4 + " PRAGMA user_version=4;"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.store.db.Exec("INSERT INTO connect_requests VALUES('old','hash','peer','pending',1,2,0,'{}')"); err != nil {
@@ -110,6 +110,7 @@ func TestNativeVaultSchema8DiscardsCallerLoginsAndPreservesGrants(t *testing.T) 
 	}
 	execProxySQL(t, s.store, `INSERT INTO claude_shared_enrollment(account,caller,route,authority,expires) VALUES(?,?,?,?,2000000000)`, shared.Name, client.ID, routes[2].Name, s.snap.routes[2].authority)
 	execProxySQL(t, s.store, `UPDATE accounts SET kind='claude-code' WHERE name IN (?,?)`, routes[0].Account, shared.Name)
+	execProxySQL(t, s.store, removeProxyV13)
 	before := claudeSetupDBState(t, s, "configuration", "callers", "grants", "claude_shared_enrollment")
 
 	// Test the frozen v8 boundary; v9 intentionally renames the kind and
@@ -130,8 +131,8 @@ func TestNativeVaultSchema8DiscardsCallerLoginsAndPreservesGrants(t *testing.T) 
 		t.Fatal("migration changed configuration, caller grants, or existing enrollment")
 	}
 	for _, ar := range s.snap.routes {
-		if _, err := s.store.authorize(token, ar); err != nil {
-			t.Fatalf("preserved token lost route %s: %v", ar.Name, err)
+		if proxyCount(t, s.store, `SELECT count(*) FROM callers c JOIN grants g ON c.id=g.caller WHERE c.hash=? AND c.revoked=0 AND g.route=? AND g.authority=?`, hashToken(token), ar.Name, ar.authority) != 1 {
+			t.Fatalf("preserved token lost route %s", ar.Name)
 		}
 		a, err := s.store.account(ar.Account)
 		if err != nil || a.credentials.Mode != claudeSharedMode || a.claudeSharedID == "" {

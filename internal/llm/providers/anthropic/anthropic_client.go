@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"net/http"
 	"net/url"
@@ -16,7 +15,8 @@ import (
 
 	"github.com/term-llm/term-llm/internal/buildinfo"
 	"github.com/term-llm/term-llm/internal/llm/core/stream"
-	"golang.org/x/net/http/httpguts"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 const (
@@ -189,24 +189,12 @@ func (c *anthropicClient) newRequest(ctx context.Context, method, path string, b
 // newAnthropicExtraHeaders validates configured extra headers. Values are never
 // included in errors because they may carry credentials.
 func newAnthropicExtraHeaders(raw map[string]string) (http.Header, error) {
-	if len(raw) == 0 {
-		return nil, nil
+	values, err := providerhttp.NormalizeHeaders(raw, "Anthropic-Version", "User-Agent", "X-Api-Key")
+	if err != nil || len(values) == 0 {
+		return nil, err
 	}
-	headers := make(http.Header, len(raw))
-	for name, value := range raw {
-		name = strings.TrimSpace(name)
-		value = strings.TrimSpace(value)
-		if !httpguts.ValidHeaderFieldName(name) {
-			return nil, fmt.Errorf("invalid Anthropic header name %q", name)
-		}
-		if !httpguts.ValidHeaderFieldValue(value) {
-			return nil, fmt.Errorf("invalid value for Anthropic header %q", name)
-		}
-		if value == "" {
-			continue
-		}
-		headers.Set(name, value)
-	}
+	headers := make(http.Header, len(values))
+	providerhttp.ApplyHeaders(headers, values)
 	return headers, nil
 }
 
@@ -236,7 +224,20 @@ func (c *anthropicClient) streamMessages(ctx context.Context, params *anthropicM
 	if err != nil {
 		return nil, err
 	}
-	return anthropicSSEResponse(resp, c.providerName())
+	return anthropicSSEResponse(WithHeaderErrorDiagnostics(resp, c.headers), c.providerName())
+}
+
+// WithHeaderErrorDiagnostics marks reflected extras for diagnostic redaction.
+// Only the configured header map is used, not the entire request.
+func WithHeaderErrorDiagnostics(resp *http.Response, headers http.Header) *http.Response {
+	if resp == nil || resp.StatusCode < http.StatusBadRequest || len(headers) == 0 {
+		return resp
+	}
+	values := make(map[string]string, len(headers))
+	for name := range headers {
+		values[name] = headers.Get(name)
+	}
+	return providerhttp.WithErrorDiagnostics(resp, values)
 }
 
 func applyAnthropicCallHeaders(h http.Header, call anthropicCall) {
@@ -355,6 +356,7 @@ func (c *anthropicClient) listModelsPage(ctx context.Context, path string) (*ant
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		resp = WithHeaderErrorDiagnostics(resp, c.headers)
 		return nil, newHTTPStatusError(c.providerName(), resp, readAnthropicErrorBody(resp))
 	}
 	defer resp.Body.Close()

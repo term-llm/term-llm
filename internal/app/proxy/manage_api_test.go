@@ -525,7 +525,7 @@ func TestCallerRetentionAcrossCreatePaths(t *testing.T) {
 	configure(t, s, Config{Routes: []Route{{Name: "fixture", LocalPrefix: "/fixture/", Enabled: true, Upstream: "https://example.test"}}}, nil)
 	execProxySQL(t, s.store, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
  INSERT INTO callers(id,name,hash,created,revoked) SELECT 'old-'||i,'Old','hash-'||i,i,1 FROM n`)
-	execProxySQL(t, s.store, "INSERT INTO grants VALUES('old-1','fixture','fixture-authority'),('old-2','fixture','fixture-authority')")
+	execProxySQL(t, s.store, "INSERT INTO grants(caller,route,authority) VALUES('old-1','fixture','fixture-authority'),('old-2','fixture','fixture-authority')")
 	seedManageEnrollment(t, s, "old-1", "fixture")
 	seedManageEnrollment(t, s, "old-2", "fixture")
 	// An invalid grant after automatic deletion must roll back the eviction.

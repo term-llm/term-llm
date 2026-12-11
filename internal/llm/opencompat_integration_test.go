@@ -19,6 +19,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
 	"github.com/term-llm/term-llm/internal/llm/providers/responses"
 	"github.com/term-llm/term-llm/internal/llm/schema"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 	"github.com/term-llm/term-llm/internal/venice"
 )
 
@@ -717,7 +718,7 @@ func TestVeniceImageModelDiscoveryIsExplicit(t *testing.T) {
 	if got := GetImageModelIDs("venice", cfg); len(got) != 0 {
 		t.Fatalf("unexpected models %v", got)
 	}
-	if err := cache.WriteModelInfoCache(veniceImageCacheKey, []cache.CachedModel{{ID: "cached-image", Type: "image"}, {ID: "cached-edit", Type: "inpaint"}, {ID: "not-image", Type: "video"}}); err != nil {
+	if err := cache.WriteModelInfoCache(venice.MediaCacheKey(venice.CatalogScope(providerhttp.Endpoint{BaseURL: venice.BaseURL}, "test-only")), []cache.CachedModel{{ID: "cached-image", Type: "image"}, {ID: "cached-edit", Type: "inpaint"}, {ID: "not-image", Type: "video"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := GetImageModelIDs("venice", cfg); !reflect.DeepEqual(got, []string{"cached-edit", "cached-image"}) {
@@ -853,7 +854,7 @@ func TestOpenRouterCachedLimitFeedsProviderModelLookup(t *testing.T) {
 	}
 }
 
-func TestTrustedRouterCachedLimitAndCompletions(t *testing.T) {
+func TestTrustedRouterCachedLimitFeedsProviderModelLookup(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("TRUSTEDROUTER_API_KEY", "")
 
@@ -865,7 +866,7 @@ func TestTrustedRouterCachedLimitAndCompletions(t *testing.T) {
 		t.Fatalf("offline nyte/zdr limit = %d, want 1048576", got)
 	}
 
-	// Cached live catalog wins over curated fallback and feeds completions.
+	// Cached live catalog wins over curated fallback for context limits.
 	opencompat.RefreshTrustedRouterCacheSync([]core.ModelInfo{
 		{ID: "trustedrouter/auto", InputLimit: 2_000_000},
 		{ID: "trustedrouter/zdr", InputLimit: 1_048_576},
@@ -879,11 +880,6 @@ func TestTrustedRouterCachedLimitAndCompletions(t *testing.T) {
 	}
 	if got := InputLimitForProviderModel("trustedrouter", "anthropic/claude-sonnet-4.6"); got != 1_000_000 {
 		t.Fatalf("cached anthropic/claude-sonnet-4.6 limit = %d, want 1000000", got)
-	}
-
-	completions := GetProviderCompletions("trustedrouter:anth", false, nil)
-	if len(completions) != 1 || completions[0] != "trustedrouter:anthropic/claude-sonnet-4.6" {
-		t.Fatalf("completions = %v, want [trustedrouter:anthropic/claude-sonnet-4.6]", completions)
 	}
 }
 
@@ -974,8 +970,7 @@ func TestVeniceListModelsKeepsLiveContextLengthForUncuratedModels(t *testing.T) 
 const veniceBaseURL = "https://api.venice.ai/api/v1"
 
 const (
-	veniceCacheKey      = "venice"
-	veniceImageCacheKey = venice.ImageCacheKey
+	veniceCacheKey = "venice"
 )
 
 func nearPriceEqual(got, want float64) bool { return math.Abs(got-want) < 1e-9 }

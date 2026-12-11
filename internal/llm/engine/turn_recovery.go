@@ -40,7 +40,7 @@ type engineTurnRecovery struct {
 	runID                                      string
 	modelSwitchOrdinal                         *int
 	responseCallback                           ResponseCompletedCallback
-	finishingToolExecuted                      *bool
+	finish                                     *finishStatus
 	recoveryCompleted                          *bool
 	sendDone                                   func() error
 }
@@ -75,7 +75,7 @@ func (e *Engine) recoverCommittedTurn(r *engineTurnRecovery, cause error) (bool,
 	compaction.req = &req
 	turnCallback, turnMetrics := r.turnCallback, *r.turnMetrics
 	runID, modelSwitchOrdinal := r.runID, *r.modelSwitchOrdinal
-	responseCallback, finishingToolExecuted, sendDone := r.responseCallback, *r.finishingToolExecuted, r.sendDone
+	responseCallback, finish := r.responseCallback, *r.finish
 	recoveryCompleted := *r.recoveryCompleted
 	defer func() {
 		*r.req = req
@@ -86,7 +86,6 @@ func (e *Engine) recoverCommittedTurn(r *engineTurnRecovery, cause error) (bool,
 		*r.recoveryPriorErr = recoveryPriorErr
 		*r.turnMetrics = turnMetrics
 		*r.modelSwitchOrdinal = modelSwitchOrdinal
-		*r.finishingToolExecuted = finishingToolExecuted
 		*r.recoveryCompleted = recoveryCompleted
 		compaction.req = r.req
 	}()
@@ -151,6 +150,10 @@ func (e *Engine) recoverCommittedTurn(r *engineTurnRecovery, cause error) (bool,
 		r.syncJournaled = true
 		if err := ctx.Err(); err != nil {
 			return false, err
+		}
+		if done, err := finish.settleReplay(send, r.sendDone, attempt+1, getMaxTurns(req)); done {
+			recoveryCompleted = err == nil
+			return true, err
 		}
 		if err := e.applyPendingRequestModelSwitch(ctx, &req, send, runID, &modelSwitchOrdinal, attempt+1); err != nil {
 			return false, err
@@ -245,18 +248,12 @@ func (e *Engine) recoverCommittedTurn(r *engineTurnRecovery, cause error) (bool,
 	}
 
 	transcriptForApproval := buildApprovalTranscript(req.ApprovalTranscriptPrefix, req.Messages, assistantMsg)
-	toolResults, err := e.executeToolCalls(ctx, registered, req.ParallelToolCalls, send, req.Debug, req.DebugRaw, transcriptForApproval)
+	toolResults, batchFinish, err := e.executeToolCalls(ctx, registered, req.ParallelToolCalls, send, req.Debug, req.DebugRaw, transcriptForApproval)
 	if err != nil {
 		return false, err
 	}
 
-	finishingToolExecuted = false
-	for _, call := range registered {
-		if e.tools.IsFinishingTool(call.Name) {
-			finishingToolExecuted = true
-			break
-		}
-	}
+	finish = max(finish, batchFinish)
 
 	if origNameByID != nil {
 		for i := range registered {
@@ -289,12 +286,9 @@ func (e *Engine) recoverCommittedTurn(r *engineTurnRecovery, cause error) (bool,
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if finishingToolExecuted {
-		if err := sendDone(); err != nil {
-			return false, err
-		}
-		recoveryCompleted = true
-		return true, nil
+	if done, err := finish.settleReplay(send, r.sendDone, attempt+1, getMaxTurns(req)); done {
+		recoveryCompleted = err == nil
+		return true, err
 	}
 	if err := e.applyPendingRequestModelSwitch(ctx, &req, send, runID, &modelSwitchOrdinal, attempt+1); err != nil {
 		return false, err

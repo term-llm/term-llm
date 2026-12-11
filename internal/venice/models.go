@@ -32,6 +32,12 @@ func MediaCacheKey(root string) string {
 	return fmt.Sprintf("venice-media-%x", sum[:16])
 }
 
+// CatalogScope identifies the same media connection for refresh, completion,
+// and validation. Callers must have resolved the selected endpoint and key.
+func CatalogScope(endpoint providerhttp.Endpoint, key string) string {
+	return providerhttp.ScopeFingerprint([]string{"venice-media-v1", endpoint.BaseURL, config.NormalizeVeniceAPIKey(key)}, endpoint.Headers)
+}
+
 // FetchImageModels keeps the existing discovery API without writing any cache.
 func FetchImageModels(ctx context.Context, client *http.Client, key string) ([]cache.CachedModel, error) {
 	return FetchImageModelsAt(ctx, client, key, BaseURL)

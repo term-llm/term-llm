@@ -76,11 +76,7 @@ func (p *Provider) listModelPage(ctx context.Context, token string) (modelListPa
 	if p.extraHeaders != nil {
 		setNonEmptyHeaders(req.Header, p.extraHeaders(ctx))
 	}
-	// Go forwards custom auth headers across origins. Catalog pages are fetched
-	// from the configured endpoint only, never from a redirect target.
-	client := *p.client
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := proxyclient.Do(&client, req)
+	resp, err := proxyclient.Do(p.endpointClient(), req)
 	if err != nil {
 		return page, fmt.Errorf("list Gemini models: %w", err)
 	}

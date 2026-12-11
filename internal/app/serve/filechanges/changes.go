@@ -64,6 +64,11 @@ func isMarkdownPath(path string) bool {
 	return strings.EqualFold(ext, ".md") || strings.EqualFold(ext, ".markdown")
 }
 
+// LanguageForPath maps a filename or extension to its highlight.js language identifier.
+func LanguageForPath(path string) string {
+	return fileChangeLanguage(path)
+}
+
 func fileChangeLanguage(path string) string {
 	name := strings.ToLower(filepath.Base(path))
 	switch name {

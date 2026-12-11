@@ -237,11 +237,17 @@ func TestProductionBundleSizeBudgets(t *testing.T) {
 		// 4.32/1.65 kB above the previous 544.55/161.65 kB caps.
 		// Branching after user messages and /thread's eager context-choice
 		// state measure 549.64/163.46 kB.
-		"dist/app.js":                    {raw: 549_850, gzip: 163_600},
-		"dist/chunks/branch-progress.js": {raw: 7_700, gzip: 2_800},
-		"dist/chunks/PathNotes.js":       {raw: 4_500, gzip: 1_800},
-		"dist/chunks/BranchModals.js":    {raw: 9_500, gzip: 3_650},
-		"dist/assets/path-notes.css":     {raw: 4_800, gzip: 1_550},
+		// Inline file:// link rendering (slot hydration, Markdown click handler,
+		// sessionFile endpoint, and lazy modal hook) measures 546.77/164.02 kB.
+		// Keep the raw cap; add narrow gzip headroom while keeping the preview
+		// modal and its styles lazy below.
+		"dist/app.js":                      {raw: 549_850, gzip: 164_300},
+		"dist/chunks/FilePreviewModal.js":  {raw: 9_600, gzip: 3_800},
+		"dist/assets/FilePreviewModal.css": {raw: 4_800, gzip: 1_500},
+		"dist/chunks/branch-progress.js":   {raw: 7_700, gzip: 2_800},
+		"dist/chunks/PathNotes.js":         {raw: 4_500, gzip: 1_800},
+		"dist/chunks/BranchModals.js":      {raw: 9_500, gzip: 3_650},
+		"dist/assets/path-notes.css":       {raw: 4_800, gzip: 1_550},
 		// Unicode/gemoji data and its search load at a composer shortcode's colon:
 		// measured 344.65/53.17 kB.
 		"dist/chunks/emoji-search.js": {raw: 345_000, gzip: 53_400},
@@ -305,7 +311,9 @@ func TestProductionBundleSizeBudgets(t *testing.T) {
 		// references measure 183.40/35.21 kB, so only raw grows.
 		// Rules that only lazily loaded components use moved to feature sheets
 		// those components import, measuring 119.34/24.54 kB.
-		"dist/app.css": {raw: 121_500, gzip: 25_000},
+		// Inline .file-link chip styles in transcript.css measure 121.66/25.06 kB;
+		// the preview modal sheet stays lazy above.
+		"dist/app.css": {raw: 122_000, gzip: 25_200},
 		// Measured after the completed standalone port: 67.7/21.5 KiB JS and
 		// 16.7/4.1 KiB CSS. These limits retain modest growth headroom without
 		// allowing chat-only rendering dependencies into the Hub graph. The
@@ -401,6 +409,7 @@ func TestLazyFeatureStylesStayOutOfAppCSS(t *testing.T) {
 		{"dist/assets/project-modals.css", ".project-browser-row"},
 		{"dist/assets/SideQuestionModal.css", ".side-question-starters"},
 		{"dist/assets/UnconfirmedSends.css", ".unconfirmed-send-summary"},
+		{"dist/assets/FilePreviewModal.css", ".file-preview-gutter"},
 	} {
 		eager, err := testBuildAsset("dist/app.css")
 		if err != nil {
@@ -412,6 +421,25 @@ func TestLazyFeatureStylesStayOutOfAppCSS(t *testing.T) {
 		}
 		if bytes.Contains(eager, []byte(asset.marker)) || !bytes.Contains(lazy, []byte(asset.marker)) {
 			t.Errorf("%s must appear only in %s, not dist/app.css", asset.marker, asset.lazy)
+		}
+	}
+}
+
+func TestFilePreviewAssetsRemainLazy(t *testing.T) {
+	for _, asset := range []struct{ eager, lazy, marker string }{
+		{"dist/app.js", "dist/chunks/FilePreviewModal.js", "file-preview-modal"},
+		{"dist/app.css", "dist/assets/FilePreviewModal.css", ".file-preview-gutter"},
+	} {
+		eager, err := testBuildAsset(asset.eager)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lazy, err := testBuildAsset(asset.lazy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(eager, []byte(asset.marker)) || !bytes.Contains(lazy, []byte(asset.marker)) {
+			t.Errorf("%s must appear only in %s, not %s", asset.marker, asset.lazy, asset.eager)
 		}
 	}
 }

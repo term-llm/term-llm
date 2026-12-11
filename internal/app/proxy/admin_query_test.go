@@ -8,6 +8,10 @@ import (
 	"github.com/term-llm/term-llm/internal/app/proxy/requesthistory"
 )
 
+const retainRequestsQuery = requesthistory.RetainRequestsQuery
+
+func requestPageQuery(where string) string { return requesthistory.PageQuery(where) }
+
 func TestCallerLastUsedIsIndexedLatestAdmission(t *testing.T) {
 	s := testService(t)
 	if _, err := s.store.db.Exec(`INSERT INTO callers(id,name,hash,created) VALUES('busy','Busy','busy-hash',1),('unused','Unused','unused-hash',2)`); err != nil {

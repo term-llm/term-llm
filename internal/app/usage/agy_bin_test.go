@@ -3,12 +3,12 @@ package usage
 import (
 	"bytes"
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/providerusage"
 )
 
@@ -118,94 +118,15 @@ func TestNormalizeAgyBinUsageRejectsMalformedReset(t *testing.T) {
 	}
 }
 
-func TestRunAgyUsageCommandRefusesOldVersionBeforeUsage(t *testing.T) {
-	originalExec := agyUsageExec
-	defer func() { agyUsageExec = originalExec }()
-	var calls [][]string
-	agyUsageExec = func(_ context.Context, binary string, args ...string) ([]byte, string, error) {
-		if binary != "/bin/agy" {
-			t.Fatalf("binary = %q", binary)
-		}
-		calls = append(calls, append([]string(nil), args...))
-		return []byte("1.1.10\n"), "", nil
-	}
-
-	_, err := runAgyUsageCommand(context.Background(), "/bin/agy")
-	if err == nil || !strings.Contains(err.Error(), "1.1.11 or newer") {
-		t.Fatalf("error = %v", err)
-	}
-	if len(calls) != 1 || strings.Join(calls[0], " ") != "--version" {
-		t.Fatalf("calls = %v; old agy must only receive --version", calls)
-	}
-}
-
-func TestRunAgyUsageCommandUsesZeroTokenPrintCommand(t *testing.T) {
-	originalExec := agyUsageExec
-	defer func() { agyUsageExec = originalExec }()
-	var calls [][]string
-	agyUsageExec = func(_ context.Context, _ string, args ...string) ([]byte, string, error) {
-		calls = append(calls, append([]string(nil), args...))
-		if len(calls) == 1 {
-			return []byte("1.1.22\n"), "", nil
-		}
-		return []byte(agyUsageFixture), "", nil
-	}
-
-	output, err := runAgyUsageCommand(context.Background(), "/bin/agy")
-	if err != nil {
-		t.Fatalf("runAgyUsageCommand: %v", err)
-	}
-	if string(output) != agyUsageFixture {
-		t.Fatal("runAgyUsageCommand did not return usage output")
-	}
-	if len(calls) != 2 {
-		t.Fatalf("calls = %v", calls)
-	}
-	if got := strings.Join(calls[0], " "); got != "--version" {
-		t.Fatalf("version args = %q", got)
-	}
-	if got := strings.Join(calls[1], " "); got != "--output-format json -p=/usage" {
-		t.Fatalf("usage args = %q", got)
-	}
-}
-
 func TestRunAgyBinUsageJSON(t *testing.T) {
-	originalLookPath, originalCommand := agyUsageLookPath, agyUsageCommand
-	defer func() {
-		agyUsageLookPath = originalLookPath
-		agyUsageCommand = originalCommand
-	}()
-	agyUsageLookPath = func(name string) (string, error) {
-		if name != "agy" {
-			t.Fatalf("binary lookup = %q", name)
-		}
-		return "/bin/agy", nil
-	}
-	agyUsageCommand = func(_ context.Context, binary string) ([]byte, error) {
-		if binary != "/bin/agy" {
-			t.Fatalf("binary = %q", binary)
-		}
-		return []byte(agyUsageFixture), nil
-	}
-
+	stubUsageConfig(t, &config.Config{})
+	stubOfficialUsage(t)
 	var out bytes.Buffer
 	if err := runAgyBinUsage(context.Background(), &out, true); err != nil {
 		t.Fatalf("runAgyBinUsage: %v", err)
 	}
 	if !strings.Contains(out.String(), `"groups": [`) || strings.Contains(out.String(), `"num_turns"`) {
 		t.Fatalf("unexpected JSON output:\n%s", out.String())
-	}
-}
-
-func TestRunAgyBinUsageRequiresCLI(t *testing.T) {
-	originalLookPath := agyUsageLookPath
-	defer func() { agyUsageLookPath = originalLookPath }()
-	agyUsageLookPath = func(string) (string, error) { return "", errors.New("not found") }
-
-	var out bytes.Buffer
-	err := runAgyBinUsage(context.Background(), &out, false)
-	if err == nil || !strings.Contains(err.Error(), "Antigravity CLI") {
-		t.Fatalf("error = %v", err)
 	}
 }
 

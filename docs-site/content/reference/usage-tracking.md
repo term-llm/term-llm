@@ -161,17 +161,12 @@ term-llm usage --provider grok
 term-llm usage --provider grok --json
 ```
 
-Antigravity usage requires `agy` 1.1.11 or newer, installed and logged in. The
-integration runs agy's built-in read-only print command:
-
-```bash
-agy --output-format json -p=/usage
-```
-
-That command refreshes quota and returns structured weekly and five-hour model
-limits with zero agent turns and zero tokens. term-llm checks the agy version
-before invoking it so older releases cannot accidentally send `/usage` to a
-model.
+Antigravity usage calls the installed CLI's read-only `agy usage --json` and
+checks that the result contains structured quota groups, no conversation ID,
+no agent turns and no token use. It never sends `/usage` as a model prompt.
+A personal profile uses its own agy login. A bound profile runs the same
+command in the binding's private HOME and reports **Live through credential
+proxy**, never the local account's limits.
 
 In terminal chat, `/usage` shows the same live limits for the current provider.
 Claude Code reports plan limits to `term-llm usage` only when its sign-in has

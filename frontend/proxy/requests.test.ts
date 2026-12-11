@@ -12,7 +12,7 @@ import { requestDetail as renderRequestDetail, requestPageNumbers } from './requ
 const snapshot: ProxyState = {
   defaults: null,
   providers: [],
-  auth: 'token',
+  auth: 'bearer',
   mode: 'ui',
   revision: 1,
   routes: [],
@@ -51,7 +51,7 @@ function setup(total = 2225) {
   window.history.replaceState(null, '', '/_proxy/?tab=requests');
   const api = new ProxyClient(vi.fn());
   vi.spyOn(api, 'authStatus').mockResolvedValue({
-    auth: 'token',
+    auth: 'bearer',
     setup_required: false,
     bootstrap_available: false,
     recovery_available: false,
@@ -1480,4 +1480,124 @@ describe('reviewed request metadata regressions', () => {
       expect(cell.getAttribute('aria-label')).toBe(cell.getAttribute('title'));
     }
   });
+});
+
+const relayRequest: ProxyRequest = {
+  ...record(1),
+  relay: true,
+  method: 'GET',
+  local_prefix: '/dev/',
+  path: '/t/123.json',
+  rule: 'GET /t/*',
+  client_values: { 'Api-Username': 'alice' },
+  upstream: 'https://forum.example.test:443',
+  upstream_id: 'up-123',
+  // Even if an older backend sends inference/pricing evidence, it is irrelevant here.
+  request_meta: { state: 'observed', model: 'unused-model', reasoning_effort: 'high' },
+  usage: { protocol: 'responses', usage: { model: 'unused-model', output: 100, reasoning: 20 } },
+  money: { billing: 'local', kind: 'none' },
+};
+
+it('shows the concrete relay request, allow rule and applied identity instead of model metrics', async () => {
+  const { root, requests } = setup(1);
+  requests.mockResolvedValue({ requests: [relayRequest], next: 0, total: 1, page: 1 });
+  await ready(root);
+  const open = getByRole(root, 'button', { name: 'GET /dev/t/123.json' });
+  expect(open).toHaveTextContent('GET /dev/t/123.json');
+  const row = open.closest('.request-row')!;
+  expect(row.querySelector('.request-summary')).toHaveTextContent(
+    'rule GET /dev/t/* · Api-Username: alice',
+  );
+  expect(row).not.toHaveTextContent('unused-model');
+  expect(row.querySelector('.request-thinking, .request-compact-thinking')).toBeNull();
+  for (const col of ['input', 'output', 'cache', 'price', 'mobile-usage']) {
+    expect(row.querySelector(`.request-${col}`)).toHaveTextContent(/^—$/);
+  }
+});
+
+it('expands a relay to transport details without inference, pricing, or usage noise', () => {
+  const capture = document.createElement('p');
+  capture.textContent = 'Raw payload capture';
+  const detail = renderRequestDetail(relayRequest, { toast: vi.fn() }, capture);
+  const fields = Object.fromEntries(
+    [...detail.querySelectorAll('dt')].map((term) => [
+      term.textContent,
+      term.nextElementSibling?.textContent,
+    ]),
+  );
+  expect(fields).toEqual({
+    Request: 'GET /dev/t/123.json',
+    'Matched rule': 'GET /dev/t/*',
+    'Applied headers': 'Api-Username: alice',
+    Upstream: 'https://forum.example.test:443',
+    Status: '200',
+    Outcome: 'Complete',
+    Client: 'Client',
+    Relay: 'route',
+    Started: expect.any(String),
+    Duration: '10 ms',
+    'First byte': '2 ms',
+    Headers: '1 ms',
+    'Sent upstream': '3 B',
+    'Received upstream': '4 B',
+    'Upstream request ID': 'up-123',
+    'Request ID': 'request-1 Copy request ID',
+    'Client ID': 'caller',
+    Peer: '127.0.0.1',
+    'Config revision': '1',
+  });
+  expect(detail.querySelector('h3, .request-tokens')).toBeNull();
+  expect(getByRole(detail, 'button', { name: 'Copy request ID' })).toBeEnabled();
+  expect(detail).toContainElement(capture);
+});
+
+it('labels rate limits and policy denials and does not imply that their header values were applied', () => {
+  const limited = requestDetail({
+    ...relayRequest,
+    status: 429,
+    outcome: 'rate_limited',
+    client_values: undefined,
+    header_ms: 0,
+    first_byte_ms: 0,
+    upstream_id: '',
+  });
+  expect(limited).toHaveTextContent('OutcomeRate limited');
+  expect(limited).toHaveTextContent('Applied headers—');
+  expect(limited).toHaveTextContent('First byte—Headers—');
+  expect(limited).not.toHaveTextContent('Upstream request ID');
+  const denied = requestDetail({
+    ...relayRequest,
+    status: 403,
+    outcome: 'denied',
+    rule: '(denied)',
+    client_values: undefined,
+  });
+  expect(denied).toHaveTextContent('Matched ruleNo matching rule');
+  expect(denied).toHaveTextContent('OutcomeDenied');
+});
+
+it('shows the saved rule for old relay rows without treating it as an observed path', async () => {
+  const { root, requests } = setup(1);
+  requests.mockResolvedValue({
+    requests: [{ ...relayRequest, path: '', client_values: undefined }],
+    next: 0,
+    total: 1,
+    page: 1,
+  });
+  await ready(root);
+  const open = getByRole(root, 'button', { name: 'GET · Path not recorded' });
+  expect(open.closest('.request-row')?.querySelector('.request-summary')).toHaveTextContent(
+    'rule GET /dev/t/*',
+  );
+});
+
+it('preserves the exact-match marker when showing a rule under its mount', () => {
+  const detail = requestDetail({
+    ...relayRequest,
+    method: 'POST',
+    path: '/posts.json',
+    rule: 'POST =/posts.json',
+  });
+  expect(detail).toHaveTextContent('RequestPOST /dev/posts.json');
+  expect(detail).toHaveTextContent('Matched rulePOST =/dev/posts.json');
 });

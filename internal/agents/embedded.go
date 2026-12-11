@@ -30,6 +30,7 @@ var builtinAgentNames = []string{
 	"web-researcher",
 	"widget-builder",
 	"extension-builder",
+	"extension-reviewer",
 	"reviewer",
 	"shell",
 	"sysadmin",

@@ -18,11 +18,12 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/acp` — implements the client side of Agent Client Protocol v1.
 - `internal/agents` — provides named configuration bundles for term-llm.
 - `internal/agents/gist` — provides GitHub Gist operations through the gh CLI.
-- `internal/agyproxy` — is the loopback HTTPS proxy between agy and Cloud Code.
 - `internal/app/agent` — holds agent preference commands and model-selection logic extracted from cmd.
+- `internal/app/agylogin` — runs the official Antigravity safe-profile login on the user's terminal.
 - `internal/app/ask` — implements the `term-llm ask` command: prompt input, model execution and persistence.
 - `internal/app/auth` — implements `term-llm auth` login, status and logout for OAuth providers.
 - `internal/app/chat` — runs the interactive `term-llm chat` TUI: orchestration, sessions, handover and reload.
+- `internal/app/extensions` — implements `term-llm extensions`: installing, updating, rolling back, removing and listing web extensions.
 - `internal/app/image` — implements image operation validation and request preparation.
 - `internal/app/memory` — implements the `term-llm memory` command family.
 - `internal/app/models` — implements `term-llm models`, listing and caching provider model catalogs.
@@ -30,16 +31,21 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/process` — owns the execution and progress rendering of the `term-llm process` commands; cmd keeps only the Cobra definitions.
 - `internal/app/providers` — implements the providers command.
 - `internal/app/proxy` — runs a standalone configuration-driven credential proxy and private administration UI.
+- `internal/app/proxy/adminauth` — authenticates credential-proxy operators: the admin secret and its bearer header, host enrollment secrets, and invalid-secret throttling.
+- `internal/app/proxy/copybuf` — provides the credential proxy's bounded, clearing response-copy buffer pool.
 - `internal/app/proxy/debugheaders` — produces bounded, redacted proxy HTTP header previews.
 - `internal/app/proxy/debugws` — renders bounded previews of proxy WebSocket captures.
 - `internal/app/proxy/deviceflow` — adapts provider OAuth device grants to session-owned proxy setup attempts.
+- `internal/app/proxy/forwardhttp` — implements HTTP request and response boundaries for the credential proxy.
 - `internal/app/proxy/grantscope` — fingerprints the upstream scope of proxy client approvals.
 - `internal/app/proxy/ledger` — commits proxy request and money-history row pairs together.
 - `internal/app/proxy/legacyconfig` — migrates stored credential-proxy configuration between schema versions.
 - `internal/app/proxy/moneytimeline` — builds local-calendar proxy charts from frozen money evidence and UTC rollups.
 - `internal/app/proxy/nativeusage` — represents upstream subscription quotas as independent, provider-defined windows.
 - `internal/app/proxy/nativeusage/poll` — maintains a bounded, in-memory cache of native subscription usage.
+- `internal/app/proxy/pathpolicy` — validates escaped request paths and matches route allow rules.
 - `internal/app/proxy/pricing` — calculates frozen money snapshots from usage and rate cards.
+- `internal/app/proxy/providercheck` — tests a proxy route end to end with a read-only model-list request.
 - `internal/app/proxy/requesthistory` — builds indexed query predicates for proxy request history.
 - `internal/app/proxy/requestmeta` — passively observes bounded, allowlisted HTTP inference settings.
 - `internal/app/proxy/usagetap` — observes bounded provider response events without I/O or retaining response bodies.
@@ -93,7 +99,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/usage` — implements `term-llm usage`: local token reports plus provider billing and limit checks.
 - `internal/app/version` — implements `term-llm version` over linker-injected build metadata.
 - `internal/app/video` — implements recoverable video generation and existing-job retrieval.
-- `internal/appdata` — resolves term-llm's XDG data directory.
+- `internal/appdata` — resolves term-llm's XDG data and durable state directories.
 - `internal/atomicfile` — replaces files atomically and flushes the containing directory where the platform supports it.
 - `internal/audio` — implements the text-to-speech providers behind `term-llm audio`.
 - `internal/authoridentity` — validates display-only sender identities and records CLI authors without replacing directory metadata.
@@ -160,9 +166,11 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/llm/factory` — concrete inference constructors.
 - `internal/llm/filemime` — canonicalizes upload media types and defines accepted file MIME types.
 - `internal/llm/mockprovider` — provides a scripted provider for engine tests with recorded requests.
+- `internal/llm/providers/agyacp` — wraps the unmodified Antigravity harness through ACP, with isolated customization directories and term-llm tools exposed through MCP.
+- `internal/llm/providers/agyacp/agybound` — prepares direct upstream credential-proxy launches for explicitly bound Antigravity ACP profiles.
 - `internal/llm/providers/anthropic` — implements the Anthropic Messages API provider and model catalog.
 - `internal/llm/providers/bedrock` — implements the AWS Bedrock transport for Anthropic Messages.
-- `internal/llm/providers/clibin` — implements the CLI-binary providers claude-bin, cursor-bin, grok-bin, agy-bin and vibe-bin.
+- `internal/llm/providers/clibin` — implements the CLI-binary providers claude-bin, cursor-bin, grok-bin and vibe-bin.
 - `internal/llm/providers/gemini` — implements the Google Gemini generateContent provider and its wire types.
 - `internal/llm/providers/ollama` — implements the local Ollama chat provider and model cache.
 - `internal/llm/providers/opencompat` — implements OpenAI-compatible chat transports and their model caches.
@@ -226,6 +234,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/session/searchrank` — ranks sessions by title and conversation matches.
 - `internal/session/transcript` — adapts session writes to optional revision capabilities and identifies response-owned output.
 - `internal/session/transcriptprefix` — compares persisted transcript prefixes for replacement and compaction.
+- `internal/sessiondelete` — coordinates session deletion with best-effort cleanup of provider-owned native conversations, shared by CLI and terminal surfaces.
 - `internal/sessiontitle` — generates and validates short and long LLM session titles.
 - `internal/share` — defines provider-neutral transcript sharing.
 - `internal/shellcmd` — resolves the user's shell and the argv used to run a command or an interactive session on each platform, and quote-aware approval parsing.

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -319,6 +320,7 @@ type Event struct {
 	RetryWaitSecs    float64
 	// ToolResponse is set when a provider needs synchronous bridged tool execution.
 	// The engine will execute the tool and send the result back on this channel.
+	ToolContext     context.Context `json:"-"` // Optional bridge-owned cancellation for this execution.
 	ToolResponse    chan<- ToolExecutionResponse
 	ToolActivity    *ToolActivity        // For EventToolActivity; persisted for display and never forwarded to providers.
 	ProviderReplay  *ProviderReplayItem  // For EventProviderReplay; never forwarded to UI consumers.

@@ -110,6 +110,7 @@ type adminProviderInfo struct {
 	Routes     []string                           `json:"routes"`
 	Config     *proxyprofile.ClientProviderConfig `json:"config,omitempty"`
 	ConfigYAML string                             `json:"config_yaml,omitempty"`
+	Testable   bool                               `json:"testable,omitempty"`
 }
 
 func (s *snapshot) adminProviders(accounts []AccountInfo) ([]adminProviderInfo, []adminRouteInfo) {
@@ -123,6 +124,7 @@ func (s *snapshot) adminProviders(accounts []AccountInfo) ([]adminProviderInfo, 
 		families[id] = family
 		state, reason := providerStatus(id, s.routes, byName, s.secrets)
 		info := adminProviderInfo{ID: id, Label: p.Label, Family: family, Status: state, Reason: reason, Config: p.Client}
+		_, _, info.Testable = probeRoute(id, s.routes)
 		for _, r := range groups[id] {
 			info.Routes = append(info.Routes, r.Name)
 		}

@@ -17,7 +17,7 @@ const account: ProxyAccount = {
   generation: 2,
   updated: 1,
 };
-function setup(auth: 'token' | 'passkey' = 'passkey', entry: ProxyAccount = account) {
+function setup(auth: 'bearer' | 'passkey' = 'passkey', entry: ProxyAccount = account) {
   const api = new ProxyClient(vi.fn());
   const announce = vi.fn();
   const ctx: UIContext = {
@@ -171,7 +171,7 @@ it.each([
 it.each(['ready', 'needs_login', 'refreshing'])(
   'excludes Claude accounts from unused account maintenance (%s)',
   (state) => {
-    const { deps } = setup('token');
+    const { deps } = setup('bearer');
     deps.state.accounts = [
       { ...account, name: 'claude', kind: 'claude-bin', auth_mode: 'shared_vault', state },
     ];
@@ -180,7 +180,7 @@ it.each(['ready', 'needs_login', 'refreshing'])(
 );
 
 it('lists only accounts no route references as unused', () => {
-  const { deps } = setup('token');
+  const { deps } = setup('bearer');
   deps.state.accounts = [account, { ...account, name: 'spare', kind: 'grok' }];
   deps.state.routes = [{ name: 'home', account: 'home-chat' } as ProxyState['routes'][number]];
   const view = unusedAccountsView(deps)!;
@@ -191,7 +191,7 @@ it('lists only accounts no route references as unused', () => {
 });
 
 it('offers only proxy-held account kinds and can fix the kind for a route', () => {
-  const { deps } = setup('token');
+  const { deps } = setup('bearer');
   const free = accountForm(deps, { stored: vi.fn(), cancel: vi.fn() });
   const kinds = getByLabelText(free, 'Account kind') as HTMLSelectElement;
   expect([...kinds.options].map((option) => option.value)).toEqual([

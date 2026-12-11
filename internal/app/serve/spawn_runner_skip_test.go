@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/term-llm/term-llm/internal/agents"
@@ -65,5 +66,20 @@ func TestCompleteChildAgentSkipOnComplete(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(baseDir, "should-not-exist.txt")); !os.IsNotExist(err) {
 		t.Fatalf("on_complete ran despite SkipOnComplete: %v", err)
+	}
+}
+
+func TestChildRunAgentAdmitsOnlyEnforceableHostOutputSchemas(t *testing.T) {
+	base := &agents.Agent{Name: "commit-message", OnComplete: "cat", OutputTool: agents.OutputToolConfig{Name: "agent_output"}}
+	valid := &runpkg.HostOutputTool{Name: "propose", Schema: map[string]any{"type": "object", "required": []string{"mode"}}}
+	got, err := childRunAgent(base, runpkg.ChildRunRequest{SkipOnComplete: true, OutputTool: valid})
+	if err != nil || got == base || got.OnComplete != "" || got.OutputTool.Name != "propose" || base.OutputTool.Name != "agent_output" {
+		t.Fatalf("childRunAgent() = %+v, %v; want an overridden copy", got, err)
+	}
+	invalid := &runpkg.HostOutputTool{Name: "propose", Schema: map[string]any{"type": "object", "properties": map[string]any{
+		"id": map[string]any{"type": "string", "pattern": "^(?!tmp).*$"},
+	}}}
+	if _, err := childRunAgent(base, runpkg.ChildRunRequest{OutputTool: invalid}); err == nil || !strings.Contains(err.Error(), "output_tool.schema") {
+		t.Fatalf("childRunAgent() error = %v, want an unenforceable schema rejected at admission", err)
 	}
 }

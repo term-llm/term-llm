@@ -81,6 +81,11 @@ const LazySideQuestion = lazyModal(
   () => import('./SideQuestionModal').then(({ SideQuestion }) => SideQuestion),
   (store) => store.closeSideQuestion(),
 );
+const LazyFilePreviewModal = lazyModal(
+  'File preview',
+  () => import('./FilePreviewModal').then(({ FilePreviewModal }) => FilePreviewModal),
+  (store) => store.closeFilePreview(),
+);
 
 /** Resolves once every on-demand modal above can render synchronously. */
 export function preloadDeferredModals(): Promise<unknown> {
@@ -99,6 +104,7 @@ export function preloadDeferredModals(): Promise<unknown> {
       LazyProjectAssignment,
       LazyWorktrees,
       LazySideQuestion,
+      LazyFilePreviewModal,
     ].map((component) => component.preload()),
   );
 }
@@ -511,6 +517,8 @@ export function Modals() {
       return <LazyBranchContext />;
     case 'worktrees':
       return <LazyWorktrees />;
+    case 'file-preview':
+      return <LazyFilePreviewModal />;
     default:
       return null;
   }

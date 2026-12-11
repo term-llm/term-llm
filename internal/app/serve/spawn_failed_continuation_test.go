@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/core"
 	runpkg "github.com/term-llm/term-llm/internal/run"
 	"github.com/term-llm/term-llm/internal/session"
+	"github.com/term-llm/term-llm/internal/testutil/fakecli"
 	"github.com/term-llm/term-llm/internal/tools"
 )
 
@@ -22,9 +22,6 @@ const childOverloaded = "API Error: 529 Overloaded. This is a server-side issue,
 // The fake CLI uses the real local MCP tool bridge, parser, engine, child runner
 // and SQLite persistence. No provider requests leave the process's local host.
 func TestFailedClaudeChildContinuesAfterReload(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 required for fake Claude CLI")
-	}
 	for _, mode := range []string{"native", "transcript_fallback", "initialization_failure", "crash_after_mcp"} {
 		t.Run(mode, func(t *testing.T) {
 			native := mode == "native"
@@ -57,7 +54,7 @@ if not os.path.exists(os.environ["FAKE_CLAUDE_EFFECT"]):
 else:
     print(json.dumps({"type":"result","subtype":"success","result":"recovered","usage":{"input_tokens":1,"output_tokens":1}}), flush=True)
 `
-			if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(fastPythonScript(t, script)), 0755); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(fakecli.PythonScript(t, script)), 0755); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))

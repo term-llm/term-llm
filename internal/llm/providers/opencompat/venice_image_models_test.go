@@ -11,6 +11,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/cache"
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 	"github.com/term-llm/term-llm/internal/venice"
 )
 
@@ -28,9 +29,7 @@ func TestVeniceImageModelDeferredCredentials(t *testing.T) {
 			}
 		}
 		want := []string{"custom"}
-		if warm {
-			want = []string{"cached", "custom"}
-		}
+
 		if got := GetVeniceImageModelIDs(cfg, "image"); !reflect.DeepEqual(got, want) {
 			t.Fatalf("models = %v, want %v", got, want)
 		}
@@ -60,7 +59,7 @@ func TestVeniceImageCompletionCustomAndDeferredBaseURL(t *testing.T) {
 	if got := GetVeniceImageModelIDs(cfg, "image"); len(got) != 0 {
 		t.Fatalf("public cache leaked: %v", got)
 	}
-	if err := cache.WriteModelInfoCache(venice.MediaCacheKey(server.URL+"/proxy"), []cache.CachedModel{{ID: "private", Type: "image"}}); err != nil {
+	if err := cache.WriteModelInfoCache(venice.MediaCacheKey(venice.CatalogScope(providerhttp.Endpoint{BaseURL: server.URL + "/proxy"}, "test")), []cache.CachedModel{{ID: "private", Type: "image"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := GetVeniceImageModelIDs(cfg, "image"); !reflect.DeepEqual(got, []string{"private"}) {

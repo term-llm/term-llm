@@ -97,6 +97,14 @@ func validateConfigStructure(c Config) error {
 }
 
 func validateProvider(id string, p Provider, routes []Route) error {
+	if p.Family == relayFamily {
+		return validateRelay(p, routes)
+	}
+	for _, r := range routes {
+		if r.ClientValues != nil || r.RateLimitPerMinute != nil {
+			return fmt.Errorf("client_values and rate_limit_per_minute require a relay provider")
+		}
+	}
 	primary := primaryProfile(id, routes)
 	family := providerFamily(p, primary)
 	parent := proxyprofile.CanonicalParent(primary.ID)

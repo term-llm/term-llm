@@ -128,7 +128,7 @@ export function providerForm(
     async () => {
       const id = name.readOnly ? preset.id : name.value.trim();
       requireProviderName(id, state);
-      const request: ProxyProviderCreate = {
+      const request: Extract<ProxyProviderCreate, { preset: string }> = {
         name: id,
         label: label.value.trim(),
         preset: preset.id,

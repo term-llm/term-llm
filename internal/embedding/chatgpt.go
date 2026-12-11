@@ -25,16 +25,20 @@ func NewChatGPTProvider() *ChatGPTProvider {
 // NewChatGPTProviderWithBaseURL uses a dedicated embeddings API root. It does
 // not apply OpenAI Platform environment settings to the OAuth token.
 func NewChatGPTProviderWithBaseURL(baseURL string) *ChatGPTProvider {
+	return newChatGPTProviderWithEndpoint(openaiapi.Endpoint{BaseURL: baseURL})
+}
+
+func newChatGPTProviderWithEndpoint(endpoint openaiapi.Endpoint) *ChatGPTProvider {
 	return &ChatGPTProvider{
 		model: openaiDefaultModel,
 		loadCredentials: func() (*credentials.ChatGPTCredentials, error) {
-			return credentials.GetChatGPTCredentialsForEndpoint(baseURL)
+			return credentials.GetChatGPTCredentialsForEndpoint(endpoint.BaseURL)
 		},
 		refresh: credentials.RefreshChatGPTCredentials,
 		embed: func(ctx context.Context, accessToken, model string, req EmbedRequest) (*EmbeddingResult, error) {
 			// ChatGPT OAuth tokens are not Platform API keys: always use the
 			// dedicated root and never apply OPENAI_* org/project scoping.
-			provider := NewOpenAIProviderWithEndpoint(accessToken, openaiapi.Endpoint{BaseURL: baseURL})
+			provider := NewOpenAIProviderWithEndpoint(accessToken, endpoint)
 			provider.model = model
 			return provider.Embed(ctx, req)
 		},

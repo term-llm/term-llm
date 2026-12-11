@@ -2,17 +2,31 @@ import {
   ProxyAPIError,
   type ProxyCaller,
   type ProxyClient,
+  type ProxyClientValues,
   type ProxyRoute,
   type ProxyState,
 } from '../src/api/proxy-client';
 import { selectCopyField } from './clipboard';
 import { routeAllowsClientApproval, routeNativeProvider, routeSharedNativeAccount } from './native';
-import { actions, button, check, dateTime, el, field, input, submit, type UIContext } from './dom';
+import {
+  actions,
+  button,
+  check,
+  dateTime,
+  disclosure,
+  el,
+  field,
+  input,
+  submit,
+  type UIContext,
+} from './dom';
 import { clientLabel, duplicateSuffixes, lastSeen, sortCallers } from './client-list';
 import { termLLMConfigSection, tokenCopyRow } from './client-config-snippet';
 import { authLabel, joinLocalPrefix, routeRules } from './route-rules';
 import { providerApproval, providerName, type ProviderGroup } from './provider-groups';
 import { callerCurl } from './security';
+import { relayHandoff, relayRoute, relaySlotFields } from './relay-client';
+import { relaySubmit } from './relay-fields';
 
 // Keep endpoint instructions separate from approval: the token covers the
 // provider, while individual integrations still need their own base URL.
@@ -70,6 +84,7 @@ export function providerAccess(
 ): HTMLElement {
   let current = state;
   const focusKey = `route:${group.routes[0].name}`;
+  const relay = relayRoute(group);
   const native = group.routes.map((route) => routeNativeProvider(route, state)).find(Boolean);
   const canApprove = () => group.routes.every((route) => routeAllowsClientApproval(route, current));
   let tokenShown = false;
@@ -141,6 +156,43 @@ export function providerAccess(
     return remove;
   }
 
+  function relayClientForm(
+    route: ProxyRoute,
+    caller: ProxyCaller,
+    name: string,
+    approved: boolean,
+  ): HTMLElement {
+    const saved = caller.client_values?.[route.name];
+    const slots = relaySlotFields(route, saved);
+    const form = el('form', ...(slots ? [slots.fields] : []));
+    form.setAttribute('aria-label', approved ? `Update ${name}’s relay values` : `Approve ${name}`);
+    relaySubmit(
+      form,
+      context,
+      async () => {
+        if (tokenGuard('Save or dismiss the open one-time token before changing access.')) return;
+        if (approved && slots && !slots.changed()) {
+          context.announce('No per-client header values changed.');
+          return;
+        }
+        const values = slots?.read();
+        await mutate(() =>
+          api.updateProviderApprovals(
+            caller.id,
+            [{ id: group.id, approved: true, ...(values ? { client_values: values } : {}) }],
+            current.revision,
+          ),
+        );
+        await context.refresh(focusKey);
+        context.announce(
+          `${approved ? 'Re-approved' : 'Approved'} ${name} for ${providerName(group)}. Use the connection instructions with the existing token.`,
+        );
+      },
+      approved ? 'Save values & re-approve' : 'Approve',
+    );
+    return form;
+  }
+
   function currentAccess(): HTMLElement {
     const granted = sortCallers(clients());
     // Includes clients still needing approval; each is marked below.
@@ -174,6 +226,20 @@ export function providerAccess(
       seen.title = caller.last_used ? dateTime(caller.last_used) : 'Never used';
       const item = el('li', name, seen, actions(removeAccess(caller, label)));
       item.className = 'route-access-client';
+      if (relay) {
+        const hasSlots = !!relay.client_values?.length;
+        const instructions = disclosure(
+          'Connection instructions',
+          relayHandoff(relay, location.origin, caller.client_values?.[relay.name]),
+        );
+        const tools = el(
+          'div',
+          ...(hasSlots ? [relayClientForm(relay, caller, label, true)] : []),
+          instructions,
+        );
+        tools.className = 'relay-access-tools';
+        item.append(tools);
+      }
       list.append(item);
     }
     section.append(list);
@@ -220,6 +286,15 @@ export function providerAccess(
     );
     if (!eligible.length) return undefined;
     const suffixes = duplicateSuffixes(current.callers);
+    if (relay?.client_values?.length) {
+      const section = el('div', el('h3', 'Approve clients'));
+      section.className = 'relay-pending-clients';
+      for (const caller of eligible) {
+        const name = clientLabel(caller, suffixes);
+        section.append(disclosure(`Approve ${name}`, relayClientForm(relay, caller, name, false)));
+      }
+      return section;
+    }
     const choices = eligible.map((caller) => {
       const label = clientLabel(caller, suffixes);
       const [chip, control] = check(
@@ -256,7 +331,7 @@ export function providerAccess(
     return form;
   }
 
-  function showToken(value: string, caller: ProxyCaller) {
+  function showToken(value: string, caller: ProxyCaller, submitted?: ProxyClientValues) {
     tokenShown = true;
     const token = input(value);
     token.readOnly = true;
@@ -301,15 +376,21 @@ export function providerAccess(
       ),
       tokenCopyRow(token, context),
       ...(configSnippet ? [configSnippet] : []),
-      ...group.routes.map(connectionDetails),
-      el(
-        'p',
-        'For curl examples, set TOKEN in your shell to this client token, not the administrator token.',
-      ),
-      el(
-        'p',
-        'For apps configured manually, point only this provider’s base URL at the proxy. Do not set a global HTTP_PROXY or HTTPS_PROXY; a global proxy variable would reroute other providers.',
-      ),
+      ...(relay
+        ? [relayHandoff(relay, location.origin, caller.client_values?.[relay.name] ?? submitted)]
+        : group.routes.map(connectionDetails)),
+      ...(relay
+        ? []
+        : [
+            el(
+              'p',
+              'For curl examples, set TOKEN in your shell to this client token, not the administrator token.',
+            ),
+            el(
+              'p',
+              'For apps configured manually, point only this provider’s base URL at the proxy. Do not set a global HTTP_PROXY or HTTPS_PROXY; a global proxy variable would reroute other providers.',
+            ),
+          ]),
       footer,
     );
     token.focus();
@@ -323,7 +404,8 @@ export function providerAccess(
     const name = input();
     name.required = true;
     name.maxLength = 80;
-    const form = el('form', field('Client name', name));
+    const slots = relay && relaySlotFields(relay);
+    const form = el('form', field('Client name', name), ...(slots ? [slots.fields] : []));
     form.id = `route-access-create-${group.id}`;
     let ready = false;
     const toggle = button('New client', () => setOpen(true));
@@ -336,10 +418,12 @@ export function providerAccess(
       form.hidden = !next;
       toggle.hidden = next;
       toggle.setAttribute('aria-expanded', String(next));
-      if (!next) name.value = '';
-      else if (ready) name.focus();
+      if (!next) {
+        name.value = '';
+        slots?.reset();
+      } else if (ready) name.focus();
     }
-    submit(
+    (relay ? relaySubmit : submit)(
       form,
       context,
       async () => {
@@ -351,16 +435,21 @@ export function providerAccess(
           return;
         const requested = name.value.trim();
         if (!requested) throw new Error('Enter a client name.');
+        const values = slots?.read();
         context.protectToken(true, true);
         let issued = false;
         try {
           context.announce('Creating client… wait for the one-time token.');
           const result = await mutate(() =>
-            api.createProviderCaller(requested, [group.id], current.revision),
+            relay && values
+              ? api.createProviderCaller(requested, [group.id], current.revision, {
+                  [relay.name]: values,
+                })
+              : api.createProviderCaller(requested, [group.id], current.revision),
           );
           issued = true;
           context.protectToken(true);
-          showToken(result.token, result.caller);
+          showToken(result.token, result.caller, values);
           try {
             // Reconcile revision/CSRF without discarding the only copy of the
             // token: a normal refresh would replace this whole view.
@@ -409,6 +498,14 @@ export function providerAccess(
     );
     scope.className = 'provider-note';
     parts.push(scope);
+    if (relay?.client_values?.length) {
+      const note = el(
+        'p',
+        'Set every per-client header when approving a client. Changing a value re-approves that client without issuing a new token.',
+      );
+      note.className = 'provider-note';
+      parts.push(note);
+    }
     if (current.mode === 'file') {
       const note = el(
         'p',

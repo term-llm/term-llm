@@ -417,3 +417,91 @@ func TestRunDisablesCapabilitiesAndRejectsToolCall(t *testing.T) {
 		t.Fatalf("native controls not disabled: %#v", req.Responses)
 	}
 }
+
+func TestBuildMessagesWithByteBudgetCapsOversizedToolReplay(t *testing.T) {
+	snapshot := []core.Message{
+		core.SystemText("system instructions"),
+		core.UserText("early turn"),
+		core.AssistantText("early answer"),
+		core.UserText("recent turn"),
+		{Role: core.RoleAssistant, Parts: []core.Part{{Type: core.PartToolCall, ToolCall: &core.ToolCall{ID: "c1", Name: "read", Arguments: []byte(`{"path":"big.log"}`)}}}},
+		{Role: core.RoleTool, Parts: []core.Part{{Type: core.PartToolResult, ToolResult: &core.ToolResult{ID: "c1", Name: "read", Content: strings.Repeat("log line\n", 25_000)}}}},
+		core.AssistantText("recent conclusion"),
+	}
+	const byteCap = 20_000
+	got, err := BuildMessagesWithByteBudget(snapshot, nil, "summarize the recent conclusion", "agy-bin", "gemini-4-neon", 0, byteCap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes := estimateFlattenedPromptBytes(got); bytes > byteCap {
+		t.Fatalf("flattened prompt bytes = %d, exceeds cap %d", bytes, byteCap)
+	}
+	joined := messageText(got)
+	if !strings.Contains(joined, "summarize the recent conclusion") {
+		t.Fatalf("question lost from byte-trimmed replay: %q", joined)
+	}
+}
+
+func TestBuildMessagesWithByteBudgetPreservesRecentImageUnderByteCap(t *testing.T) {
+	// Large base64 image (~200 KB -> ~50k tokens) with small text must NOT be
+	// stripped when model token window is large and flattened text is < 150 KB.
+	imageB64 := strings.Repeat("A", 200_000)
+	snapshot := []core.Message{
+		core.SystemText("system instructions"),
+		{
+			Role: core.RoleUser,
+			Parts: []core.Part{
+				{Type: core.PartText, Text: "inspect this screenshot"},
+				{Type: core.PartImage, ImageData: &core.ToolImageData{MediaType: "image/png", Base64: imageB64}},
+			},
+		},
+		core.AssistantText("I see the button."),
+	}
+	got, err := BuildMessagesWithByteBudget(snapshot, nil, "what color was the button?", "agy-bin", "gemini-4-neon", 0, 150_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundImage := false
+	for _, msg := range got {
+		for _, part := range msg.Parts {
+			if part.ImageData != nil && part.ImageData.Base64 == imageB64 {
+				foundImage = true
+			}
+		}
+	}
+	if !foundImage {
+		t.Fatal("recent image was stripped even though flattened text fit under 150 KB byte cap")
+	}
+}
+
+func TestBuildMessagesWithByteBudgetTruncatesOversizedToolCallArguments(t *testing.T) {
+	snapshot := []core.Message{
+		core.SystemText("system"),
+		core.UserText("write the huge file"),
+		{Role: core.RoleAssistant, Parts: []core.Part{{
+			Type: core.PartToolCall,
+			ToolCall: &core.ToolCall{
+				ID:         "call-1",
+				Name:       "write_file",
+				Arguments:  []byte(`{"path":"big.txt","content":"` + strings.Repeat("x", 200_000) + `"}`),
+				ThoughtSig: []byte("OPAQUE_SIG"),
+			},
+		}}},
+		{Role: core.RoleTool, Parts: []core.Part{{
+			Type:       core.PartToolResult,
+			ToolResult: &core.ToolResult{ID: "call-1", Name: "write_file", Content: "ok"},
+		}}},
+		core.AssistantText("wrote big.txt"),
+	}
+	const byteCap = 20_000
+	got, err := BuildMessagesWithByteBudget(snapshot, nil, "what path did you write?", "agy-bin", "gemini-4-neon", 0, byteCap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes := estimateFlattenedPromptBytes(got); bytes > byteCap {
+		t.Fatalf("flattened bytes = %d > %d", bytes, byteCap)
+	}
+	if !strings.Contains(messageText(got), "wrote big.txt") {
+		t.Fatalf("recent assistant reply lost instead of truncating tool call args: %q", messageText(got))
+	}
+}

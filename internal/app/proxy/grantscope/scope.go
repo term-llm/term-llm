@@ -15,11 +15,18 @@ type HeaderRule struct {
 }
 
 type Scope struct {
-	Rules     []HeaderRule
-	Account   string
-	WebSocket bool
-	Allow     []string
+	Rules            []HeaderRule
+	Account          string   `json:",omitempty"`
+	WebSocket        bool     `json:",omitempty"`
+	Allow            []string `json:",omitempty"`
+	CallerAuthHeader string   `json:",omitempty"`
+	CallerAuthPrefix string   `json:",omitempty"`
+	Redirects        string   `json:",omitempty"`
+	ClientValues     []string `json:",omitempty"`
 }
+
+// RelayPrefix keeps relay grants from being rebound to a non-relay route.
+const RelayPrefix = "relay:"
 
 func IsSRV(raw string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "srv:")
@@ -47,13 +54,14 @@ func (s Scope) LegacySRV(upstream string) string {
 
 func (s Scope) hash(origin, base string) string {
 	sort.Slice(s.Rules, func(i, j int) bool { return s.Rules[i].Header < s.Rules[j].Header })
-	return fingerprint(struct {
+	hash := fingerprint(struct {
 		Origin, Base string
-		Rules        []HeaderRule
-		Account      string   `json:",omitempty"`
-		WebSocket    bool     `json:",omitempty"`
-		Allow        []string `json:",omitempty"`
-	}{origin, base, s.Rules, s.Account, s.WebSocket, s.Allow})
+		Scope
+	}{origin, base, s})
+	if s.CallerAuthHeader != "" {
+		return RelayPrefix + hash
+	}
+	return hash
 }
 
 func canonicalBase(u *url.URL) string {

@@ -131,6 +131,9 @@ func TestOpenAIProviderEditUsesConfiguredModelAndMultipleImages(t *testing.T) {
 	openaiHTTPClient = &http.Client{
 		Transport: openAIImageRoundTripper(func(req *http.Request) (*http.Response, error) {
 			capturedContentType = req.Header.Get("Content-Type")
+			if req.Header.Get("X-Gateway") != "private" || req.Header.Get("Authorization") != "Bearer test-key" {
+				t.Error("multipart edit missing gateway or auth headers")
+			}
 			if req.Body != nil {
 				var err error
 				capturedBody, err = io.ReadAll(req.Body)
@@ -148,12 +151,17 @@ func TestOpenAIProviderEditUsesConfiguredModelAndMultipleImages(t *testing.T) {
 		}),
 	}
 
-	p := NewOpenAIProvider("test-key", "gpt-image-2")
+	t.Setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
+	cfg := &config.Config{Image: config.ImageConfig{OpenAI: config.ImageOpenAIConfig{APIKey: "test-key", Headers: map[string]string{"X-Gateway": "private", "Content-Type": "spoof"}}}}
+	p, err := NewImageProvider(cfg, "openai:gpt-image-2")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !p.SupportsMultiImage() {
 		t.Fatal("SupportsMultiImage() = false, want true for gpt-image-2")
 	}
 
-	_, err := p.Edit(context.Background(), EditRequest{
+	_, err = p.Edit(context.Background(), EditRequest{
 		Prompt: "combine these references",
 		InputImages: []InputImage{
 			{Path: "one.png", Data: []byte("img-1")},

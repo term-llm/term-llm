@@ -59,7 +59,7 @@ When helping with Git:
 - Explain the implications of destructive operations
 ```
 
-**Skill search order:** local (project, nearest directory first) → user (`~/.config/term-llm/skills/`) → ecosystem paths. The first skill with a given name wins.
+**Skill search order:** project directories first (nearest directory first), then user directories. At each project level, `.skills/` comes before any enabled ecosystem directories, such as `.claude/skills/` and `.agents/skills/`. The user search starts with `~/.config/term-llm/skills/` (`$XDG_CONFIG_HOME/term-llm/skills/` if set). The first skill with a given name wins.
 
 ### Invoke a skill from chat
 
@@ -250,7 +250,7 @@ The `--skills` flag overrides config for a single invocation:
 | `--skills all` | Enable discovery and on-demand activation of eligible skills; `always_enabled` still pins catalog metadata but no configured skill bodies are injected |
 | `--skills none` | Disable skills entirely for this command |
 
-A named list preloads only the explicitly named skills for that invocation and replaces the catalog-priority list for that run. The global `always_enabled` setting remains metadata-only; its configured pins are not retained by a named-list override. Bare names disable model-driven discovery and activation, while user-invocable skills remain available through slash commands. With `,+`, discovery remains available for eligible skills (not those in `never_auto` or marked `disable-model-invocation`). `--skills all` preserves the configured catalog pins but injects no configured skill bodies; `--skills none` disables skills.
+A named list preloads only the explicitly named skills for that invocation and replaces the catalog-priority list for that run. The global `always_enabled` setting remains metadata-only; its configured pins are not retained by a named-list override. Bare names disable model-driven discovery and activation, while user-invocable skills remain available through slash commands. With `,+`, skills in `never_auto` or marked `disable-model-invocation: true` are hidden from model discovery. The model can still call `activate_skill` by name for a skill in `never_auto` if model invocation is enabled and the skill does not set `disable-model-invocation: true`. `--skills all` preserves the configured catalog pins but injects no configured skill bodies; `--skills none` disables skills.
 
 ### How auto-loading works
 

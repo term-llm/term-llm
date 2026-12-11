@@ -97,6 +97,7 @@ type toolRequestMetaKey struct{}
 
 type toolRequestMeta struct {
 	callID string
+	meta   map[string]any
 }
 
 // ToolCallIDFromContext returns the model-authored tool-use ID supplied by a
@@ -104,6 +105,17 @@ type toolRequestMeta struct {
 func ToolCallIDFromContext(ctx context.Context) string {
 	meta, _ := ctx.Value(toolRequestMetaKey{}).(toolRequestMeta)
 	return meta.callID
+}
+
+// ToolRequestMeta returns a copy of client-supplied MCP metadata. Bridges must
+// still authenticate the transport and validate session ownership themselves.
+func ToolRequestMeta(ctx context.Context) map[string]any {
+	value, _ := ctx.Value(toolRequestMetaKey{}).(toolRequestMeta)
+	result := make(map[string]any, len(value.meta))
+	for key, item := range value.meta {
+		result[key] = item
+	}
+	return result
 }
 
 func startToolProgress(ctx context.Context, req *mcp.CallToolRequest, interval time.Duration) func() {
@@ -262,8 +274,9 @@ func (s *Server) startInternal(host string, port int, token string, tools []Tool
 			if req == nil || req.Params == nil {
 				return nil, errors.New("invalid call tool request: missing parameters")
 			}
+			ctx = context.WithValue(ctx, toolRequestMetaKey{}, toolRequestMeta{meta: req.Params.Meta})
 			if rawID, ok := req.Params.Meta["claudecode/toolUseId"].(string); ok && strings.TrimSpace(rawID) != "" {
-				ctx = context.WithValue(ctx, toolRequestMetaKey{}, toolRequestMeta{callID: strings.TrimSpace(rawID)})
+				ctx = context.WithValue(ctx, toolRequestMetaKey{}, toolRequestMeta{callID: strings.TrimSpace(rawID), meta: req.Params.Meta})
 			}
 			if response, ok := ctx.Value(toolResponseKey{}).(*toolResponse); ok {
 				response.start()

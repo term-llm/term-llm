@@ -93,11 +93,15 @@ func TestChatGPTFactoryDedicatedEndpoint(t *testing.T) {
 		if r.Header.Get("OpenAI-Organization") != "" || r.Header.Get("OpenAI-Project") != "" {
 			t.Error("platform headers leaked")
 		}
+		if r.Header.Get("X-Gateway") != "feature" || r.Header.Get("X-Codex") != "" {
+			t.Errorf("feature headers = %v", r.Header)
+		}
 		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1]}]}`))
 	}))
 	defer server.Close()
-	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"chatgpt": {BaseURL: "https://codex.invalid/backend-api/codex"}}}
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"chatgpt": {BaseURL: "https://codex.invalid/backend-api/codex", Headers: map[string]string{"X-Codex": "$(exit 7)"}}}}
 	cfg.Embed.ChatGPT.BaseURL = server.URL + "/proxy/v1/"
+	cfg.Embed.ChatGPT.Headers = map[string]string{"X-Gateway": "feature", "Authorization": "wrong"}
 	provider, err := NewEmbeddingProvider(cfg, "chatgpt")
 	if err != nil {
 		t.Fatal(err)
@@ -111,32 +115,40 @@ func TestChatGPTFactoryDedicatedEndpoint(t *testing.T) {
 	}
 }
 
-func TestChatGPTFactoryDefaultsIgnorePlatformAndCodex(t *testing.T) {
+func TestChatGPTFactoryUsesCodexRootOnlyForInheritance(t *testing.T) {
 	t.Setenv("OPENAI_BASE_URL", "https://platform.invalid/v1")
 	t.Setenv("OPENAI_ORG_ID", "platform-org")
 	t.Setenv("OPENAI_PROJECT_ID", "platform-project")
-	old := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = old })
-	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() != "https://api.openai.com/v1/embeddings" {
-			t.Errorf("url = %q", r.URL)
-		}
-		if r.Header.Get("OpenAI-Organization") != "" || r.Header.Get("OpenAI-Project") != "" {
-			t.Error("platform headers leaked")
-		}
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"data":[{"index":0,"embedding":[1]}]}`)), Request: r}, nil
-	})
-	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"chatgpt": {BaseURL: "https://codex.invalid/backend-api/codex"}}}
-	provider, err := NewEmbeddingProvider(cfg, "chatgpt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := provider.(*ChatGPTProvider)
-	p.loadCredentials = func() (*credentials.ChatGPTCredentials, error) {
-		return &credentials.ChatGPTCredentials{AccessToken: "oauth-test", ExpiresAt: time.Now().Add(time.Hour).Unix()}, nil
-	}
-	if _, err := p.Embed(context.Background(), EmbedRequest{Texts: []string{"hello"}}); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct{ name, root, url, header string }{
+		{"independent default", "", "https://api.openai.com/v1/embeddings", ""},
+		{"explicit Codex root", "https://chatgpt.com/backend-api/codex/", "https://chatgpt.com/backend-api/codex/embeddings", "codex"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = old })
+			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() != tc.url || r.Header.Get("X-Codex") != tc.header {
+					t.Errorf("unexpected provider request: %s %v", r.URL, r.Header)
+				}
+				if r.Header.Get("OpenAI-Organization") != "" || r.Header.Get("OpenAI-Project") != "" {
+					t.Error("platform headers leaked")
+				}
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"data":[{"index":0,"embedding":[1]}]}`)), Request: r}, nil
+			})
+			cfg := &config.Config{Providers: map[string]config.ProviderConfig{"chatgpt": {Headers: map[string]string{"X-Codex": "codex"}}}}
+			cfg.Embed.ChatGPT.BaseURL = tc.root
+			provider, err := NewEmbeddingProvider(cfg, "chatgpt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := provider.(*ChatGPTProvider)
+			p.loadCredentials = func() (*credentials.ChatGPTCredentials, error) {
+				return &credentials.ChatGPTCredentials{AccessToken: "oauth-test", ExpiresAt: time.Now().Add(time.Hour).Unix()}, nil
+			}
+			if _, err := p.Embed(context.Background(), EmbedRequest{Texts: []string{"hello"}}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

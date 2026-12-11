@@ -257,19 +257,20 @@ func debugRawHTTPErrorResponse(enabled bool, label string, resp *http.Response, 
 		return
 	}
 	var debugInfo strings.Builder
-	fmt.Fprintf(&debugInfo, "Status: %d %s\n", resp.StatusCode, resp.Status)
+	fmt.Fprintf(&debugInfo, "Status: %d %s\n", resp.StatusCode, providerhttp.DiagnosticText(resp, resp.Status))
 	debugInfo.WriteString("Headers:\n")
-	for key, values := range resp.Header {
+	for key, values := range providerhttp.DiagnosticHeaders(resp) {
 		for _, value := range values {
 			fmt.Fprintf(&debugInfo, "  %s: %s\n", key, value)
 		}
 	}
 	debugInfo.WriteString("Body:\n")
+	bodyText := providerhttp.DiagnosticText(resp, string(body))
 	var prettyBody bytes.Buffer
-	if json.Indent(&prettyBody, body, "", "  ") == nil {
+	if json.Indent(&prettyBody, []byte(bodyText), "", "  ") == nil {
 		debugInfo.WriteString(prettyBody.String())
 	} else {
-		debugInfo.Write(body)
+		debugInfo.WriteString(bodyText)
 	}
 	DebugRawSection(enabled, label, debugInfo.String())
 }
@@ -288,10 +289,6 @@ func newHTTPStatusError(provider string, resp *http.Response, body []byte) *HTTP
 
 func newHTTPStatusErrorMessage(message string, resp *http.Response, body []byte) *HTTPStatusError {
 	return providerhttp.NewStatusErrorMessage(message, resp, body)
-}
-
-func newHTTPStatusErrorMessageString(message string, statusCode int, status string, header http.Header, body string) *HTTPStatusError {
-	return providerhttp.NewStatusErrorMessageString(message, statusCode, status, header, body)
 }
 
 func buildCompatMessages(messages []Message) []opencompat.OAIMessage {

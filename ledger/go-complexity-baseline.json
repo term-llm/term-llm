@@ -1306,14 +1306,6 @@
       "origin": "remeasured"
     },
     {
-      "key": ".|internal/agyproxy/proxy.go|agyproxy|*Server|forward",
-      "complexity": 24,
-      "owner": "internal/agyproxy",
-      "rationale": "crossed 20 when counting moved to nesting-weighted branches and separately measured function literals; internal/agyproxy reduction is tracked by M7",
-      "removal_milestone": "M7",
-      "origin": "remeasured"
-    },
-    {
       "key": ".|internal/app/runtime/mcpstart/mcpstart.go|mcpstart||EnableMCPServersWithFeedback",
       "complexity": 26,
       "owner": "internal/app/ask",
@@ -2176,22 +2168,6 @@
       "rationale": "llm extraction owns one ordered domain responsibility; further reduction is tracked by M7",
       "removal_milestone": "M7",
       "origin": "extracted"
-    },
-    {
-      "key": ".|internal/llm/providers/clibin/agy_bin.go|clibin|*AgyBinProvider|Stream.func1",
-      "complexity": 27,
-      "owner": "llm",
-      "rationale": "crossed 20 when counting moved to nesting-weighted branches and separately measured function literals; llm reduction is tracked by M7",
-      "removal_milestone": "M7",
-      "origin": "remeasured"
-    },
-    {
-      "key": ".|internal/llm/providers/clibin/agy_bin.go|clibin|*AgyBinProvider|runCommand",
-      "complexity": 22,
-      "owner": "llm",
-      "rationale": "existing debt retained at its original declaration; complexity may only decrease",
-      "removal_milestone": "M7",
-      "origin": "existing"
     },
     {
       "key": ".|internal/llm/providers/clibin/claude_bin.go|clibin|*ClaudeBinProvider|Stream.func1",

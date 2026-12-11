@@ -17,6 +17,57 @@ The extension builder can inspect the app's actual source, write extension files
 
 Extensions affect the web process, not only the browser that enabled them. Other clients see changes when they reload. The settings panel shows whether the enabled list comes from config or boot flags.
 
+## Install from GitHub
+
+Any GitHub repository with an `extension.yaml` at its root, or in a subdirectory, can be installed:
+
+```bash
+term-llm extensions install term-llm/term-llm/examples/extensions/dracula
+term-llm extensions install owner/repo@v1.2.0              # a branch, tag or commit
+term-llm extensions install owner/repo/themes/dracula      # a subdirectory
+term-llm extensions install https://github.com/owner/repo/tree/main/themes/dracula
+term-llm extensions install owner/repo --name glow         # choose the extension ID
+```
+
+term-llm resolves the ref to an exact commit, downloads that commit's archive and shows the title, source, commit, file count and whether the extension contains JavaScript before asking to install. It does not run `git` or anything from the repository. Only the manifest, supported assets, and Markdown, text and license files are kept; links and hidden files are not. The same file-count and size limits as the extension scanner apply, and the files are validated before they are moved into place. The ID defaults to the subdirectory name, or the repository name without a `term-llm-` prefix.
+
+Installed extensions start disabled. Enable them in Settings like any other extension. Install refuses an ID that the enabled list (`extensions.yaml`, or `serve.extensions` when that file does not exist) already names, so nothing turns on without you choosing it.
+
+```bash
+term-llm extensions                   # list extensions, their status and source
+term-llm extensions update dracula    # show changed files, then ask to update
+term-llm extensions update --all
+term-llm extensions update dracula --ref v2.0.0
+term-llm extensions rollback dracula  # restore the version the last update replaced
+term-llm extensions remove dracula    # also removes it from the enabled list
+```
+
+Extensions never update on their own. An update lists the files it adds, changes and removes relative to the installed copy, and asks again before turning a CSS-only extension into one that runs JavaScript; `--yes` does not approve that, so unattended updates need `--allow-js` as well. The install record keeps a hash of every file, so an update also lists the files you or the extension builder edited, added or deleted since install. It asks again before replacing them, and unattended updates need `--overwrite-local`. Installs recorded before per-file hashes existed can only tell that something was edited, not which files. Files in the installed copy that are not extension files, such as local build output, are listed and left in the rollback copy. The replaced version is kept in `.previous/` for one rollback; running `rollback` again returns to the newer version. `install`, `update` and `remove` ask for confirmation; pass `--yes` to skip it, which is required without a terminal.
+
+Install, update, rollback and remove take a lock on the extensions directory, as does saving the enabled list in Settings, so concurrent runs wait for each other. Each multi-step change is journaled; if one is interrupted, the next command (or a rescan in Settings) finishes it when its install record was written and undoes it otherwise. An update also stops if the installed files change between showing you the update and applying it.
+
+Install records live in `extensions/extensions.lock.json`. Extensions you made yourself have no record, and `update` and `remove` refuse to touch them. Set `GITHUB_TOKEN` for private repositories and higher GitHub API rate limits; `GITHUB_API_URL` points at another API root, and the token is only sent to it over HTTPS or loopback. A running `term-llm serve web` picks up changes after **Rescan files** in Settings.
+
+### Safety checks
+
+Before every install and update, a static check reads the extension's JavaScript, CSS and SVG without running them and flags patterns such as network requests (`fetch`, `WebSocket`, `sendBeacon`), `eval`, remote or runtime-chosen imports, reading the web UI's sign-in token or browser storage, encoded strings, external URLs, minified code, remote CSS `url()` and scripts in SVG. Lines that are only comments are not checked for URLs, so bundled libraries' license headers don't flag. The check is a fixed set of patterns: text in the code cannot argue it out of a finding, but a determined author can write code it misses, and some findings are harmless. Findings are shown with their file, line and severity.
+
+For an extension with JavaScript that isn't official, term-llm then offers an AI review. Official means a repository in the `term-llm` GitHub organization at a commit on that repository's default branch. GitHub serves commits from forks through the parent repository, so a commit from a pull request or fork is shown as an unverified publisher and treated like any other community extension. A repository that redirects (for example after moving out of the organization) is not official either:
+
+```text
+This extension contains JavaScript. Scan it before installing? [Y/n]
+```
+
+The review uses the built-in `extension-reviewer` agent's prompt and model preferences, and your default provider otherwise. It runs as a single model call with no tools: the extension's files are sent in the prompt as untrusted data, so nothing in them can make the reviewer run anything. It explains in plain words what the code does and lists concerns with a severity. Updates send added files, and diffs plus the full new text of changed files; when the manifest changes, its entry points are sent in full too. The static check on an update covers lines that are not already in the installed copy. Large extensions are reviewed in part, and the review says which files it skipped. Without a configured provider, only the static check runs; when you asked for the review with `--scan` or `--provider`, the command stops instead. Choosing a provider asks for the review the same way `--scan` does.
+
+```bash
+term-llm extensions install owner/repo --scan              # always review, even official or CSS-only
+term-llm extensions install owner/repo --no-scan           # static check only
+term-llm extensions install owner/repo --provider claude-bin:sonnet
+```
+
+With `--yes`, the AI review runs without asking. When either check reports a high-severity issue, the review is incomplete (files left out to fit its size limit could hold anything), or the review runs but fails (a reply it can't read counts, since extension code can cause one on purpose), the confirmation asks to proceed anyway and `--yes` alone does not approve it; pass `--accept-risk` as well. Extensions that call the term-llm API read the sign-in token and get a high-severity static finding, as do bundles that build code at runtime with `new Function`, so installing them unattended needs `--accept-risk`. Neither check is a guarantee. Only install code you trust.
+
 ## Directory and manifest
 
 By default, extensions live in `$XDG_CONFIG_HOME/term-llm/extensions`, or `~/.config/term-llm/extensions` when XDG_CONFIG_HOME is unset:
@@ -24,6 +75,7 @@ By default, extensions live in `$XDG_CONFIG_HOME/term-llm/extensions`, or `~/.co
 ```text
 extensions/
   extensions.yaml       # ordered enabled list
+  extensions.lock.json  # where installed extensions came from
   dracula/
     extension.yaml
     style.css

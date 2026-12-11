@@ -82,26 +82,23 @@ func (p *GrokProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 }
 
 func (p *GrokProvider) ListModelsWithFreshness(ctx context.Context) ([]ModelInfo, bool, error) {
-	if p.baseURL != "" || p.creds.Delegated() {
-		if _, ok := proxyclient.Lookup(p.baseURL); ok {
-			models, err := listDelegatedGrokModels(ctx, p.baseURL)
-			return models, err == nil, err
-		}
-		if p.creds.Delegated() {
-			return nil, false, errGrokCatalogBinding
-		}
-		models, err := p.fetchGrokModels(ctx)
+	if _, ok := proxyclient.Lookup(p.baseURL); ok {
+		models, err := listDelegatedGrokModels(ctx, p.baseURL)
 		return models, err == nil, err
 	}
-	if cache, err := loadGrokModelsCache(p.creds.AccountID); err == nil && time.Since(cache.FetchedAt) <= grokModelsCacheTTL {
+	if p.creds.Delegated() {
+		return nil, false, errGrokCatalogBinding
+	}
+	scope := p.directCatalogScope()
+	if cache, err := scope.load(); err == nil && time.Since(cache.FetchedAt) <= grokModelsCacheTTL {
 		return cache.Models, true, nil
 	}
 	models, err := p.fetchGrokModels(ctx)
 	if err == nil {
-		_ = saveGrokModelsCache(grokModelsCache{AccountID: p.creds.AccountID, FetchedAt: time.Now(), Models: models})
+		_ = p.directCatalogScope().save(grokModelsCache{FetchedAt: time.Now(), Models: models})
 		return models, true, nil
 	}
-	if cache, cacheErr := loadGrokModelsCache(p.creds.AccountID); cacheErr == nil && len(cache.Models) > 0 {
+	if cache, cacheErr := p.directCatalogScope().load(); cacheErr == nil && len(cache.Models) > 0 {
 		return cache.Models, false, nil
 	}
 	return nil, false, err
@@ -122,19 +119,19 @@ func (p *GrokProvider) fetchGrokModels(ctx context.Context) ([]ModelInfo, error)
 	if p.baseURL != "" {
 		endpoint = p.baseURL + "/models"
 	}
-	models, err := requestGrokModels(ctx, endpoint, p.creds.AccessToken, p.creds.AccountID)
+	models, err := requestGrokModels(ctx, endpoint, p.creds.AccessToken, p.creds.AccountID, p.configuredHeaders)
 	if !errors.Is(err, errGrokModelsUnauthorized) {
 		return models, err
 	}
 	if err := refreshGrokSession(ctx, p.creds, true); err != nil {
 		return nil, fmt.Errorf("refresh Grok session: %w", err)
 	}
-	return requestGrokModels(ctx, endpoint, p.creds.AccessToken, p.creds.AccountID)
+	return requestGrokModels(ctx, endpoint, p.creds.AccessToken, p.creds.AccountID, p.configuredHeaders)
 }
 
 var errGrokModelsUnauthorized = errors.New("Grok models request failed: HTTP 401")
 
-func requestGrokModels(ctx context.Context, endpoint, token, accountID string) ([]ModelInfo, error) {
+func requestGrokModels(ctx context.Context, endpoint, token, accountID string, extras map[string]string) ([]ModelInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -153,7 +150,7 @@ func requestGrokModels(ctx context.Context, endpoint, token, accountID string) (
 	if client == nil {
 		client = defaultHTTPClient
 	}
-	resp, err := proxyclient.Do(client, req)
+	resp, err := proxyclient.Do(directEndpointClient(client, endpoint, true, extras), req)
 	if err != nil {
 		return nil, fmt.Errorf("Grok models request failed: %w", err)
 	}

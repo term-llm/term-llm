@@ -19,7 +19,7 @@ const css = asset('proxy.css');
 const snapshot: ProxyState = {
   defaults: null,
   providers: [],
-  auth: 'token',
+  auth: 'bearer',
   mode: 'ui',
   revision: 1,
   routes: [],
@@ -82,7 +82,7 @@ test('Requests checks only the selected capture and reveals transient, paged tex
       case 'assets/proxy.css':
         return route.fulfill({ contentType: 'text/css', body: css });
       case 'api/auth/status':
-        return route.fulfill({ json: { auth: 'token' } });
+        return route.fulfill({ json: { auth: 'bearer' } });
       case 'api/state':
         return route.fulfill({ json: snapshot });
       case 'api/requests':

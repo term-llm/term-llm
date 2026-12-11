@@ -21,6 +21,16 @@ import (
 	"time"
 )
 
+const callersQuery = callerSelect + callerOrder
+
+func (s *store) callers() ([]Caller, error) {
+	return listCallers(context.Background(), s.db, nil, "")
+}
+
+func (s *store) createCaller(name string, grants []string, snap *snapshot) (Caller, string, error) {
+	return s.insertCaller(context.Background(), name, grants, snap, "", "", nil)
+}
+
 func testService(t testing.TB) *Service {
 	t.Helper()
 	dir := t.TempDir()

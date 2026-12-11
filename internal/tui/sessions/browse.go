@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"fmt"
+	"github.com/term-llm/term-llm/internal/sessiondelete"
 	"sort"
 	"strings"
 	"time"
@@ -520,7 +521,7 @@ func (m *Model) openInspector(sessionID string) (tea.Model, tea.Cmd) {
 // doDelete deletes a session
 func (m *Model) doDelete(sessionID string) (tea.Model, tea.Cmd) {
 	ctx := context.Background()
-	if err := m.store.Delete(ctx, sessionID); err != nil {
+	if err := sessiondelete.Delete(ctx, m.store, sessionID); err != nil {
 		m.err = err
 		return m, nil
 	}

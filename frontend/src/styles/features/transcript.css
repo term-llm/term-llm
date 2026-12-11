@@ -682,15 +682,63 @@
   font-weight: 600;
 }
 
-.markdown-body a {
+.markdown-body a[href] {
   color: var(--link);
   text-decoration: underline;
   text-decoration-color: var(--link-underline);
   text-underline-offset: 0.15em;
 }
 
-.markdown-body a:hover {
+.markdown-body a[href]:hover {
   text-decoration-color: currentcolor;
+}
+
+.markdown-body .file-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  max-width: 100%;
+  padding: 0.05em 0.38em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--code-inline-bg);
+  color: var(--link);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  font-variant-ligatures: none;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  direction: ltr;
+}
+
+.markdown-body .file-link:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+
+.markdown-body .file-link:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.markdown-body .file-link svg {
+  align-self: center;
+  flex-shrink: 0;
+  width: 0.9em;
+  height: 0.9em;
+}
+
+.markdown-body .file-link code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1em;
+}
+
+.markdown-body .file-link-lines {
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .markdown-body .katex {

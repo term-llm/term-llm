@@ -520,6 +520,17 @@ func (s *LoggingStore) GetBranchTree(ctx context.Context, sessionID string) (Bra
 	return tree, err
 }
 
+func (s *LoggingStore) IsBranchParentAtForkTip(ctx context.Context, childSessionID string) (bool, error) {
+	if checker, ok := s.Store.(interface {
+		IsBranchParentAtForkTip(context.Context, string) (bool, error)
+	}); ok {
+		atTip, err := checker.IsBranchParentAtForkTip(ctx, childSessionID)
+		s.logOnce("IsBranchParentAtForkTip", err)
+		return atTip, err
+	}
+	return false, nil
+}
+
 // PreviousUserPrompt delegates the optional PromptHistoryStore capability when
 // the wrapped store supports it.
 func (s *LoggingStore) PreviousUserPrompt(ctx context.Context, agent string, beforeID int64) (*PromptHistoryEntry, error) {

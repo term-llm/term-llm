@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"net/http"
 	"os"
@@ -19,6 +18,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/core/stream"
 	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 )
 
@@ -28,9 +28,10 @@ var (
 	ollamaReasoningEfforts   = []string{"low", "medium", "high", "xhigh"}
 )
 
-// Options holds Ollama-native generation knobs that have no equivalent
-// in the shared Request struct.
+// Options holds resolved connection settings and Ollama-native generation knobs.
 type Options struct {
+	Headers         map[string]string // Extra headers; managed auth and protocol headers are ignored.
+	APIKey          string            // Optional native Bearer credential.
 	Think           *bool
 	ThinkLevel      string
 	TopK            *int
@@ -44,9 +45,12 @@ type Options struct {
 // It supports the think flag (for extended reasoning models like Qwen3),
 // tool calls, and Ollama-native sampling options.
 type Provider struct {
-	baseURL string
-	model   string
-	opts    Options
+	baseURL   string
+	model     string
+	opts      Options
+	headers   map[string]string
+	cacheKey  string
+	proxyRoot string
 
 	capabilitiesMu  sync.RWMutex
 	thinkingByModel map[string]bool
@@ -84,11 +88,26 @@ func New(baseURL, model string, opts Options) *Provider {
 	// "localhost", Go may resolve it to ::1 (IPv6) on dual-stack systems,
 	// causing "connect: connection refused" even when Ollama is running.
 	// Normalise to the explicit IPv4 loopback address to match the default.
-	baseURL = strings.Replace(baseURL, "://localhost:", "://127.0.0.1:", 1)
+	binding, bound := proxyclient.Lookup(baseURL)
+	if !bound {
+		normalized := strings.Replace(baseURL, "://localhost:", "://127.0.0.1:", 1)
+		if normalized != baseURL {
+			baseURL = normalized
+			binding, bound = proxyclient.Lookup(baseURL)
+		}
+	}
 	if model == "" {
 		model = ollamaChatDefaultModel
 	}
+	if bound {
+		opts.Headers, opts.APIKey = nil, "" // The delegated route owns upstream authentication.
+	}
+	headers := requestHeaders(opts)
+	opts.Headers = nil // The provider owns an immutable copy of the wire headers.
 	return &Provider{
+		headers:         headers,
+		cacheKey:        ollamaModelCacheKey(baseURL, opts.APIKey, headers, binding),
+		proxyRoot:       binding.Root,
 		baseURL:         baseURL,
 		model:           model,
 		opts:            opts,
@@ -107,6 +126,9 @@ func (p *Provider) Name() string {
 }
 
 func (p *Provider) Credential() string {
+	if p.opts.APIKey != "" {
+		return "api_key"
+	}
 	return "free"
 }
 
@@ -420,7 +442,7 @@ func (p *Provider) showModel(ctx context.Context, model string) (ollamaShowRespo
 		return ollamaShowResponse{}, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	resp, err := proxyclient.Do(currentHTTPClient(), httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return ollamaShowResponse{}, fmt.Errorf("Ollama show request failed for %q: %w", model, err)
 	}
@@ -478,13 +500,14 @@ func splitOllamaReasoningSuffix(model string) (string, string) {
 }
 
 func (p *Provider) resolveReasoningSuffix(ctx context.Context, model string) (string, string, error) {
-	for _, info := range GetCachedOllamaModelInfos(p.baseURL) {
+	infos := p.cachedModelInfos()
+	for _, info := range infos {
 		if strings.EqualFold(strings.TrimSpace(info.ID), strings.TrimSpace(model)) {
 			p.rememberThinkingSupport(model, len(info.ReasoningEfforts) > 0)
 			return model, "", nil
 		}
 	}
-	if base, effort, _, ok := CachedOllamaModelEffort(p.baseURL, model); ok && effort != "" {
+	if base, effort, _, ok := cachedModelEffort(infos, model); ok && effort != "" {
 		p.rememberThinkingSupport(base, true)
 		return base, effort, nil
 	}
@@ -630,7 +653,7 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (core.Stream, e
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := proxyclient.Do(currentHTTPClient(), httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("Ollama request failed (is Ollama running at %s?): %w", p.baseURL, err)
 	}
@@ -749,7 +772,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]core.ModelInfo, error) {
 		return nil, err
 	}
 
-	resp, err := proxyclient.Do(currentHTTPClient(), httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("Ollama request failed (is Ollama running at %s?): %w", p.baseURL, err)
 	}
@@ -827,7 +850,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]core.ModelInfo, error) {
 		return models, err
 	}
 	if !enrichmentFailed.Load() {
-		refreshOllamaModelCache(p.baseURL, models)
+		p.writeModelCache(models)
 	}
 	return models, nil
 }

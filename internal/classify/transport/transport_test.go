@@ -34,17 +34,20 @@ func TestNewDefaultsAndValidation(t *testing.T) {
 func TestDoUsesErrorMessageAndRedacts(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte(`{"m":"bad Ada with k"}`))
+		w.Write([]byte(`{"m":"bad Ada with k and gateway-tenant \"fixture\""}`))
 	}))
 	defer srv.Close()
-	c, err := New(Config{Provider: "p", APIKey: "k", BaseURL: srv.URL, ErrorMessage: func(body []byte) string {
+	c, err := New(Config{Provider: "p", APIKey: "k", BaseURL: srv.URL, Headers: map[string]string{"X-Route": `gateway-tenant "fixture"`}, ErrorMessage: func(body []byte) string {
+		if !strings.Contains(string(body), `gateway-tenant \"fixture\"`) {
+			t.Errorf("error extractor did not receive the original response: %s", body)
+		}
 		return strings.TrimSuffix(strings.TrimPrefix(string(body), `{"m":"`), `"}`)
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = c.Do(context.Background(), http.MethodPost, "/x", []byte(`{}`), []byte(`"Ada"`))
-	if err == nil || err.Error() != "p POST /x failed: 400 Bad Request: bad [redacted] with [redacted]" {
+	if err == nil || err.Error() != "p POST /x failed: 400 Bad Request: bad [redacted] with [redacted] and [redacted]" {
 		t.Fatalf("err = %v", err)
 	}
 }

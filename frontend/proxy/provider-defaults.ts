@@ -24,7 +24,11 @@ function slotOptions(state: ProxyState, slot: ProxyDefaultSlot): [string, string
   // the exact selector declared by that route's profile (not its name).
   const prefix = `${slot}: `;
   const options: [string, string][] = [['', 'None']];
+  const relays = new Set(
+    state.providers.filter((provider) => provider.family === 'relay').map(({ id }) => id),
+  );
   for (const route of state.routes) {
+    if (relays.has(route.provider)) continue;
     const match = route.serves.find((entry) => entry.startsWith(prefix));
     if (!match) continue;
     const selector = match.slice(prefix.length);

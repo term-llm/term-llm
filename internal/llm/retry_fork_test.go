@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/llm/mockprovider"
 )
 
@@ -35,6 +36,10 @@ func (p *retryForkProvider) ForkConversationAtBoundary(state []byte, request []c
 
 func (p *retryForkProvider) ForkHelperConversation() (core.Provider, bool) {
 	return &retryForkProvider{Provider: p.Provider, boundary: retryForkBoundary{SessionID: p.boundary.SessionID}}, true
+}
+
+func (p *retryForkProvider) HelperPromptByteBudget() int {
+	return 150_000
 }
 
 func TestRetryProviderForwardsSuccessfulBoundaryFork(t *testing.T) {
@@ -90,5 +95,50 @@ func TestRetryProviderForwardsSuccessfulSuffixFork(t *testing.T) {
 	}
 	if clone.boundary.SessionID != liveBoundary.SessionID || clone.boundary.MessagesSent != 0 || live.boundary != liveBoundary {
 		t.Fatalf("clone boundary = %+v, live = %+v; want resumed session, helper-local offset zero, and unchanged live", clone.boundary, live.boundary)
+	}
+}
+
+func TestRetryProviderForwardsHelperPromptByteBudget(t *testing.T) {
+	live := &retryForkProvider{Provider: mockprovider.NewMockProvider("live")}
+	wrapped := WrapWithRetry(live, DefaultRetryConfig())
+	if got := HelperPromptByteBudget(wrapped); got != 150_000 {
+		t.Fatalf("HelperPromptByteBudget(wrapped) = %d, want 150000", got)
+	}
+	if got := HelperPromptByteBudget(mockprovider.NewMockProvider("plain")); got != 0 {
+		t.Fatalf("HelperPromptByteBudget(plain) = %d, want 0", got)
+	}
+}
+
+type nonIsolatingCleanerProvider struct {
+	*mockprovider.MockProvider
+	cleanups int
+}
+
+func (p *nonIsolatingCleanerProvider) CleanupMCP() { p.cleanups++ }
+
+func TestRetryProviderIsolateReturnsSelfWhenInnerCannotIsolate(t *testing.T) {
+	inner := &nonIsolatingCleanerProvider{
+		MockProvider: mockprovider.NewMockProvider("plain").AddTextResponse("handover doc"),
+	}
+	wrapped := WrapWithRetry(inner, DefaultRetryConfig())
+	if got := isolatedConversationProvider(wrapped); got != wrapped {
+		t.Fatalf("isolatedConversationProvider(wrapped) returned new wrapper %p != %p", got, wrapped)
+	}
+	if _, err := Handover(
+		t.Context(),
+		wrapped,
+		"m",
+		"old sys",
+		"new sys",
+		[]core.Message{core.UserText("work"), core.AssistantText("done")},
+		"agent-a",
+		"agent-b",
+		engine.CompactionConfig{InputLimit: 10_000},
+		engine.HandoverOptions{AllowProviderFork: true},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if inner.cleanups != 0 {
+		t.Fatalf("handover cleaned up live non-isolating provider (%d cleanups)", inner.cleanups)
 	}
 }

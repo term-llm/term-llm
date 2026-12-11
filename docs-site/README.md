@@ -1,10 +1,10 @@
 # term-llm site
 
-The product homepage and documentation are built with **Hugo Extended 0.170.1**, matching the pinned version in the docs deployment workflow. The site is static: no frontend framework, hosted search service, remote fonts, or runtime package installation is required in production.
+The product homepage and documentation are built with **Hugo Extended 0.171.2**, matching the pinned version in the docs deployment workflow. The site is static: no frontend framework, hosted search service, remote fonts, or runtime package installation is required in production.
 
 ## Develop
 
-Run from the repository root with Hugo and Node.js 24 or newer installed. With mise, install and select the matching Hugo version using `mise use --global hugo-extended@0.170.1`.
+Run from the repository root with Hugo and Node.js 24 or newer installed. With mise, install and select the matching Hugo version using `mise use --global hugo-extended@0.171.2`.
 
 ```bash
 npm --prefix docs-site ci
@@ -147,6 +147,11 @@ while vertical gestures scroll the page. Inert edge copies make looping seamless
 Without JavaScript, the opening image and links to all six originals remain.
 `npm test` covers these behaviors, native touch input, theme assets, image-size
 budgets, enlargement, and compact MacBook/mobile viewports.
+
+The iPhone and iPad feature uses a demo screenshot from the
+[term-llm App Store listing](https://apps.apple.com/app/term-llm/id6816673106)
+and Apple’s [official App Store badge](https://developer.apple.com/app-store/marketing/guidelines/).
+Both are served locally.
 
 Regenerate the 1200×630 social image independently:
 

@@ -1,4 +1,5 @@
 import { moveNode, preparedHTML, publishMarkdown } from '../domain/markdown-publication';
+import { formatFileLocation } from '../domain/file-links';
 import { iconHTML } from './Icon';
 import { StoreContext } from '../app/context';
 import type { AppStore } from '../stores/app-store';
@@ -666,6 +667,23 @@ export function Markdown({
           event.preventDefault();
           event.stopPropagation();
           void handleCodeCopy(copyButton);
+          return;
+        }
+        const fileLink = target.closest<HTMLButtonElement>('button.file-link[data-file-path]');
+        if (fileLink && event.currentTarget.contains(fileLink)) {
+          event.preventDefault();
+          event.stopPropagation();
+          const path = fileLink.dataset.filePath || '';
+          if (!path) return;
+          const rawLine = Number.parseInt(fileLink.dataset.fileLine || '', 10);
+          const rawEndLine = Number.parseInt(fileLink.dataset.fileEndLine || '', 10);
+          const line = Number.isSafeInteger(rawLine) && rawLine > 0 ? rawLine : undefined;
+          const endLine =
+            line && Number.isSafeInteger(rawEndLine) && rawEndLine > line ? rawEndLine : undefined;
+          const label =
+            fileLink.querySelector('.file-link-label')?.textContent?.trim() || undefined;
+          if (store) store.openFilePreview({ path, line, endLine, label });
+          else void copyText(formatFileLocation({ path, line, endLine })).catch(() => {});
           return;
         }
         const audioCard = target.closest('.audio-media-card');

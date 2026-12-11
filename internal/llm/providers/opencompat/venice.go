@@ -41,7 +41,7 @@ func (p *VeniceProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.customBaseURL {
+	if p.customBaseURL || p.HasConfiguredHeaders() {
 		return models, nil
 	}
 	for i := range models {

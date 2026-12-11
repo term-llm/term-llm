@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
+	"github.com/term-llm/term-llm/internal/llm/providers/ollama"
 )
 
 func TestShellCompletionSkipsInheritedPprofServer(t *testing.T) {
@@ -89,24 +90,32 @@ func TestRefreshAgyBinCompletionCache(t *testing.T) {
 	var calls int
 	var gotModel string
 	var gotEnv map[string]string
-	refreshAgyBinModelsForCompletion = func(ctx context.Context, model string, env map[string]string) error {
+	var gotRoot string
+	refreshAgyBinModelsForCompletion = func(ctx context.Context, pc config.ProviderConfig) error {
 		calls++
-		gotModel = model
-		gotEnv = env
+		gotModel, gotEnv, gotRoot = pc.Model, pc.Env, pc.ProxyBinding
 		if _, ok := ctx.Deadline(); !ok {
 			t.Fatal("completion refresh context has no deadline")
 		}
 		return nil
 	}
 
+	legacy := false
 	cfg := &config.Config{Providers: map[string]config.ProviderConfig{
 		"my-agy": {
 			Type:  config.ProviderTypeAgyBin,
+			Safe:  &legacy,
 			Model: "gemini-3.8-flash-high",
 			Env:   map[string]string{"AGY_TEST": "value"},
 		},
+		"proxy-agy": {
+			Type:         config.ProviderTypeAgyBin,
+			ProxyBinding: "https://proxy.example.test/agy",
+			Model:        "gemini-3.8-flash-high",
+		},
 		"pinned-agy": {
 			Type:   config.ProviderTypeAgyBin,
+			Safe:   &legacy,
 			Models: []string{"gemini-custom"},
 		},
 	}}
@@ -116,9 +125,10 @@ func TestRefreshAgyBinCompletionCache(t *testing.T) {
 		t.Fatalf("refresh calls/model/env = %d/%q/%v", calls, gotModel, gotEnv)
 	}
 
-	refreshAgyBinCompletionCache("agy-bin:", nil)
-	if calls != 2 {
-		t.Fatalf("built-in agy-bin refresh calls = %d, want 2", calls)
+	// Preserve the binding even without an environment marker.
+	refreshAgyBinCompletionCache("proxy-agy:", cfg)
+	if calls != 2 || gotRoot != cfg.Providers["proxy-agy"].ProxyBinding {
+		t.Fatalf("proxy-bound agy-bin refresh calls = %d, want 2", calls)
 	}
 
 	refreshAgyBinCompletionCache("my-agy", cfg)
@@ -276,7 +286,10 @@ func TestRefreshEndpointCompletionCache(t *testing.T) {
 
 	var calls int
 	var got config.ProviderConfig
-	refreshEndpointModelsForCompletion = func(ctx context.Context, providerCfg config.ProviderConfig) error {
+	refreshEndpointModelsForCompletion = func(ctx context.Context, provider string, providerCfg config.ProviderConfig) error {
+		if provider != "muse" {
+			t.Errorf("refresh selected %q, want muse", provider)
+		}
 		calls++
 		got = providerCfg
 		if _, ok := ctx.Deadline(); !ok {
@@ -301,7 +314,7 @@ func TestRefreshEndpointCompletionCache(t *testing.T) {
 	}}
 
 	refreshEndpointCompletionCache("muse:muse-", cfg)
-	if calls != 1 || got.BaseURL != "https://api.meta.ai/v1" || got.ResolvedAPIKey != "muse-key" || got.Model != "muse-wonder-full-1.0-contributor" {
+	if calls != 1 || got.BaseURL != "https://api.meta.ai/v1" || got.APIKey != "muse-key" || got.Model != "muse-wonder-full-1.0-contributor" {
 		t.Fatalf("refresh calls/cfg = %d/%+v", calls, got)
 	}
 
@@ -317,9 +330,15 @@ func TestRefreshEndpointCompletionCache(t *testing.T) {
 
 func TestEndpointCompletionUsesLiveEndpointModels(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("OPENAI_ORG_ID", "test-org")
+	t.Setenv("OPENAI_PROJECT_ID", "ambient-project")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {
 			t.Errorf("requested path = %q, want /v1/models", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-key" || r.Header.Get("X-Tenant") != "team" ||
+			r.Header.Get("OpenAI-Organization") != "test-org" || r.Header.Get("OpenAI-Project") != "configured-project" {
+			t.Error("catalog request missing Platform auth or scoped headers")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"data":[{"id":"muse-live-1"},{"id":"muse-live-2"}]}`)
@@ -331,6 +350,7 @@ func TestEndpointCompletionUsesLiveEndpointModels(t *testing.T) {
 			Type:    config.ProviderTypeOpenAI,
 			BaseURL: server.URL + "/v1",
 			APIKey:  "test-key",
+			Headers: map[string]string{"X-Tenant": "team", "OpenAI-Project": "configured-project", "Authorization": "not-the-key"},
 			Model:   "muse-configured",
 		},
 	}}
@@ -349,6 +369,9 @@ func TestEndpointCompletionUsesLiveEndpointModels(t *testing.T) {
 func TestOllamaModelCompletionsUseLiveEndpoint(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer gateway-key" || r.Header.Get("X-Tenant") != "team" {
+			t.Error("Ollama catalog or model detail request missing scoped auth")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/tags":
@@ -377,6 +400,8 @@ func TestOllamaModelCompletionsUseLiveEndpoint(t *testing.T) {
 		"remote": {
 			Type:    config.ProviderTypeOllama,
 			BaseURL: server.URL,
+			APIKey:  "gateway-key",
+			Headers: map[string]string{"X-Tenant": "team", "Authorization": "not-the-key"},
 			Model:   "remote-only:latest",
 		},
 	}}
@@ -413,6 +438,12 @@ func TestOllamaModelCompletionsUseLiveEndpoint(t *testing.T) {
 	if gotProviders := llm.GetProviderCompletions("remote-", false, cfg); !slices.Equal(gotProviders, wantProviderEfforts) {
 		t.Fatalf("provider effort completions = %v, want %v", gotProviders, wantProviderEfforts)
 	}
+	other := cfg.Providers["remote"]
+	other.Headers = map[string]string{"X-Tenant": "other-team"}
+	cfg.Providers["remote"] = other
+	if got := llm.GetProviderCompletions("remote:", false, cfg); !slices.Equal(got, []string{"remote:remote-only:latest"}) {
+		t.Fatalf("completion for another tenant leaked model IDs or efforts: %v", got)
+	}
 }
 
 func TestRefreshOllamaCompletionCacheUsesLongestProviderPrefix(t *testing.T) {
@@ -420,7 +451,7 @@ func TestRefreshOllamaCompletionCacheUsesLongestProviderPrefix(t *testing.T) {
 	t.Cleanup(func() { refreshOllamaModelsForCompletion = original })
 
 	var gotBaseURL string
-	refreshOllamaModelsForCompletion = func(_ context.Context, baseURL, _ string) error {
+	refreshOllamaModelsForCompletion = func(_ context.Context, baseURL, _ string, _ ollama.Options) error {
 		gotBaseURL = baseURL
 		return nil
 	}
@@ -547,13 +578,13 @@ func TestRefreshAnthropicCompletionCache(t *testing.T) {
 	}
 
 	cfg := &config.Config{Providers: map[string]config.ProviderConfig{
-		"anthropic":     {APIKey: "sk-test", Headers: map[string]string{"anthropic-workspace-id": "wrkspc_x"}},
+		"anthropic":     {APIKey: "sk-test"},
 		"gateway":       {Type: config.ProviderTypeAnthropic, BaseURL: "https://gateway.example.com"},
 		"pinned-claude": {Type: config.ProviderTypeAnthropic, Models: []string{"fixed"}},
 	}}
 
 	refreshAnthropicCompletionCache("anthropic:claude-", cfg)
-	if calls != 1 || got.ResolvedAPIKey != "sk-test" || got.Headers["anthropic-workspace-id"] != "wrkspc_x" {
+	if calls != 1 || got.ResolvedAPIKey != "sk-test" {
 		t.Fatalf("refresh calls=%d key=%q headers=%v", calls, got.ResolvedAPIKey, got.Headers)
 	}
 
@@ -636,5 +667,25 @@ func TestGeminiConfigCompletionScopesCustomEndpoint(t *testing.T) {
 	}
 	if got := configModelCandidates("work", cfg); !slices.Equal(got, []string{"configured-model"}) {
 		t.Fatalf("local completion = %v", got)
+	}
+}
+
+func TestCompatibleExactURLDoesNotListOpenAIModels(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("exact chat endpoint unexpectedly triggered catalog request: %s", r.URL)
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	t.Setenv("OPENAI_BASE_URL", server.URL+"/v1")
+	for _, kind := range []config.ProviderType{config.ProviderTypeOpenAICompat, config.ProviderTypeVLLM} {
+		cfg := &config.Config{Providers: map[string]config.ProviderConfig{"work": {
+			Type: kind, URL: server.URL + "/chat", APIKey: "private-key", Model: "pinned",
+			Headers: map[string]string{"X-Tenant": "private"},
+		}}}
+		refreshEndpointCompletionCache("work:", cfg)
+		if got := llm.GetProviderCompletions("work:", false, cfg); !slices.Equal(got, []string{"work:pinned"}) {
+			t.Errorf("%s completion = %v", kind, got)
+		}
 	}
 }

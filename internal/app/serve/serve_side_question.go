@@ -468,7 +468,7 @@ func (rt *serveRuntime) startSideQuestion(input sideQuestionStart) (<-chan sideQ
 	reasoningMode := sq.reasoningMode
 	stateGeneration := sq.generation
 	anchor := sq.anchor.Clone()
-	anchor.Messages = appendMissingSideContext(anchor.Messages, sq.context)
+	replayContext := sidequestion.CloneMessages(sq.context)
 	history := append([]sidequestion.Entry(nil), sq.history...)
 	if sq.lane == nil {
 		sq.lane = &sidequestion.Lane{}
@@ -489,14 +489,17 @@ func (rt *serveRuntime) startSideQuestion(input sideQuestionStart) (<-chan sideQ
 		ReasoningEffort: reasoningEffort,
 		ReasoningMode:   reasoningMode,
 		InputLimit:      inputLimit,
-		// Branching a Claude Code session the runtime still holds mid-turn has not
-		// been proven safe, so lane creation waits for a settled boundary.
+		// Branching a CLI session the runtime still holds mid-turn has not been
+		// proven safe, so lane creation waits for a settled boundary.
 		AllowFork: !rt.hasActiveRun(),
 		// Re-checked immediately before the branch streams: a request can arrive
 		// and start a main run between preparing the branch and launching it.
 		ForkStillAllowed: func() bool { return !rt.hasActiveRun() },
 		ForkSource:       rt.provider,
 		NewProvider:      rt.sideProviderFactory,
+		PrepareReplayAnchor: func(messages []core.Message) []core.Message {
+			return appendMissingSideContext(messages, replayContext)
+		},
 	})
 	if err != nil {
 		return nil, 0, err

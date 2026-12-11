@@ -10,6 +10,7 @@ import { routeForm } from './route-form';
 import { providerForm } from './provider-form';
 import { clientDefaults } from './provider-defaults';
 import { routePresetPicker } from './route-presets';
+import { relayForm } from './relay-form';
 
 /** Selection survives refreshes, which rebuild the whole view. */
 interface ProviderPreferences {
@@ -80,7 +81,9 @@ export function routesView(
   );
   const introActions = el('div');
   introActions.className = 'providers-intro-actions';
-  const intro = el('section', el('div', heading, groups.length ? summary : ''), introActions);
+  const intro = el('section', el('div', heading, summary), introActions);
+  if (!groups.length) summary.hidden = true;
+  const summaryText = summary.textContent ?? '';
   intro.className = 'page-intro providers-intro';
   view.append(intro);
 
@@ -147,16 +150,38 @@ export function routesView(
       ),
     );
   } else {
+    // Adding a provider is one focused task. Hide the existing providers (and
+    // their own buttons) until it finishes or is cancelled; a successful setup
+    // refreshes the page, which rebuilds the full list with the new provider.
+    const setComposing = (on: boolean) => {
+      view.classList.toggle('providers-composing', on);
+      addButton.hidden = on;
+      summary.hidden = !on && !groups.length;
+      summary.textContent = on
+        ? 'Adding a provider. Your other providers are back when you finish or cancel.'
+        : summaryText;
+      for (const node of view.children) {
+        if (node !== intro && node !== composer && node instanceof HTMLElement) node.hidden = on;
+      }
+    };
     const addButton = button('Add provider', () => {
       if (blocked()) return;
       if (!composer.childElementCount) {
         editor.close();
+        setComposing(true);
         composer.append(
           routePresetPicker(
             state.presets ?? [],
             (preset) => {
               if (blocked()) return;
               const formContext = componentContext();
+              if (preset?.family === 'relay') {
+                composer.replaceChildren(
+                  card('New relay', relayForm(state, api, formContext, close)),
+                );
+                composer.querySelector('input')?.focus();
+                return;
+              }
               const manualForm = () =>
                 preset
                   ? card(
@@ -171,7 +196,7 @@ export function routesView(
                 panel.append(actions(button('Cancel', close)));
               const kind = preset?.account_kind;
               const manualAction =
-                kind === 'chatgpt'
+                kind === 'chatgpt' || kind === 'copilot'
                   ? 'Import credentials or use a saved account'
                   : kind === 'grok' && state.accounts?.some((account) => account.kind === kind)
                     ? 'Use a saved account'
@@ -205,6 +230,7 @@ export function routesView(
         return;
       }
       composer.replaceChildren();
+      setComposing(false);
       addButton.setAttribute('aria-expanded', 'false');
       addButton.focus();
     }

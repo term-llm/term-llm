@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bufio"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -16,9 +15,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/proxy/adminauth"
+	"github.com/term-llm/term-llm/internal/app/proxy/copybuf"
+	"github.com/term-llm/term-llm/internal/app/proxy/forwardhttp"
+	"github.com/term-llm/term-llm/internal/app/proxy/grantscope"
 	"github.com/term-llm/term-llm/internal/app/proxy/nativeusage/poll"
 	"github.com/term-llm/term-llm/internal/modelsdev"
 	"github.com/term-llm/term-llm/internal/passkeyauth"
@@ -39,6 +41,7 @@ type session struct {
 	csrf      string
 	expires   time.Time
 	principal passkeyauth.Principal
+	bearer    bool // authenticated by the operator admin header, not a browser session
 }
 type Service struct {
 	pricing           *modelsdev.Client
@@ -55,7 +58,7 @@ type Service struct {
 	adminHash         string
 	passkey           *proxyPasskeys
 	transport         *http.Transport
-	copyBuffers       *copyBufferPool
+	copyBuffers       *copybuf.Pool
 	slots             chan struct{}
 	active            sync.Map
 	sockets           sync.Map
@@ -71,8 +74,9 @@ type Service struct {
 	ResponseTap  ResponseBodyTap
 	authMu       sync.Mutex
 	sessions     map[string]session
-	attempts     map[string]attempt
+	badSecrets   adminauth.Throttle
 	manageGate   manageAttempts
+	relayRates   forwardhttp.RelayRateLimits
 	adminKeyUses adminKeyRegistry
 }
 type attempt struct {
@@ -127,16 +131,16 @@ func Open(opts Options) (*Service, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("load proxy admin API keys: %w", err), st.close())
 	}
-	s := &Service{store: st, opts: opts, adminHash: adminHash, copyBuffers: newCopyBufferPool(opts.MaxConcurrent), slots: make(chan struct{}, opts.MaxConcurrent), sessions: map[string]session{}, attempts: map[string]attempt{}, adminKeyUses: adminKeyRegistry{uses: keyUses}}
+	s := &Service{store: st, opts: opts, adminHash: adminHash, copyBuffers: copybuf.New(opts.MaxConcurrent), slots: make(chan struct{}, opts.MaxConcurrent), sessions: map[string]session{}, adminKeyUses: adminKeyRegistry{uses: keyUses}}
 	s.transport = &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext, DisableCompression: true, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 15 * time.Second, IdleConnTimeout: 90 * time.Second, MaxIdleConns: 128, MaxIdleConnsPerHost: 16, MaxConnsPerHost: opts.MaxConcurrent, MaxResponseHeaderBytes: 1 << 20}
 	s.payloadDebug, err = openPayloadDebugger(opts)
 	if err != nil {
 		s.Close()
 		return nil, err
 	}
-
+	s.restorePayloadDebug()
 	if opts.Auth == "passkey" {
-		s.passkey, err = openProxyPasskeys(opts)
+		s.passkey, err = openProxyPasskeys(opts, adminHash)
 		if err != nil {
 			s.Close()
 			return nil, err
@@ -284,7 +288,7 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unsupported request target or upgrade", 400)
 		return
 	}
-	upgrade := len(r.Header.Values("Upgrade")) != 0 || hasConnectionToken(r.Header, "upgrade")
+	upgrade := len(r.Header.Values("Upgrade")) != 0 || forwardhttp.HasConnectionToken(r.Header, "upgrade")
 	if upgrade && !validWebsocketRequest(r) {
 		http.Error(w, "unsupported upgrade", 400)
 		return
@@ -310,6 +314,9 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if route.relay {
+		w = forwardhttp.IsolateRelayResponse(w)
+	}
 	if !claudeForwardRouteMatches(r, *route) {
 		s.mu.RUnlock()
 		http.Error(w, "native route scope changed", http.StatusUnauthorized)
@@ -326,7 +333,7 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", 401)
 		return
 	}
-	caller, err := s.store.authorize(token, *route)
+	caller, values, err := s.store.authorizeRoute(token, *route)
 	if err != nil {
 		s.mu.RUnlock()
 		http.Error(w, "unauthorized or route not granted", 401)
@@ -337,12 +344,10 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "duplicate account credential or identity header", 400)
 		return
 	}
-	for key := range route.headers {
-		if len(r.Header.Values(key)) > 1 {
-			s.mu.RUnlock()
-			http.Error(w, "duplicate credential header", 400)
-			return
-		}
+	if duplicateRouteHeaders(*route, r.Header, r.Trailer) {
+		s.mu.RUnlock()
+		http.Error(w, "duplicate credential header", 400)
+		return
 	}
 	if r.ContentLength > s.opts.MaxBody {
 		s.mu.RUnlock()
@@ -356,6 +361,10 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.EscapedPath(), ar.LocalPrefix)
 	started := time.Now()
 	rec := Record{App: s.redactPath(boundedAttribution(r.Header.Get("X-Term-LLM-Proxy-App")), token, snap), ID: id, Started: started.UnixMilli(), CallerID: caller.ID, CallerName: caller.Name, Tag: caller.Tag, Route: ar.Name, Revision: snap.revision, Method: r.Method, Path: s.redactPath("/"+path, token, snap), LocalPrefix: ar.LocalPrefix, Peer: peer, Outcome: "unknown"}
+	var entry string
+	if ar.relay {
+		entry = rec.SetRelayMatch(ar.origin, "/"+path, ar.Allow, s.relayHistoryRedactor(token, snap))
+	}
 	rec.Money = pendingRequestMoney(ar.Route.Billing)
 	if err = s.store.start(r.Context(), &rec); err != nil {
 		s.mu.RUnlock()
@@ -374,29 +383,48 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 	w.Header().Set("X-Term-LLM-Proxy-Request-ID", id)
 	path = ar.upstreamPath(r.URL.EscapedPath())
-	if !s.routePolicyAllows(ar, r.Method, "/"+path) {
-		http.Error(w, "route policy denied request", 403)
-		rec.Status, rec.Outcome, rec.Ended = 403, "denied", time.Now().UnixMilli()
-		rec.TotalMS = time.Since(started).Milliseconds()
-		s.finalizeMoney(&rec, ar.Route)
-		if err := s.store.finish(rec); err != nil {
-			log.Print("proxy: denied ledger write failed")
+	if ar.relay {
+		spool, status, outcome, message := s.relayRates.Admit(w, r, ar.relayHeaders(), caller.ID, ar.Name, entry, ar.RateLimitPerMinute, s.opts.StateDir, s.opts.MaxBody, started.Add(s.opts.RequestTimeout))
+		if spool != nil {
+			r = r.WithContext(r.Context())
+			r.Body = spool
+			defer spool.Close()
 		}
-		s.active.Delete(id)
+		if status != 0 {
+			s.finishRefusal(w, ar, &rec, started, status, outcome, message)
+			return
+		}
+		rec.SetRelayClientValues(values, s.relayHistoryRedactor(token, snap))
+	} else if !s.routePolicyAllows(ar, r.Method, "/"+path) {
+		s.finishRefusal(w, ar, &rec, started, 403, "denied", "route policy denied request")
 		return
 	}
-	s.dispatch(w, r, ar, path, &rec, snap, started)
+	s.dispatch(w, r, ar, path, values, &rec, snap, started)
 }
-func hasConnectionToken(h http.Header, token string) bool {
-	for _, v := range h.Values("Connection") {
-		for _, part := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), token) {
-				return true
-			}
+
+func duplicateRouteHeaders(ar activeRoute, header, trailer http.Header) bool {
+	if ar.relay {
+		return ar.relayHeaders().Duplicate(header, trailer)
+	}
+	for key := range ar.headers {
+		if len(header.Values(key)) > 1 {
+			return true
 		}
 	}
 	return false
 }
+
+func (s *Service) finishRefusal(w http.ResponseWriter, ar activeRoute, rec *Record, started time.Time, status int, outcome, message string) {
+	http.Error(w, message, status)
+	rec.Status, rec.Outcome, rec.Ended = status, outcome, time.Now().UnixMilli()
+	rec.TotalMS = time.Since(started).Milliseconds()
+	s.finalizeMoney(rec, ar.Route)
+	if err := s.store.finish(*rec); err != nil {
+		log.Print("proxy: denied ledger write failed")
+	}
+	s.active.Delete(rec.ID)
+}
+
 func (s *Service) redactPath(path, token string, snap *snapshot) string {
 	decoded, _ := url.PathUnescape(path)
 	for _, value := range []string{token, distinctCallerSecret(token)} {
@@ -418,85 +446,7 @@ func (s *Service) redactPath(path, token string, snap *snapshot) string {
 	return decoded
 }
 
-type countingBody struct {
-	io.ReadCloser
-	n                atomic.Int64
-	source, trailers http.Header
-}
-
-func (b *countingBody) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
-	b.n.Add(int64(n))
-	if err == io.EOF {
-		for key := range b.trailers {
-			b.trailers[key] = append([]string(nil), b.source.Values(key)...)
-		}
-	}
-	return n, err
-}
-
-// cookieFreeBody also removes late-arriving cookies in response trailers.
-type cookieFreeBody struct {
-	io.ReadCloser
-	response *http.Response
-}
-
-func (b *cookieFreeBody) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
-	if err == io.EOF {
-		b.response.Trailer.Del("Set-Cookie")
-	}
-	return n, err
-}
-
-type responseStats struct {
-	http.ResponseWriter
-	status int
-	bytes  int64
-	first  time.Time
-}
-
-func (w *responseStats) WriteHeader(code int) {
-	if code >= 200 && w.status == 0 {
-		w.status = code
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-func (w *responseStats) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.WriteHeader(200)
-	}
-	if w.first.IsZero() {
-		w.first = time.Now()
-	}
-	n, err := w.ResponseWriter.Write(p)
-	w.bytes += int64(n)
-	return n, err
-}
-func (w *responseStats) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
-	if err == nil {
-		w.status, w.first = http.StatusSwitchingProtocols, time.Now()
-	}
-	if err == nil {
-		conn = &upgradedConn{Conn: conn}
-	}
-	return conn, rw, err
-}
-func (w *responseStats) Flush() {
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
-}
-func (w *responseStats) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-func stripHeaders(h http.Header, auth string) {
-	h.Del(auth)
-	for key := range h {
-		lower := strings.ToLower(key)
-		if forbiddenHeader(key) || lower == "authorization" || lower == "proxy-authorization" {
-			h.Del(key)
-		}
-	}
-}
-func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRoute, path string, rec *Record, snap *snapshot, started time.Time) {
+func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRoute, path string, values grantscope.Values, rec *Record, snap *snapshot, started time.Time) {
 	timeout := s.opts.RequestTimeout
 	upgrade := validWebsocketRequest(r) && ar.WebSocket
 	if upgrade && timeout > websocketLifetime {
@@ -548,7 +498,7 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 	if capture != nil {
 		body = &payloadReadCloser{ReadCloser: body, capture: capture, stream: "request.body"}
 	}
-	counter := &countingBody{ReadCloser: http.MaxBytesReader(w, body, s.opts.MaxBody), source: source, trailers: trailers}
+	counter := &forwardhttp.CountingBody{ReadCloser: http.MaxBytesReader(w, body, s.opts.MaxBody), Source: source, Trailers: trailers}
 	r.Body = counter
 	requestObserver := observeRequestBody(counter, r, ar, path)
 	if requestObserver != nil {
@@ -556,7 +506,7 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 	}
 	outgoingBody := r.Body
 	r.GetBody = nil
-	stats := &responseStats{ResponseWriter: w}
+	stats := &forwardhttp.ResponseStats{ResponseWriter: w, WrapConn: func(c net.Conn) net.Conn { return &upgradedConn{Conn: c} }}
 	outcome := "complete"
 	var socket *countingSocket
 	var finishTurns func() bool
@@ -594,9 +544,9 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 			metadata := requestObserver.Finalize()
 			rec.RequestMeta = &metadata
 		}
-		rec.Status = stats.status
-		rec.Sent = counter.n.Load()
-		rec.Received = stats.bytes
+		rec.Status = stats.Status
+		rec.Sent = counter.N.Load()
+		rec.Received = stats.Bytes
 		if socket != nil {
 			rec.Sent += socket.sent.Load()
 			rec.Received += socket.received.Load()
@@ -604,8 +554,8 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 		rec.Ended = time.Now().UnixMilli()
 		rec.TotalMS = time.Since(started).Milliseconds()
 		rec.Outcome = outcome
-		if !stats.first.IsZero() {
-			rec.FirstByteMS = stats.first.Sub(started).Milliseconds()
+		if !stats.First.IsZero() {
+			rec.FirstByteMS = stats.First.Sub(started).Milliseconds()
 		}
 		capture.finish(*rec)
 		if finishTurns == nil || !finishTurns() {
@@ -621,7 +571,8 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 		baseTransport = websocketTransport(s.transport)
 		defer baseTransport.CloseIdleConnections()
 	}
-	transport := s.debugTransport(baseTransport, capture, r, ar, snap)
+	headers := forwardhttp.WithClientValues(ar.headers, values)
+	transport := s.debugTransport(baseTransport, capture, r, ar.CallerAuth, headers, snap)
 	if ar.Account != "" {
 		custody = &accountTransport{service: s, base: transport, route: ar}
 		transport = custody
@@ -629,9 +580,7 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 	proxy := httputil.ReverseProxy{
 		Transport: transport, BufferPool: s.copyBuffers, FlushInterval: -1, ErrorLog: log.New(io.Discard, "", 0),
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			escaped := strings.TrimSuffix(ar.target.EscapedPath(), "/") + "/" + path
-			decoded, _ := url.PathUnescape(escaped)
-			pr.Out.URL = &url.URL{Scheme: ar.target.Scheme, Host: ar.target.Host, Path: decoded, RawPath: escaped, RawQuery: pr.In.URL.RawQuery, ForceQuery: pr.In.URL.ForceQuery}
+			pr.Out.URL = forwardhttp.DestinationURL(ar.target, path, pr.In.URL)
 			pr.Out.Host = ar.target.Host
 			// ReverseProxy clears zero-length bodies before Rewrite; restore the
 			// non-replayable sentinel so even empty safe-method requests cannot retry.
@@ -647,7 +596,7 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 				pr.Out.Header.Del("Sec-WebSocket-Extensions")
 				pr.Out.Header.Set("Accept-Encoding", "identity")
 			}
-			for key, values := range ar.headers {
+			for key, values := range headers {
 				pr.Out.Header[key] = append([]string(nil), values...)
 			}
 		},
@@ -661,7 +610,7 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 			}
 			resp.Header.Del("Set-Cookie")
 			resp.Trailer.Del("Set-Cookie")
-			if ar.Redirects == "refuse" && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			if ar.Redirects == "refuse" && forwardhttp.RefusedRedirect(resp.StatusCode) {
 				resp.Body.Close()
 				resp.StatusCode, resp.Status = 502, "502 Bad Gateway"
 				resp.Header = http.Header{"Content-Type": {"text/plain; charset=utf-8"}, "X-Term-LLM-Proxy-Redirect": {"refused"}}
@@ -669,6 +618,9 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 				resp.Body = io.NopCloser(strings.NewReader("upstream redirect refused\n"))
 				resp.ContentLength = -1
 				resp.TransferEncoding = nil
+			}
+			if ar.relay {
+				forwardhttp.StripRelayResponseTrailers(resp.Trailer)
 			}
 			if s.ResponseTap != nil && ar.Usage == "auto" {
 				s.ResponseTap(ar.Route, resp, rec)
@@ -686,7 +638,7 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 				resp.Body = socket
 			} else {
 				capture.wrapResponse(resp)
-				resp.Body = &cookieFreeBody{ReadCloser: resp.Body, response: resp}
+				resp.Body = &forwardhttp.CookieFreeBody{ReadCloser: resp.Body, Response: resp, Relay: ar.relay}
 			}
 			resp.Header.Set("X-Term-LLM-Proxy-Request-ID", rec.ID)
 			if resp.StatusCode >= 400 {

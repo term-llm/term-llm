@@ -13,9 +13,6 @@ func init() {
 }
 
 var (
-	_ engine.ToolExecutorSetter  = (*clibin.AgyBinProvider)(nil)
-	_ engine.ProviderCleaner     = (*clibin.AgyBinProvider)(nil)
-	_ engine.ProviderTurnCleaner = (*clibin.AgyBinProvider)(nil)
 	_ engine.ToolExecutorSetter  = (*clibin.ClaudeBinProvider)(nil)
 	_ engine.ProviderCleaner     = (*clibin.ClaudeBinProvider)(nil)
 	_ engine.ProviderTurnCleaner = (*clibin.ClaudeBinProvider)(nil)

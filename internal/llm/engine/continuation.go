@@ -49,9 +49,9 @@ func (e *Engine) waitActualTools() {
 // resumePending executes only the still-undispatched suffix. The assistant that
 // requested these calls is already in the checkpoint and must not be re-emitted
 // or appended a second time.
-func (e *Engine) resumePending(ctx context.Context, req *core.Request, resume *core.Continuation, send corestream.Sender, callback TurnCompletedCallback) error {
+func (e *Engine) resumePending(ctx context.Context, req *core.Request, resume *core.Continuation, send corestream.Sender, callback TurnCompletedCallback) (finishStatus, error) {
 	if len(resume.Pending) == 0 {
-		return nil
+		return notFinishing, nil
 	}
 	calls := append([]core.ToolCall(nil), resume.Pending...)
 	names := make(map[string]string)
@@ -61,17 +61,17 @@ func (e *Engine) resumePending(ctx context.Context, req *core.Request, resume *c
 			calls[i].Name = mapped
 		}
 		if _, ok := e.tools.Get(calls[i].Name); !ok {
-			return fmt.Errorf("continuation tool %q is no longer available", calls[i].Name)
+			return notFinishing, fmt.Errorf("continuation tool %q is no longer available", calls[i].Name)
 		}
 	}
 	for _, call := range calls {
 		if err := send.Send(core.Event{Type: core.EventToolExecStart, ToolCallID: call.ID, ToolName: call.Name, ToolInfo: e.getToolPreview(call), ToolArgs: call.Arguments}); err != nil {
-			return err
+			return notFinishing, err
 		}
 	}
-	results, err := e.executeToolCalls(ctx, calls, req.ParallelToolCalls, send, req.Debug, req.DebugRaw, buildApprovalTranscript(req.ApprovalTranscriptPrefix, req.Messages, core.Message{}))
+	results, finish, err := e.executeToolCalls(ctx, calls, req.ParallelToolCalls, send, req.Debug, req.DebugRaw, buildApprovalTranscript(req.ApprovalTranscriptPrefix, req.Messages, core.Message{}))
 	if err != nil {
-		return err
+		return notFinishing, err
 	}
 	for i := range results {
 		for j := range results[i].Parts {
@@ -89,10 +89,10 @@ func (e *Engine) resumePending(ctx context.Context, req *core.Request, resume *c
 		err = callback(persistCtx, resume.Turn, results, metrics)
 		cancel()
 		if err != nil {
-			return err
+			return notFinishing, err
 		}
 	}
-	return ctx.Err()
+	return finish, ctx.Err()
 }
 
 func interruptedForRestart(ctx context.Context) bool {

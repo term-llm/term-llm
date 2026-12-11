@@ -17,6 +17,13 @@ func TestConfiguredProvidersRequests(t *testing.T) {
 			var paths []string
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				paths = append(paths, r.URL.Path)
+				if r.Header.Get("X-Gateway") != "local" {
+					t.Error("missing speech or voice catalog gateway header")
+				}
+				keyField := map[string]string{"venice": "Authorization", "gemini": "X-Goog-Api-Key", "elevenlabs": "Xi-Api-Key"}[name]
+				if got := r.Header.Get(keyField); got != "key" && !(name == "venice" && got == "Bearer key") {
+					t.Error("unexpected speech or voice catalog auth")
+				}
 				if r.URL.Path == "/proxy/v2/voices" {
 					fmt.Fprint(w, `{"voices":[{"name":"Alice","voice_id":"12345678901234567890"}]}`)
 					return
@@ -26,9 +33,11 @@ func TestConfiguredProvidersRequests(t *testing.T) {
 			defer s.Close()
 			cfg := &config.Config{}
 			root := s.URL + "/proxy/"
+			headers := map[string]string{"X-Gateway": "local", "Xi-Api-Key": "spoof", "X-Goog-Api-Key": "spoof", "Authorization": "spoof"}
 			switch name {
 			case "venice":
 				cfg.Audio.Venice.BaseURL = root
+				cfg.Audio.Venice.Headers = headers
 				p, err := NewConfiguredVeniceProvider(cfg, "key")
 				if err != nil {
 					t.Fatal(err)
@@ -36,6 +45,7 @@ func TestConfiguredProvidersRequests(t *testing.T) {
 				_, _ = p.Generate(context.Background(), Request{Input: "hi"})
 			case "gemini":
 				cfg.Audio.Gemini.BaseURL = root
+				cfg.Audio.Gemini.Headers = headers
 				p, err := NewConfiguredGeminiProvider(cfg, "key")
 				if err != nil {
 					t.Fatal(err)
@@ -43,6 +53,7 @@ func TestConfiguredProvidersRequests(t *testing.T) {
 				_, _ = p.Generate(context.Background(), Request{Input: "hi", Model: "model"})
 			case "elevenlabs":
 				cfg.Audio.ElevenLabs.BaseURL = root
+				cfg.Audio.ElevenLabs.Headers = headers
 				p, err := NewConfiguredElevenLabsProvider(cfg, "key")
 				if err != nil {
 					t.Fatal(err)

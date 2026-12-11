@@ -259,10 +259,59 @@ describe('proxy passkey access', () => {
     expect(queryByRole(root, 'button', { name: 'Sign in with passkey' })).toBeNull();
   });
   it('keeps token mode explicit with no Passkeys tab', async () => {
-    const { root, api } = setup({ auth: 'token' }, true);
-    vi.mocked(api.state).mockResolvedValue({ ...snapshot, auth: 'token' });
+    const { root, api } = setup({ auth: 'bearer' }, true);
+    vi.mocked(api.state).mockResolvedValue({ ...snapshot, auth: 'bearer' });
     await click(root, 'Providers');
     expect(queryByRole(root, 'button', { name: 'Passkeys' })).toBeNull();
+  });
+  it.each(['bearer', 'passkey'] as const)(
+    'opens %s mode via the operator header without sign-in, Sign out or Passkeys',
+    async (auth) => {
+      const { root, api, platform } = setup({ auth, bearer: true }, true);
+      vi.mocked(api.state).mockResolvedValue({ ...snapshot, auth, bearer: true });
+      await click(root, 'Providers');
+      expect(queryByRole(root, 'button', { name: 'Sign out' })).toBeNull();
+      expect(queryByRole(root, 'button', { name: 'Passkeys' })).toBeNull();
+      expect(queryByRole(root, 'button', { name: 'Sign in with passkey' })).toBeNull();
+      expect(platform.get).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['bearer', 'passkey'] as const)(
+    'resumes %s mode via the operator header after a cookie sign-out',
+    async (auth) => {
+      const { root, api, platform } = setup({ auth }, true);
+      vi.mocked(api.state).mockResolvedValue({ ...snapshot, auth });
+      vi.spyOn(api, 'logout').mockResolvedValue();
+      await click(root, 'Providers');
+      await waitFor(() => getByRole(root, 'button', { name: 'Sign out' }));
+      vi.mocked(api.authStatus).mockResolvedValue({ ...status, auth, bearer: true, csrf: 'h' });
+      vi.mocked(api.state).mockResolvedValue({ ...snapshot, auth, bearer: true });
+      await click(root, 'Sign out');
+      await waitFor(() => expect(root.textContent).toContain('admin header still grants access'));
+      await waitFor(() => expect(queryByRole(root, 'button', { name: 'Sign out' })).toBeNull());
+      expect(queryByRole(root, 'button', { name: 'Providers' })).not.toBeNull();
+      expect(queryByRole(root, 'button', { name: 'Sign in with passkey' })).toBeNull();
+      expect(platform.get).not.toHaveBeenCalled();
+    },
+  );
+  it('shows a retryable view when resuming via the operator header fails', async () => {
+    const { root, api } = setup({ bearer: true });
+    vi.mocked(api.state)
+      .mockReset()
+      .mockRejectedValueOnce(new ProxyAPIError(401, 'Sign in.'))
+      .mockRejectedValueOnce(new ProxyAPIError(503, 'Proxy restarting.'));
+    await waitFor(() => getByRole(root, 'button', { name: 'Retry' }));
+    expect(root.textContent).toContain('Proxy restarting.');
+    vi.mocked(api.state).mockResolvedValue({ ...snapshot, bearer: true });
+    await click(root, 'Retry');
+    await waitFor(() => getByRole(root, 'button', { name: 'Providers' }));
+    expect(queryByRole(root, 'button', { name: 'Sign out' })).toBeNull();
+  });
+  it('falls back to sign-in when the operator header stops authenticating', async () => {
+    const { root, api } = setup({ bearer: true });
+    vi.mocked(api.state).mockRejectedValue(new ProxyAPIError(401, 'Sign in.'));
+    await waitFor(() => getByRole(root, 'button', { name: 'Sign in with passkey' }));
+    expect(vi.mocked(api.state).mock.calls.length).toBeLessThanOrEqual(3);
   });
 });
 describe('proxy passkey security', () => {

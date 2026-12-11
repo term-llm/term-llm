@@ -26,21 +26,8 @@ func LogLocalNetworkHint(logf func(string, ...any), err error) {
 // private or link-local address failed with EHOSTUNREACH, which is how Local
 // Network privacy reports a blocked connection from a background service.
 func LocalNetworkHint(goos string, err error) string {
-	if goos != "darwin" || !errors.Is(err, syscall.EHOSTUNREACH) {
-		return ""
-	}
-	var opErr *net.OpError
-	if !errors.As(err, &opErr) || opErr.Addr == nil {
-		return ""
-	}
-	var ip net.IP
-	switch addr := opErr.Addr.(type) {
-	case *net.TCPAddr:
-		ip = addr.IP
-	case *net.UDPAddr:
-		ip = addr.IP
-	}
-	if ip == nil || !(ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+	ip := LocalNetworkBlockedIP(goos, err)
+	if ip == nil {
 		return ""
 	}
 	prefix := "/32"
@@ -53,4 +40,29 @@ func LocalNetworkHint(goos string, err error) string {
 		"'sudo defaults write com.apple.network.local-network AllowedWiFiLocalNetworkAddresses -array %s%s' "+
 		"(AllowedEthernetLocalNetworkAddresses for wired networks) and restart the Mac.",
 		ip, ip, prefix)
+}
+
+// LocalNetworkBlockedIP returns the private or link-local destination when a
+// macOS connection failed with EHOSTUNREACH, the signature of Local Network
+// privacy blocking (or still authorizing) a background process. It returns nil
+// for any other error or platform.
+func LocalNetworkBlockedIP(goos string, err error) net.IP {
+	if goos != "darwin" || !errors.Is(err, syscall.EHOSTUNREACH) {
+		return nil
+	}
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr.Addr == nil {
+		return nil
+	}
+	var ip net.IP
+	switch addr := opErr.Addr.(type) {
+	case *net.TCPAddr:
+		ip = addr.IP
+	case *net.UDPAddr:
+		ip = addr.IP
+	}
+	if ip == nil || !(ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+		return nil
+	}
+	return ip
 }

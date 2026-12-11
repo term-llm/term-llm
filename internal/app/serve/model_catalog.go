@@ -5,14 +5,12 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/app/runtime"
 	"github.com/term-llm/term-llm/internal/app/serve/modelcatalog"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
-	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
 )
 
 func (s *serveServer) listModels(ctx context.Context, queryProvider string, fallback bool) ([]core.ModelInfo, string, error) {
@@ -42,29 +40,10 @@ func (s *serveServer) listModels(ctx context.Context, queryProvider string, fall
 		return nil, "", err
 	}
 
-	models := make([]core.ModelInfo, 0)
-	// OpenRouter ships hundreds of models and maintains a provider-side warm
-	// cache; use it first when available. For other providers, preserve the
-	// OpenAI-compatible /v1/models behavior: prefer a fresh/cache upstream
-	// ListModels result, and use local curated/configured lists only as a
-	// fallback when upstream listing is unavailable or fails.
-	pc, hasCfg := s.cfgRef.Providers[effectiveName]
-	isOpenRouter := effectiveName == "openrouter" || (hasCfg && string(pc.Type) == "openrouter")
-	isTrustedRouter := effectiveName == "trustedrouter" || (hasCfg && string(pc.Type) == "trustedrouter")
-	if (isOpenRouter || isTrustedRouter) && (!hasCfg || strings.TrimSpace(pc.BaseURL) == "") {
-		apiKey := ""
-		if hasCfg {
-			apiKey = pc.ResolvedAPIKey
-		}
-		if isTrustedRouter {
-			models = append(models, opencompat.GetCachedTrustedRouterModelInfos(apiKey)...)
-		} else {
-			models = append(models, opencompat.GetCachedOpenRouterModelInfos(apiKey)...)
-		}
-	}
-	if len(models) == 0 {
-		models = s.getCachedModelsForProvider(effectiveName)
-	}
+	// Catalog rows belong to the selected connection. In particular, the
+	// global OpenRouter warm cache cannot stand in for a configured instance,
+	// even when that instance uses the public API root.
+	models := s.getCachedModelsForProvider(effectiveName)
 	if len(models) == 0 {
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()

@@ -19,6 +19,8 @@ type StatusError struct {
 	Body       string
 	Header     http.Header
 	Message    string
+
+	protocolBody string // original payload when the diagnostic body was redacted
 }
 
 // NewStatusErrorFromResponse reads and closes resp.Body, then returns a typed
@@ -60,7 +62,7 @@ func ReadBodyAndClose(resp *http.Response, limit int64) []byte {
 // "<provider> API error (status N): body" message shape. If provider is empty,
 // the message starts with "API error".
 func NewStatusError(provider string, resp *http.Response, body []byte) *StatusError {
-	return NewStatusErrorString(provider, responseStatusCode(resp), responseStatus(resp), responseHeader(resp), string(body))
+	return newDiagnosticStatusError(provider, "", resp, body)
 }
 
 // NewStatusErrorString is like NewStatusError but accepts already-normalized
@@ -79,7 +81,7 @@ func NewStatusErrorString(provider string, statusCode int, status string, header
 // display message. Use this when existing code has a more specific error string
 // that should be preserved while still attaching status/header metadata.
 func NewStatusErrorMessage(message string, resp *http.Response, body []byte) *StatusError {
-	return NewStatusErrorMessageString(message, responseStatusCode(resp), responseStatus(resp), responseHeader(resp), string(body))
+	return newDiagnosticStatusError("", message, resp, body)
 }
 
 // NewStatusErrorMessagef returns a typed status error with a formatted display
@@ -98,6 +100,25 @@ func NewStatusErrorMessageString(message string, statusCode int, status string, 
 		Header:     cloneHeader(header),
 		Message:    message,
 	}
+}
+
+func newDiagnosticStatusError(provider, message string, resp *http.Response, body []byte) *StatusError {
+	original := string(body)
+	err := NewStatusErrorString(provider, responseStatusCode(resp), DiagnosticText(resp, responseStatus(resp)), responseHeader(resp), DiagnosticText(resp, original))
+	err.Message = DiagnosticText(resp, message)
+	if err.Body != original {
+		err.protocolBody = original
+	}
+	return err
+}
+
+// ProtocolBody returns the original response text for error classification.
+// Use Body or Error for display; the protocol payload can contain secrets.
+func (e *StatusError) ProtocolBody() string {
+	if e.protocolBody != "" {
+		return e.protocolBody
+	}
+	return e.Body
 }
 
 func (e *StatusError) Error() string {

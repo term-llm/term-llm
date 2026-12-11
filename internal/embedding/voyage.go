@@ -28,6 +28,7 @@ type VoyageProvider struct {
 	apiKey  string
 	model   string
 	baseURL string
+	headers map[string]string
 }
 
 func NewVoyageProvider(apiKey string) *VoyageProvider {
@@ -80,7 +81,7 @@ func (p *VoyageProvider) Embed(ctx context.Context, req EmbedRequest) (*Embeddin
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 
 	client := &http.Client{Timeout: voyageEmbedTimeout}
-	resp, err := proxyclient.Do(client, httpReq)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(client, p.baseURL, false, p.headers), httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("Voyage request failed: %w", err)
 	}

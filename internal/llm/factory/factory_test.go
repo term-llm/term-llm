@@ -41,6 +41,9 @@ func TestProviderDispatchLayersComplete(t *testing.T) {
 	for _, spec := range providerspec.Types() {
 		_, apiKey := apiKeyProviderConstructors[spec.Type]
 		_, bin := binProviderConstructors[spec.Type]
+		if (spec.HeaderPolicy == providerspec.HeaderPolicyExternal) != bin {
+			t.Errorf("%s header policy %q does not match its transport ownership", spec.Type, spec.HeaderPolicy)
+		}
 		if apiKey && bin {
 			t.Errorf("%s is in both the API-key and bin dispatch layers", spec.Type)
 		}

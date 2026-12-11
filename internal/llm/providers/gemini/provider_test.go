@@ -781,3 +781,33 @@ func TestWithRequestConfigDoesNotMutateReceiver(t *testing.T) {
 		t.Fatalf("clone = %+v", clone)
 	}
 }
+
+func TestConfiguredHeadersOnGeminiStream(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Goog-Api-Key") != "native" || r.Header.Get("X-Extra") != "gateway" || r.Header.Get("X-Session") != "request" {
+			t.Error("Gemini must keep native auth, the hook, and configured extras separate")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: {\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"hello\"}]}}]}\n\n")
+	}))
+	defer server.Close()
+	p := NewWithOptions("native", "gemini-test", Options{BaseURL: server.URL + "/v1/models", Client: server.Client()})
+	if err := p.SetConfiguredHeaders(map[string]string{"X-Extra": "gateway", "X-Session": "fake", "X-Goog-Api-Key": "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	clone := p.WithRequestConfig("gemini-test", "", nil, func(context.Context) map[string]string { return map[string]string{"X-Session": "request"} })
+	s, err := clone.Stream(context.Background(), core.Request{Messages: []core.Message{core.UserText("hi")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for {
+		event, err := s.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == core.EventDone {
+			break
+		}
+	}
+}

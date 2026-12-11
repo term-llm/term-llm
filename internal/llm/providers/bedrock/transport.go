@@ -70,7 +70,7 @@ func (t *bedrockTransport) StreamMessages(ctx context.Context, tr anthropic.Tran
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 && mediaType == "application/vnd.amazon.eventstream" {
 		return &bedrockEventSource{body: resp.Body, decoder: awsauth.NewEventStreamDecoder(resp.Body)}, nil
 	}
-	return anthropic.SSEResponse(resp, "bedrock")
+	return anthropic.SSEResponse(anthropic.WithHeaderErrorDiagnostics(resp, tr.ClientHeaders), "bedrock")
 }
 
 func (t *bedrockTransport) invokeURL(model string, beta bool) string {

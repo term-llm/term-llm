@@ -94,10 +94,7 @@ func (p *ChatGPTProvider) requestModelCatalog(ctx context.Context, model string,
 		}
 		return p.cachedDelegatedModelFacts(), false
 	}
-	if p.baseURL != "" {
-		return nil, false
-	}
-	cache, _ := loadChatGPTModelsCacheForAccount(chatGPTModelsClientVersion, p.creds.AccountID)
+	cache, _ := p.loadDirectCatalog()
 	if len(cache.Models) != 0 && time.Since(cache.FetchedAt) <= chatGPTModelsCacheTTL {
 		return cache.Models, true
 	}
@@ -167,10 +164,7 @@ func delegatedChatGPTSelection(catalog func() []ModelInfo, model string) (base, 
 }
 
 func (p *ChatGPTProvider) cachedDirectModelFacts() []ModelInfo {
-	if p.baseURL != "" {
-		return nil
-	}
-	cache, _ := loadChatGPTModelsCacheForAccount(chatGPTModelsClientVersion, p.creds.AccountID)
+	cache, _ := p.loadDirectCatalog()
 	return cache.Models
 }
 

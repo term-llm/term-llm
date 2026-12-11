@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/app/proxy/grantscope"
 )
 
 const (
@@ -37,7 +39,7 @@ func scanCaller(row interface{ Scan(...any) error }) (Caller, error) {
 }
 
 // The filter is an internal SQL fragment shared by the caller and grant scans.
-func listCallers(ctx context.Context, db callerReader, where string, args ...any) ([]Caller, error) {
+func listCallers(ctx context.Context, db callerReader, snap *snapshot, where string, args ...any) ([]Caller, error) {
 	rows, err := db.QueryContext(ctx, callerSelect+where+callerOrder, args...)
 	if err != nil {
 		return nil, err
@@ -58,28 +60,58 @@ func listCallers(ctx context.Context, db callerReader, where string, args ...any
 	if err != nil || len(out) == 0 {
 		return out, err
 	}
-	rows, err = db.QueryContext(ctx, "SELECT g.caller,g.route FROM grants g JOIN callers c ON c.id=g.caller"+where+" ORDER BY g.route", args...)
+	rows, err = db.QueryContext(ctx, "SELECT g.caller,g.route,g.authority,g.client_values FROM grants g JOIN callers c ON c.id=g.caller"+where+" ORDER BY g.route", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	relays := make(map[string]*activeRoute)
+	if snap != nil {
+		for i := range snap.routes {
+			if r := &snap.routes[i]; r.relay {
+				relays[r.Name] = r
+			}
+		}
+	}
 	for rows.Next() {
-		var id, route string
-		if err := rows.Scan(&id, &route); err != nil {
+		var id, route, authority, raw string
+		if err := rows.Scan(&id, &route, &authority, &raw); err != nil {
 			return nil, err
 		}
 		if i, ok := byID[id]; ok {
+			if !projectRelayAccess(&out[i], relays[route], authority, raw) {
+				continue
+			}
 			out[i].Grants = append(out[i].Grants, route)
 		}
 	}
 	return out, rows.Err()
 }
 
+// Non-relay Access retains its prior grant-list behavior. A relay grant is
+// shown as approved only when the current scope and all slot values are present.
+func projectRelayAccess(c *Caller, route *activeRoute, authority, raw string) bool {
+	if route == nil || !route.relay {
+		return true
+	}
+	values, ok := grantscope.DecodeValues(route.ClientValues, raw)
+	if !ok || authority != route.authority {
+		return false
+	}
+	if c != nil && len(values) != 0 {
+		if c.ClientValues == nil {
+			c.ClientValues = make(routeClientValues)
+		}
+		c.ClientValues[route.Name] = values
+	}
+	return true
+}
+
 func (s *store) managedCallers(ctx context.Context, externalID string) ([]Caller, error) {
 	if externalID != "" {
-		return listCallers(ctx, s.db, " WHERE c.created_by!='' AND c.external_id=?", externalID)
+		return listCallers(ctx, s.db, nil, " WHERE c.created_by!='' AND c.external_id=?", externalID)
 	}
-	return listCallers(ctx, s.db, " WHERE c.created_by!=''")
+	return listCallers(ctx, s.db, nil, " WHERE c.created_by!=''")
 }
 
 func managedCaller(ctx context.Context, db callerReader, id string) (Caller, error) {
@@ -116,7 +148,7 @@ func selectStrings(ctx context.Context, db callerReader, query string, args ...a
 	return out, rows.Err()
 }
 
-func (s *store) insertCaller(ctx context.Context, name string, grants []string, snap *snapshot, keyID, externalID string) (Caller, string, error) {
+func (s *store) insertCaller(ctx context.Context, name string, grants []string, snap *snapshot, keyID, externalID string, values routeClientValues) (Caller, string, error) {
 	c := Caller{ID: randomToken("c_")[:26], Name: name, Created: time.Now().UnixMilli(), Grants: grants, CreatedBy: keyID, ExternalID: externalID}
 	token := randomToken("sk-tlp-")
 	hash, _ := callerTokenHash(token)
@@ -136,7 +168,7 @@ func (s *store) insertCaller(ctx context.Context, name string, grants []string, 
 	if _, err := tx.ExecContext(ctx, "INSERT INTO callers(id,name,hash,created,created_by,external_id) VALUES(?,?,?,?,?,?)", c.ID, c.Name, hash, c.Created, c.CreatedBy, c.ExternalID); err != nil {
 		return c, "", err
 	}
-	if err := writeGrants(tx, c.ID, grants, snap); err != nil {
+	if err := writeGrants(tx, c.ID, grants, snap, values); err != nil {
 		return c, "", err
 	}
 	if err := tx.Commit(); err != nil {
@@ -184,7 +216,7 @@ func makeCallerRoom(ctx context.Context, tx *sql.Tx, limitError inputError) erro
 	return nil
 }
 
-func (s *store) regrantManagedCaller(ctx context.Context, id string, grants []string, snap *snapshot) (Caller, error) {
+func (s *store) regrantManagedCaller(ctx context.Context, id string, grants []string, snap *snapshot, values routeClientValues) (Caller, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Caller{}, err
@@ -197,7 +229,7 @@ func (s *store) regrantManagedCaller(ctx context.Context, id string, grants []st
 	if c.Revoked {
 		return c, errCallerRevoked
 	}
-	if err := replaceGrants(tx, id, grants, snap); err != nil {
+	if err := replaceGrants(tx, id, grants, snap, values); err != nil {
 		return c, err
 	}
 	c.Grants = grants

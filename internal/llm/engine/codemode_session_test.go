@@ -758,7 +758,7 @@ func TestCodeModeControlToolsRequireDirectEngineContext(t *testing.T) {
 		}
 		return core.TextOutput("ok"), nil
 	}}})
-	outcome := e.executeSingleToolCallOutcome(context.Background(), core.ToolCall{ID: "call-direct", Name: codemode.ExecToolName, Arguments: json.RawMessage(`{}`)}, corestream.Sender{}, false, false)
+	outcome := e.executeSingleToolCallOutcomeSafe(context.Background(), core.ToolCall{ID: "call-direct", Name: codemode.ExecToolName, Arguments: json.RawMessage(`{}`)}, corestream.Sender{}, false, false)
 	if outcome.err != nil || calls != 1 {
 		t.Fatalf("direct control execution: %+v calls=%d", outcome.err, calls)
 	}

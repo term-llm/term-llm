@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/credentials"
 	"github.com/term-llm/term-llm/internal/openaiapi"
 )
 
@@ -512,5 +513,174 @@ func TestTranscriptionDoesNotReuseForeignProviderKey(t *testing.T) {
 		if _, err := TranscribeWithConfig(context.Background(), cfg, file, "", name); err == nil || !strings.Contains(err.Error(), "no API key configured") {
 			t.Errorf("%s: error=%v", name, err)
 		}
+	}
+}
+
+func TestTranscriptionScopedHeadersPreserveMultipartDialect(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "audio.wav")
+	if err := os.WriteFile(file, []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldProbe := probeAudioDuration
+	probeAudioDuration = func(context.Context, string) (time.Duration, error) { return time.Minute, nil }
+	t.Cleanup(func() { probeAudioDuration = oldProbe })
+	for _, kind := range []string{"local", "mistral", "venice", "elevenlabs", "custom", "openai"} {
+		t.Run(kind, func(t *testing.T) {
+			name := kind
+			if kind == "local" {
+				name = "local_whisper"
+			}
+			wantRoute := "shared"
+			if kind == "venice" || kind == "elevenlabs" || kind == "openai" {
+				wantRoute = "feature"
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseMultipartForm(1 << 20); err != nil {
+					t.Errorf("multipart: %v", err)
+				}
+				if r.Header.Get("X-Route") != wantRoute || r.Header.Get("X-Inherit") != "inherited" || r.Header.Get("OpenAI-Organization") != "" {
+					t.Errorf("unexpected scoped headers: %v", r.Header)
+				}
+				switch kind {
+				case "elevenlabs":
+					if r.Header.Get("Xi-Api-Key") != "api-key" || r.Header.Get("Authorization") != "" {
+						t.Errorf("unexpected ElevenLabs authentication: %v", r.Header)
+					}
+				case "local":
+					if r.Header.Get("Authorization") != "" {
+						t.Error("configured header injected authentication into local transcription")
+					}
+				default:
+					if r.Header.Get("Authorization") != "Bearer api-key" {
+						t.Error("configured header replaced authentication")
+					}
+				}
+				_, _ = io.WriteString(w, `{"text":"ok"}`)
+			}))
+			defer srv.Close()
+			t.Setenv("ELEVENLABS_API_KEY", "")
+			t.Setenv("XI_API_KEY", "")
+			t.Setenv("VENICE_API_KEY", "")
+			t.Setenv("OPENAI_ORG_ID", "platform-org")
+			entry := config.ProviderConfig{URL: srv.URL + "/legacy", APIKey: "api-key", Headers: map[string]string{
+				"X-Route": "shared", "X-Inherit": "$(printf inherited)", "Authorization": "bad", "Content-Type": "text/plain", "Xi-Api-Key": "bad",
+			}}
+			if kind == "openai" {
+				entry.Type = config.ProviderTypeOpenAICompat
+			}
+			cfg := &config.Config{Providers: map[string]config.ProviderConfig{name: entry}}
+			feature := map[string]string{"x-route": "feature"}
+			cfg.Transcription.OpenAI.Headers = feature
+			cfg.Transcription.Venice.Headers = feature
+			cfg.Transcription.ElevenLabs.Headers = feature
+			if _, err := TranscribeWithConfig(context.Background(), cfg, file, "", kind); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestOpenAITranscriptionOverrideSkipsUnusedProviderSecrets(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "platform-key")
+	t.Setenv("OPENAI_ORG_ID", "platform-org")
+	file := filepath.Join(t.TempDir(), "audio.wav")
+	if err := os.WriteFile(file, []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/feature/audio/transcriptions" || r.Header.Get("X-Route") != "feature" || r.Header.Get("X-Inherit") != "" || r.Header.Get("Authorization") != "Bearer feature-key" || r.Header.Get("OpenAI-Organization") != "platform-org" {
+			t.Errorf("unexpected overridden request: %s (%v)", r.URL.Path, r.Header)
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("multipart: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"text":"ok"}`)
+	}))
+	defer server.Close()
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"openai": {
+		BaseURL: "$(exit 7)", APIKey: "$(exit 8)", Headers: map[string]string{"X-Inherit": "$(exit 9)"},
+	}}}
+	cfg.Transcription.OpenAI.BaseURL = server.URL + "/feature/"
+	cfg.Transcription.OpenAI.APIKey = "$(printf feature-key)"
+	cfg.Transcription.OpenAI.Headers = map[string]string{"X-Route": "feature"}
+	if _, err := TranscribeWithConfig(context.Background(), cfg, file, "", "openai"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChatGPTTranscriptionSendsOnlyDedicatedHeaders(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("OPENAI_ORG_ID", "platform-org")
+	if err := credentials.SaveChatGPTCredentials(&credentials.ChatGPTCredentials{AccessToken: "oauth-token", AccountID: "account", ExpiresAt: time.Now().Add(time.Hour).Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "audio.wav")
+	if err := os.WriteFile(file, []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/dictation/transcribe" || r.Header.Get("X-Gateway") != "feature" || r.Header.Get("X-Codex") != "" || r.Header.Get("Authorization") != "Bearer oauth-token" || r.Header.Get("ChatGPT-Account-ID") != "account" || r.Header.Get("OpenAI-Organization") != "" {
+			t.Errorf("unexpected ChatGPT multipart request: %s, %v", r.URL, r.Header)
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("multipart: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"text":"ok"}`)
+	}))
+	defer srv.Close()
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"chatgpt": {BaseURL: srv.URL + "/codex", Headers: map[string]string{"X-Codex": "$(exit 7)"}}}}
+	cfg.Transcription.ChatGPT.BaseURL = srv.URL + "/dictation"
+	cfg.Transcription.ChatGPT.Headers = map[string]string{"X-Gateway": "$(printf feature)", "ChatGPT-Account-ID": "bad"}
+	if _, err := TranscribeWithConfig(context.Background(), cfg, file, "", "chatgpt"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenAITranscriptionKeylessLegacyFallsBackWithOnlyFeatureHeaders(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "platform-key")
+	t.Setenv("OPENAI_BASE_URL", "https://environment.example/v1")
+	t.Setenv("OPENAI_ORG_ID", "platform-org")
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"openai": {
+		Type: config.ProviderTypeOpenAICompat, BaseURL: "$(exit 7)", Headers: map[string]string{"X-Legacy": "$(exit 8)"},
+	}}}
+	cfg.Transcription.OpenAI.Headers = map[string]string{"X-Feature": "$(printf feature)"}
+	endpoint, key, err := openAITranscriptionTarget(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endpoint.BaseURL != openaiapi.DefaultBaseURL || key != "platform-key" || len(endpoint.Headers) != 1 || endpoint.Headers["X-Feature"] != "feature" {
+		t.Fatalf("unexpected public fallback: %v, key %q", endpoint, key)
+	}
+}
+
+func TestChatGPTTranscriptionUsesCodexRootOnlyForInheritance(t *testing.T) {
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"chatgpt": {Headers: map[string]string{"X-Codex": "codex"}}}}
+	for _, tc := range []struct{ override, wantRoot, wantHeader string }{
+		{"", "https://chatgpt.com/backend-api", ""},
+		{"https://chatgpt.com/backend-api/codex/", "https://chatgpt.com/backend-api/codex", "codex"},
+	} {
+		cfg.Transcription.ChatGPT.BaseURL = tc.override
+		endpoint, err := chatGPTTranscriptionEndpoint(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if endpoint.BaseURL != tc.wantRoot || endpoint.Headers["X-Codex"] != tc.wantHeader {
+			t.Errorf("override %q: unexpected endpoint %+v", tc.override, endpoint)
+		}
+	}
+}
+
+func TestOpenAITranscriptionFeatureKeyWinsAtMatchingNativeRoot(t *testing.T) {
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"openai": {
+		BaseURL: "https://gateway.example/v1/", APIKey: "$(exit 7)", Headers: map[string]string{"X-Route": "native"},
+	}}}
+	cfg.Transcription.OpenAI.BaseURL = "https://gateway.example/v1"
+	cfg.Transcription.OpenAI.APIKey = "feature-key"
+	endpoint, key, err := openAITranscriptionTarget(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "feature-key" || endpoint.Headers["X-Route"] != "native" {
+		t.Fatalf("unexpected selected OpenAI connection: %v, key %q", endpoint, key)
 	}
 }

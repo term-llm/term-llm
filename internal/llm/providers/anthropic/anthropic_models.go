@@ -122,7 +122,7 @@ func anthropicSupportedThinkingTypes(record anthropicModelRecord) []string {
 // is missing or stale. Custom base URLs are skipped. A failed refresh leaves
 // stale entries (or the curated fallback) available.
 func RefreshAnthropicModelsIfStale(ctx context.Context, providerCfg config.ProviderConfig) error {
-	if !AnthropicUsesPublicCatalog(providerCfg) || AnthropicModelCacheFresh() {
+	if !AnthropicUsesPublicCatalog(providerCfg) || len(providerCfg.Headers) != 0 || AnthropicModelCacheFresh() {
 		return nil
 	}
 	provider, err := NewAnthropicProviderWithOptions(providerCfg.ResolvedAPIKey, providerCfg.Model, providerCfg.Credentials, AnthropicProviderOptions{Headers: providerCfg.Headers})
@@ -242,6 +242,9 @@ func anthropicCachedModelInfoForRequest(model string) (core.ModelInfo, bool) {
 // catalog and from other routes. Arbitrary custom gateways remain opt-out.
 func (c *anthropicClient) catalogCacheKey() string {
 	if c.usesPublicAPI() {
+		if len(c.headers) != 0 {
+			return "" // Profile-scoped discovery owns this catalog.
+		}
 		return anthropicModelCacheKey
 	}
 	if c.bedrock == nil && c.baseURL != nil {

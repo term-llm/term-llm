@@ -269,6 +269,13 @@ func printAnnotatedConfigFiltered(out io.Writer, defaults map[string]any, rawKey
 		}
 		keys = append(keys, renderKeyFromSpec(spec))
 	}
+	if !resetTemplate {
+		for key := range rawKeys {
+			if !strings.HasPrefix(key, "providers.") && strings.Contains(key, ".headers.") && config.IsKnownKey(key) {
+				keys = append(keys, renderKey{RenderPath: key, FullPath: key, Sensitive: true, Placeholder: ""})
+			}
+		}
+	}
 	renderConfigTree(out, keys, rawKeys, rawValues, hasFile, 0)
 }
 
@@ -595,7 +602,7 @@ func isSensitiveProviderEnvKey(rel string) bool {
 	case strings.HasPrefix(rel, "env."):
 		name = strings.ToUpper(strings.TrimPrefix(rel, "env."))
 	case strings.HasPrefix(rel, "headers."):
-		name = strings.ToUpper(strings.TrimPrefix(rel, "headers."))
+		return true
 	default:
 		return false
 	}
@@ -1185,7 +1192,7 @@ func configValueCompletions(key, toComplete string) []string {
 		return completions
 
 	case "search.provider":
-		providers := []string{"duckduckgo", "exa", "exa_mcp", "perplexity", "parallel", "tavily", "brave", "google", "youcom", "keenable", "sofya"}
+		providers := []string{"duckduckgo", "exa", "exa_mcp", "perplexity", "parallel", "tavily", "brave", "google", "youcom", "keenable", "sofya", "specstream"}
 		var completions []string
 		for _, p := range providers {
 			if strings.HasPrefix(p, toComplete) {

@@ -802,6 +802,28 @@ button.provider-list-item[aria-current='true'] {
   content: '\b7';
 }
 
+.provider-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: -0.4rem 0 0.9rem;
+}
+
+.provider-check-result {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.provider-check-result[data-state='ok'] {
+  color: var(--ok);
+}
+
+.provider-check-result[data-state='failed'] {
+  color: var(--down);
+}
+
 .provider-detail-routes code {
   font-size: 0.78rem;
   color: var(--text);
@@ -999,6 +1021,13 @@ button.provider-list-item[aria-current='true'] {
   margin: 0 0 0.45rem;
   font-size: 0.82rem;
   color: var(--muted);
+}
+
+.provider-onboarding-steps {
+  margin: 0 0 0.9rem;
+  padding-left: 1.3rem;
+  color: var(--muted);
+  line-height: 1.55;
 }
 
 .provider-account-section .provider-onboarding + .account-controls,
@@ -2856,4 +2885,34 @@ header .actions button {
   .request-detail {
     --request-label-width: 6.75rem;
   }
+}
+
+/* Relay form layouts reuse the shared route grid, fields, and legends. */
+.relay-error {
+  flex-basis: 100%;
+  color: var(--down);
+}
+
+.route-preset-relay {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.route-preset-relay small {
+  grid-column: 2;
+  white-space: normal;
+  text-align: left;
+}
+
+.route-access-panel .relay-fieldset {
+  flex: 1 0 100%;
+}
+
+.relay-access-tools {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.wrap-anywhere {
+  overflow-wrap: anywhere;
 }

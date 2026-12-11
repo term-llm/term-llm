@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/proxy/adminauth"
 	"github.com/term-llm/term-llm/internal/filelock"
 	"github.com/term-llm/term-llm/internal/fileprivacy"
 	"github.com/term-llm/term-llm/internal/passkeyauth"
@@ -41,10 +41,19 @@ func prepareAuthOptions(opts *Options) (string, error) {
 	if opts.Auth == "" {
 		opts.Auth = "passkey"
 	}
+	if opts.Auth == "token" {
+		opts.Auth = "bearer" // legacy name; serve web and Hub call this bearer
+	}
 	switch opts.Auth {
 	case "passkey":
+		// Like Hub's passkey mode, an explicit operator secret may also
+		// authenticate admin requests as a bearer header (never the login form).
+		var adminHash string
 		if opts.AdminTokenFile != "" {
-			return "", fmt.Errorf("--admin-token-file requires explicit --auth token; there is no token bypass in passkey mode")
+			var err error
+			if adminHash, err = readAdminToken(opts.AdminTokenFile); err != nil {
+				return "", err
+			}
 		}
 		u, err := url.Parse(opts.PublicURL)
 		if err != nil || u == nil || (u.Path != "" && u.Path != "/") || u.RawPath != "" {
@@ -58,43 +67,38 @@ func prepareAuthOptions(opts *Options) (string, error) {
 			return "", fmt.Errorf("invalid --public-url: %w; use http://localhost:8082 for local setup or your HTTPS browser origin", err)
 		}
 		opts.PublicURL = endpoint.Origin
-		return "", nil
-	case "token":
+		return adminHash, nil
+	case "bearer":
 		if opts.PasskeyBootstrapTokenFile != "" || opts.PasskeyRecoveryTokenFile != "" {
 			return "", fmt.Errorf("passkey enrollment/recovery files require --auth passkey")
 		}
 		if opts.AdminTokenFile == "" {
-			return "", fmt.Errorf("--admin-token-file is required with --auth token")
+			return "", fmt.Errorf("--admin-token-file is required with --auth bearer")
 		}
-		b, err := privateFile(opts.AdminTokenFile, 4096)
+		adminHash, err := readAdminToken(opts.AdminTokenFile)
 		if err != nil {
 			return "", err
 		}
-		token := strings.TrimSpace(string(b))
-		if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") {
-			return "", fmt.Errorf("admin token must have at least 32 non-whitespace characters; provision 256 random bits")
-		}
 		if opts.PublicURL != "" {
-			u, err := url.Parse(opts.PublicURL)
-			if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-				return "", fmt.Errorf("public URL must be an HTTPS origin")
+			if opts.PublicURL, err = adminauth.HTTPSOrigin(opts.PublicURL); err != nil {
+				return "", err
 			}
-			host := strings.ToLower(u.Hostname())
-			if strings.Contains(host, ":") {
-				host = "[" + host + "]"
-			}
-			if port := u.Port(); port != "" && port != "443" {
-				host = net.JoinHostPort(u.Hostname(), port)
-			}
-			opts.PublicURL = "https://" + host
 		}
-		return hashToken(token), nil
+		return adminHash, nil
 	default:
-		return "", fmt.Errorf("--auth must be passkey or token")
+		return "", fmt.Errorf("--auth must be passkey or bearer")
 	}
 }
 
-func openProxyPasskeys(opts Options) (_ *proxyPasskeys, err error) {
+func readAdminToken(path string) (string, error) {
+	b, err := privateFile(path, 4096)
+	if err != nil {
+		return "", err
+	}
+	return adminauth.ParseSecret(b, adminKeyPrefix)
+}
+
+func openProxyPasskeys(opts Options, adminHash string) (_ *proxyPasskeys, err error) {
 	endpoint, err := passkeyauth.ParseEndpoint(passkeyauth.EndpointOptions{PublicURL: opts.PublicURL + "/_proxy/"})
 	if err != nil {
 		return nil, err
@@ -145,7 +149,7 @@ func openProxyPasskeys(opts Options) (_ *proxyPasskeys, err error) {
 		if !opts.autoBootstrap {
 			return nil, fmt.Errorf("first passkey requires --passkey-bootstrap-token-file (private random secret); for automatic local setup, use a loopback listener and http://localhost browser origin")
 		}
-		generated, err = createBootstrapFile(dir)
+		generated, err = adminauth.CreateBootstrapFile(dir)
 		if err != nil {
 			return nil, err
 		}
@@ -154,11 +158,11 @@ func openProxyPasskeys(opts Options) (_ *proxyPasskeys, err error) {
 	if first && opts.PasskeyRecoveryTokenFile != "" {
 		return nil, fmt.Errorf("recovery requires an enrolled passkey; use bootstrap for first enrollment")
 	}
-	bootstrap, err := proxyHostGrant(passkeyauth.GrantBootstrap, opts.PasskeyBootstrapTokenFile, first)
+	bootstrap, err := adminauth.HostGrant(passkeyauth.GrantBootstrap, opts.PasskeyBootstrapTokenFile, first, adminHash)
 	if err != nil {
 		return nil, err
 	}
-	recovery, err := proxyHostGrant(passkeyauth.GrantRecovery, opts.PasskeyRecoveryTokenFile, !first)
+	recovery, err := adminauth.HostGrant(passkeyauth.GrantRecovery, opts.PasskeyRecoveryTokenFile, !first, adminHash)
 	if err != nil {
 		return nil, err
 	}
@@ -178,23 +182,6 @@ func openProxyPasskeys(opts Options) (_ *proxyPasskeys, err error) {
 	}
 	closeState := func() error { return errors.Join(sessions.Close(), unlock()) }
 	return &proxyPasskeys{generatedBootstrap: generated, endpoint: endpoint, store: store, rp: rp, bootstrap: bootstrap, recovery: recovery, sessions: sessions, ceremonies: passkeyauth.NewCeremonies(nil, nil), logins: passkeyauth.NewCeremonies(nil, nil), unlock: closeState}, nil
-}
-
-func proxyHostGrant(kind passkeyauth.GrantKind, path string, enabled bool) (*passkeyauth.Grants, error) {
-	var secret []byte
-	if path != "" && enabled {
-		// Bound before the shared private-file reader; never expose contents/errors.
-		info, err := os.Lstat(path)
-		if err != nil || info.Size() > 4096 {
-			return nil, fmt.Errorf("passkey %s file unavailable or too large", kind)
-		}
-		secret, err = passkeyauth.ReadPrivateSecretFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("passkey %s file must contain a private non-symlink host secret", kind)
-		}
-		defer clear(secret)
-	}
-	return passkeyauth.NewGrants(kind, secret, nil, nil)
 }
 
 func (s *Service) authCookie(w http.ResponseWriter, name, value string, age int) {

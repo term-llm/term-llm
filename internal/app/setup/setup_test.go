@@ -389,25 +389,15 @@ func TestCommitRejectsStaleSnapshots(t *testing.T) {
 	}
 }
 
-func TestAgyRequiresLocalSignIn(t *testing.T) {
+func TestAgySetupOnlyChecksExecutable(t *testing.T) {
 	dir, home := fixture(t)
 	put(t, filepath.Join(home, ".local", "bin", "agy"), "not executed", 0o700)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel() // Do not query the host's real macOS keychain in tests.
-	if p := inspect(ctx).Providers[1]; p.State != "needs_sign_in" || p.Executable == "" {
+	if p := inspect(t.Context()).Providers[1]; p.State != "installed" || p.Executable == "" || p.Enabled {
 		t.Fatal(p)
 	}
-	request := `{"schema_version":1,"mode":"create","providers":["agy-bin","grok"],"default_provider":"grok"}`
-	if ret, err := runApply(ctx, request); err == nil || ret.ErrorCode != "provider_unavailable" {
-		t.Fatalf("signed-out selection not rejected: %+v %v", ret, err)
-	}
-	put(t, filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), "fixture", 0o600)
 	put(t, filepath.Join(dir, "grok_oauth.json"), `{"access_token":"fixture","refresh_token":"fixture","expires_at":1,"account_id":"fixture"}`, 0o600)
-	if p := inspect(ctx).Providers[1]; p.State != "credentials_found" || p.Enabled {
-		t.Fatal(p)
-	}
-	expectApply(t, request, "")
-	st := inspect(ctx)
+	expectApply(t, `{"schema_version":1,"mode":"create","providers":["agy-bin","grok"],"default_provider":"grok"}`, "")
+	st := inspect(t.Context())
 	if st.DefaultProvider != "grok" || !st.Providers[1].Enabled || !st.Providers[3].Enabled {
 		t.Fatal(st)
 	}

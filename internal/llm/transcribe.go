@@ -10,6 +10,8 @@ import (
 	rp "github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
 	"github.com/term-llm/term-llm/internal/llm/providers/transcription"
 	"github.com/term-llm/term-llm/internal/openaiapi"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 func firstNonEmptyString(values ...string) string {
@@ -33,8 +35,8 @@ func transcribeAndTruncate(ctx context.Context, filePath string, opts transcript
 	return TruncateTranscriptIfImplausible(ctx, filePath, transcript), nil
 }
 
-func transcribeChatGPTAndTruncate(ctx context.Context, filePath, language, baseURL string) (string, error) {
-	transcript, err := rp.TranscribeChatGPTWithBaseURL(ctx, filePath, language, baseURL)
+func transcribeChatGPTAndTruncate(ctx context.Context, filePath, language string, endpoint providerhttp.Endpoint) (string, error) {
+	transcript, err := rp.TranscribeChatGPTWithEndpoint(ctx, filePath, language, endpoint)
 	if err != nil {
 		return "", err
 	}
@@ -83,7 +85,12 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 				endpoint = baseURL + "/inference"
 			}
 		}
+		headers, err := transcriptionProviderHeaders(providerCfg)
+		if err != nil {
+			return "", err
+		}
 		return transcribeAndTruncate(ctx, filePath, transcription.Options{
+			Headers:  headers,
 			Endpoint: endpoint,
 			Model:    modelOverride,
 			Language: language,
@@ -119,7 +126,12 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 		if model == "" {
 			model = config.DefaultTranscriptionMistralModel
 		}
+		headers, err := transcriptionProviderHeaders(mistralCfg)
+		if err != nil {
+			return "", err
+		}
 		return transcribeAndTruncate(ctx, filePath, transcription.Options{
+			Headers:  headers,
 			APIKey:   apiKey,
 			Endpoint: endpoint,
 			Model:    model,
@@ -127,6 +139,10 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 		})
 
 	case "venice":
+		endpoint, provider, err := transcriptionFeatureEndpoint(cfg, "venice", cfg.Transcription.Venice.BaseURL, "https://api.venice.ai/api/v1", cfg.Transcription.Venice.Headers)
+		if err != nil {
+			return "", fmt.Errorf("venice transcription endpoint: %w", err)
+		}
 		apiKey, err := config.ResolveFirstCredential(
 			cfg.Transcription.VeniceKey(),
 			cfg.Audio.VeniceKey(),
@@ -136,7 +152,7 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 			return "", fmt.Errorf("venice transcription credentials: %w", err)
 		}
 		if apiKey == "" {
-			apiKey, err = transcriptionFeatureProviderKey(cfg, "venice")
+			apiKey, err = transcriptionProviderKey(provider)
 			if err != nil {
 				return "", fmt.Errorf("venice transcription credentials: %w", err)
 			}
@@ -144,15 +160,11 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 		if apiKey == "" {
 			return "", fmt.Errorf("transcription provider %q has no API key configured (transcription.venice.api_key, VENICE_API_KEY, audio.venice.api_key, image.venice.api_key, or providers.venice.api_key)", providerName)
 		}
-		baseURL, err := transcriptionFeatureRoot(cfg, "venice", cfg.Transcription.Venice.BaseURL, "https://api.venice.ai/api/v1")
-		if err != nil {
-			return "", fmt.Errorf("venice transcription base URL: %w", err)
-		}
-		endpoint := baseURL + "/audio/transcriptions"
 		model := firstNonEmptyString(modelOverride, cfg.Transcription.Venice.Model, config.DefaultTranscriptionVeniceModel)
 		return transcribeAndTruncate(ctx, filePath, transcription.Options{
 			APIKey:     apiKey,
-			Endpoint:   endpoint,
+			Endpoint:   endpoint.BaseURL + "/audio/transcriptions",
+			Headers:    endpoint.Headers,
 			Model:      model,
 			Language:   language,
 			Provider:   "venice",
@@ -160,6 +172,10 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 		})
 
 	case "elevenlabs":
+		endpoint, provider, err := transcriptionFeatureEndpoint(cfg, "elevenlabs", cfg.Transcription.ElevenLabs.BaseURL, "https://api.elevenlabs.io/v1", cfg.Transcription.ElevenLabs.Headers)
+		if err != nil {
+			return "", fmt.Errorf("elevenlabs transcription endpoint: %w", err)
+		}
 		apiKey, err := config.ResolveFirstCredential(
 			cfg.Transcription.ElevenLabsKey(),
 			cfg.Audio.ElevenLabsKey(),
@@ -168,7 +184,7 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 			return "", fmt.Errorf("elevenlabs transcription credentials: %w", err)
 		}
 		if apiKey == "" {
-			apiKey, err = transcriptionFeatureProviderKey(cfg, "elevenlabs")
+			apiKey, err = transcriptionProviderKey(provider)
 			if err != nil {
 				return "", fmt.Errorf("elevenlabs transcription credentials: %w", err)
 			}
@@ -176,15 +192,11 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 		if apiKey == "" {
 			return "", fmt.Errorf("transcription provider %q has no API key configured (transcription.elevenlabs.api_key, ELEVENLABS_API_KEY, XI_API_KEY, audio.elevenlabs.api_key, or providers.elevenlabs.api_key)", providerName)
 		}
-		baseURL, err := transcriptionFeatureRoot(cfg, "elevenlabs", cfg.Transcription.ElevenLabs.BaseURL, "https://api.elevenlabs.io/v1")
-		if err != nil {
-			return "", fmt.Errorf("elevenlabs transcription base URL: %w", err)
-		}
-		endpoint := baseURL + "/speech-to-text"
 		model := firstNonEmptyString(modelOverride, cfg.Transcription.ElevenLabs.Model, config.DefaultTranscriptionElevenLabsModel)
 		return transcribeAndTruncate(ctx, filePath, transcription.Options{
 			APIKey:     apiKey,
-			Endpoint:   endpoint,
+			Endpoint:   endpoint.BaseURL + "/speech-to-text",
+			Headers:    endpoint.Headers,
 			Model:      model,
 			Language:   language,
 			Provider:   "elevenlabs",
@@ -194,43 +206,19 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 	case "chatgpt":
 		// ChatGPT OAuth session; the backend chooses the model, so
 		// transcription.model and timestamps are not applicable.
-		baseURL, err := config.ResolveBaseURL("transcription.chatgpt.base_url", cfg.Transcription.ChatGPT.BaseURL, "https://chatgpt.com/backend-api")
+		endpoint, err := chatGPTTranscriptionEndpoint(cfg)
 		if err != nil {
-			return "", fmt.Errorf("chatgpt transcription base URL: %w", err)
+			return "", fmt.Errorf("chatgpt transcription endpoint: %w", err)
 		}
-		return transcribeChatGPTAndTruncate(ctx, filePath, language, baseURL)
+		return transcribeChatGPTAndTruncate(ctx, filePath, language, endpoint)
 
 	case "openai":
-		// Named provider entry takes precedence over env var
-		openAIProvider, err := getProviderConfig(string(config.ProviderTypeOpenAI))
-		if err != nil {
-			return "", err
-		}
-		if openAIProvider != nil {
-			key, err := transcriptionProviderKey(openAIProvider)
-			if err != nil {
-				return "", err
-			}
-			openAIProvider.ResolvedAPIKey = key
-			if openAIProvider.ResolvedURL == "" && strings.TrimSpace(openAIProvider.URL) == "" && strings.TrimSpace(openAIProvider.BaseURL) != "" {
-				if _, err := config.ResolveBaseURL("providers.openai.base_url", openAIProvider.BaseURL, ""); err != nil {
-					return "", err
-				}
-			}
-			if openAIProvider.ResolvedURL == "" && openAIProvider.URL != "" {
-				root, err := config.ResolveBaseURL("providers.openai.url", openAIProvider.URL, "")
-				if err != nil {
-					return "", err
-				}
-				openAIProvider.ResolvedURL = root
-			}
-		}
-		endpoint, apiKey, err := openAITranscriptionTarget(cfg, openAIProvider)
+		endpoint, apiKey, err := openAITranscriptionTarget(cfg)
 		if err != nil {
 			return "", err
 		}
 		if apiKey == "" {
-			return "", fmt.Errorf("transcription is not configured — set providers.openai.api_key or configure a transcription provider in config")
+			return "", fmt.Errorf("transcription is not configured — set transcription.openai.api_key or providers.openai.api_key, or configure another transcription provider")
 		}
 		return transcribeAndTruncate(ctx, filePath, transcription.Options{
 			APIKey:   apiKey,
@@ -261,10 +249,15 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 			if base == "" {
 				return "", fmt.Errorf("transcription provider %q requires a non-empty url or base_url", providerName)
 			}
+			headers, err := transcriptionProviderHeaders(providerCfg)
+			if err != nil {
+				return "", err
+			}
 			endpoint := base + "/audio/transcriptions"
 			return transcribeAndTruncate(ctx, filePath, transcription.Options{
 				APIKey:   apiKey,
 				Endpoint: endpoint,
+				Headers:  headers,
 				Model:    modelOverride,
 				Language: language,
 			})
@@ -273,42 +266,113 @@ func TranscribeWithConfig(ctx context.Context, cfg *config.Config, filePath, lan
 	}
 }
 
+func chatGPTTranscriptionEndpoint(cfg *config.Config) (providerhttp.Endpoint, error) {
+	feature := cfg.Transcription.ChatGPT
+	root := feature.BaseURL
+	if strings.TrimSpace(root) == "" {
+		root = "https://chatgpt.com/backend-api"
+	}
+	return cfg.ResolveFeatureEndpoint("chatgpt", "transcription.chatgpt.base_url", root, config.DefaultLiveChatGPTCallBaseURL, feature.Headers)
+}
+
 // openAITranscriptionTarget picks the endpoint and API key for
 // transcription.provider: openai. A native providers.openai entry contributes
 // its key, base_url and headers, with OPENAI_* environment fallbacks. An entry
 // named openai of another type keeps its legacy routing: its own key goes only
 // to its own endpoint, and no OpenAI organization/project headers are added.
-func openAITranscriptionTarget(cfg *config.Config, entry *config.ProviderConfig) (openaiapi.Endpoint, string, error) {
-	name := string(config.ProviderTypeOpenAI)
-	if entry != nil && config.InferProviderType(name, entry.Type) != config.ProviderTypeOpenAI {
-		endpoint := openaiapi.Public()
-		if entry.ResolvedAPIKey == "" {
-			return endpoint, os.Getenv("OPENAI_API_KEY"), nil
+func openAITranscriptionTarget(cfg *config.Config) (openaiapi.Endpoint, string, error) {
+	const name = "openai"
+	const path = "transcription.openai.base_url"
+	feature := cfg.Transcription.OpenAI
+	shared := cfg.GetProviderConfig(name)
+	entry := shared
+	legacy := shared != nil && config.InferProviderType(name, shared.Type) != config.ProviderTypeOpenAI
+	fallback := openaiapi.Resolve(openaiapi.Endpoint{}).BaseURL
+	selected := cfg
+	if entry != nil {
+		root := firstNonEmptyString(entry.ResolvedURL, entry.URL)
+		if root != "" || legacy {
+			bound := *entry
+			bound.Type = config.ProviderTypeOpenAI
+			bound.BaseURL = firstNonEmptyString(root, entry.BaseURL)
+			selected = &config.Config{Providers: map[string]config.ProviderConfig{name: bound}}
+			entry = &bound
 		}
-		base, err := transcriptionProviderRoot(name, entry)
+	}
+
+	// A credentialless legacy entry does not select its foreign endpoint.
+	// Decide this before resolving its root or extras, and retain only the
+	// feature-local headers on the historical public endpoint fallback.
+	var key string
+	if legacy {
+		fallback = ""
+		if strings.TrimSpace(feature.BaseURL) == "" && entry.ProxyBinding == "" {
+			if _, delegated := proxyclient.Lookup(entry.BaseURL); !delegated {
+				var err error
+				key, err = openAITranscriptionKey(feature.APIKey, shared)
+				if err != nil {
+					return openaiapi.Endpoint{}, "", err
+				}
+				if key == "" {
+					public, err := (&config.Config{}).ResolveFeatureEndpoint(name, path, "", openaiapi.DefaultBaseURL, feature.Headers)
+					return openaiapi.Endpoint{BaseURL: public.BaseURL, Headers: public.Headers}, os.Getenv("OPENAI_API_KEY"), err
+				}
+			}
+		}
+	}
+
+	resolved, err := selected.ResolveFeatureEndpoint(name, path, feature.BaseURL, fallback, feature.Headers)
+	if err != nil {
+		return openaiapi.Endpoint{}, "", err
+	}
+	endpoint := openaiapi.Endpoint{BaseURL: resolved.BaseURL, Headers: resolved.Headers}
+	if binding, delegated := proxyclient.Lookup(endpoint.BaseURL); delegated {
+		return endpoint, binding.Token, nil
+	}
+	matched := entry != nil && featureMatchesTranscriptionProvider(entry, feature.BaseURL, resolved.BaseURL, fallback)
+	if !matched {
+		shared = nil
+	} else if entry.ProxyBinding != "" {
+		// Respect a gated provider binding even when proxy lookup did not
+		// return a usable data-plane endpoint.
+		if _, err := cfg.GetResolvedProviderConfig(name); err != nil {
+			return openaiapi.Endpoint{}, "", err
+		}
+	}
+	if key == "" {
+		key, err = openAITranscriptionKey(feature.APIKey, shared)
 		if err != nil {
 			return openaiapi.Endpoint{}, "", err
 		}
-		if base == "" {
+	}
+	if legacy && matched {
+		if resolved.BaseURL == "" {
 			return openaiapi.Endpoint{}, "", fmt.Errorf("transcription provider %q requires a non-empty url or base_url", name)
 		}
-		endpoint.BaseURL = base
-		return endpoint, entry.ResolvedAPIKey, nil
+		return endpoint, key, nil
 	}
-	endpoint, err := cfg.OpenAIEndpoint()
+	return config.OpenAIPlatformFeatureEndpoint(resolved, feature.Headers), firstNonEmptyString(key, os.Getenv("OPENAI_API_KEY")), nil
+}
+
+func openAITranscriptionKey(featureKey string, shared *config.ProviderConfig) (string, error) {
+	key, err := config.Cred(featureKey).Resolve()
 	if err != nil {
-		return openaiapi.Endpoint{}, "", fmt.Errorf("OpenAI transcription endpoint: %w", err)
+		return "", fmt.Errorf("transcription.openai.api_key: %w", err)
 	}
-	apiKey := os.Getenv("OPENAI_API_KEY")
-	if entry != nil {
-		if entry.ResolvedURL != "" {
-			endpoint.BaseURL = entry.ResolvedURL
-		}
-		if entry.ResolvedAPIKey != "" {
-			apiKey = entry.ResolvedAPIKey
-		}
+	if key != "" {
+		return key, nil
 	}
-	return endpoint, apiKey, nil
+	key, err = transcriptionProviderKey(shared)
+	if err != nil || key != "" || shared == nil || config.Cred(shared.APIKey).IsDeferred() {
+		return key, err
+	}
+	// Preserve the legacy named adapter's own environment fallback, but
+	// don't use OPENAI_API_KEY as an implicit key for a compatible alias.
+	kind := config.InferProviderType("openai", shared.Type)
+	if spec, ok := config.BuiltinProviderOfType(kind); ok && spec.RequiresAPIKey() && kind != config.ProviderTypeOpenAI {
+		return config.Cred("", spec.APIKeyEnv).Resolve()
+	}
+	return "", nil
 }
 
 // transcriptionProviderRoot treats the legacy url as an API root, just as
@@ -334,38 +398,56 @@ func transcriptionProviderKey(entry *config.ProviderConfig) (string, error) {
 	return config.Cred(entry.APIKey).Resolve()
 }
 
-// A foreign provider key may only accompany its explicit legacy URL, never
-// a native public fallback. Untyped/native entries retain shared credentials.
-func transcriptionFeatureProviderKey(cfg *config.Config, name string) (string, error) {
-	entry := cfg.GetProviderConfig(name)
-	if entry != nil && entry.Type != "" && string(config.InferProviderType(name, entry.Type)) != name &&
-		strings.TrimSpace(firstNonEmptyString(entry.ResolvedURL, entry.URL)) == "" {
-		return "", nil
+func transcriptionProviderHeaders(entry *config.ProviderConfig) (map[string]string, error) {
+	if entry == nil || entry.ProxyBinding != "" {
+		return nil, nil
 	}
-	return transcriptionProviderKey(entry)
+	if entry.HeadersResolved() {
+		return providerhttp.NormalizeHeaders(entry.Headers)
+	}
+	return config.ResolveHeaderValues(entry.Headers)
 }
 
-func transcriptionFeatureRoot(cfg *config.Config, name, override, fallback string) (string, error) {
-	root, err := config.ResolveBaseURL("transcription."+name+".base_url", override, "")
-	if err != nil || root != "" {
-		return root, err
-	}
+// Legacy transcription treats a named entry's url as an explicit trusted
+// binding, even if the entry is not a native instance of the media provider.
+// Present that root to the shared feature resolver rather than comparing a
+// feature override against an unused base_url.
+func transcriptionFeatureEndpoint(cfg *config.Config, name, override, fallback string, headers map[string]string) (providerhttp.Endpoint, *config.ProviderConfig, error) {
+	path := "transcription." + name + ".base_url"
 	entry := cfg.GetProviderConfig(name)
+	selected := cfg
 	if entry != nil {
-		// A legacy url on the named transcription entry historically supplied
-		// the endpoint even when that entry had an explicit compatible type.
 		if legacy := firstNonEmptyString(entry.ResolvedURL, entry.URL); legacy != "" {
-			root, err = config.ResolveBaseURL("providers."+name+".url", legacy, "")
-			if err != nil || root != "" {
-				return root, err
-			}
-		}
-		if entry.Type == "" || string(config.InferProviderType(name, entry.Type)) == name {
-			root, err = transcriptionProviderRoot(name, entry)
-			if err != nil || root != "" {
-				return root, err
-			}
+			bound := *entry
+			bound.Type = config.ProviderType(name)
+			bound.BaseURL = legacy
+			selected = &config.Config{Providers: map[string]config.ProviderConfig{name: bound}}
+			entry = &bound
+		} else if entry.Type != "" && string(config.InferProviderType(name, entry.Type)) != name {
+			entry = nil
+		} else if string(config.InferProviderType(name, entry.Type)) != name {
+			// Feature-only backends can have untyped legacy entries.
+			bound := *entry
+			bound.Type = config.ProviderType(name)
+			selected = &config.Config{Providers: map[string]config.ProviderConfig{name: bound}}
 		}
 	}
-	return fallback, nil
+	endpoint, err := selected.ResolveFeatureEndpoint(name, path, override, fallback, headers)
+	if entry != nil && !featureMatchesTranscriptionProvider(entry, override, endpoint.BaseURL, fallback) {
+		entry = nil
+	}
+	return endpoint, entry, err
+}
+
+// A different feature root cannot consume a named provider key (and must
+// not resolve a deferred shared endpoint just to test equality).
+func featureMatchesTranscriptionProvider(entry *config.ProviderConfig, override, root, fallback string) bool {
+	if strings.TrimSpace(override) == "" || override == entry.BaseURL {
+		return true
+	}
+	if config.Cred(entry.BaseURL).IsDeferred() {
+		return false
+	}
+	shared, err := config.ResolveBaseURL("provider.base_url", entry.BaseURL, fallback)
+	return err == nil && providerhttp.SameRoot(root, shared)
 }

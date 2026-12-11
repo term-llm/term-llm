@@ -1,7 +1,8 @@
 package pricing
 
-// APIEquivalent is a frozen, counterfactual API estimate for plan activity, not
-// a bill, spending, subscription savings, or evidence of identical products.
+// APIEquivalent is a frozen USD or other currency equivalent for plan activity,
+// such as a counterfactual API estimate or the value of metered plan credits.
+// It is not a bill, spending, subscription savings, or evidence of identical products.
 // Its kinds are estimated, estimated_floor, unpriced and unmeasured. Amount is
 // absent when the usage or tariff cannot be established; unknown is never zero.
 // It deliberately cannot contain another APIEquivalent or an actual charge.

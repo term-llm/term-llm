@@ -2,6 +2,8 @@ package sessions
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -127,5 +129,32 @@ func TestView_FTSSearchShowsNoResultsMessage(t *testing.T) {
 
 	if out := m.View().Content; !strings.Contains(out, `No sessions match "agy"`) {
 		t.Fatalf("expected explicit no-results message, got %q", out)
+	}
+}
+
+type deletingStore struct {
+	session.NoopStore
+	deleted string
+}
+
+func (s *deletingStore) Delete(_ context.Context, id string) error { s.deleted = id; return nil }
+func TestBrowseDeleteCleansSafeProfileThroughSharedHelper(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	path := filepath.Join(state, "term-llm", "agy-safe", "sessions", "synthetic-profile")
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "term-llm-state.json"), []byte(`{"format":"acp","owner":"selected"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := &deletingStore{}
+	m := New(store, 80, 24, nil)
+	m.doDelete("selected")
+	if store.deleted != "selected" {
+		t.Fatal("history not deleted")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("safe profile not cleaned: %v", err)
 	}
 }

@@ -46,6 +46,9 @@ type Usage struct {
 	// VeniceCostMicros is a verified provider-reported charge in USD micros.
 	// Nil means absent or invalid; a non-nil zero is an actual observation.
 	VeniceCostMicros *int64 `json:"venice_cost_micros,omitempty"`
+	// CopilotNanoAIU is verified first-party metering in nano AI credits.
+	// Nil means absent or invalid; a non-nil zero is an actual observation.
+	CopilotNanoAIU *int64 `json:"copilot_nano_aiu,omitempty"`
 	// ExaCostMicros is a provider-reported estimate, not an invoice charge.
 	ExaCostMicros *int64 `json:"exa_cost_micros,omitempty"`
 	// LyriaCompleted attests a single completed first-party inline audio output,
@@ -97,6 +100,7 @@ type Parser struct {
 	diagnosticResponseIDs                  map[string]struct{}
 	transportComplete                      bool
 	venice                                 *veniceCharge
+	copilot                                *copilotCharge
 }
 
 func emptyUsage() Usage {
@@ -154,6 +158,9 @@ func (p *Parser) MarkUnknown() {
 		p.bad = true
 		if p.venice != nil {
 			p.venice.bad = true
+		}
+		if p.copilot != nil {
+			p.copilot.bad = true
 		}
 	}
 }
@@ -312,6 +319,10 @@ func (p *Parser) Snapshot() Usage {
 	if v := p.venice; v != nil && p.finished && !p.partial && (p.format == JSON || p.format == SSE) && v.present && !v.bad {
 		micros := v.micros
 		u.VeniceCostMicros = &micros
+	}
+	if c := p.copilot; c != nil && p.finished && !p.partial && (p.format == JSON || p.format == SSE) && c.present && !c.bad {
+		nanoAIU := c.nanoAIU
+		u.CopilotNanoAIU = &nanoAIU
 	}
 	if u.Ambiguous {
 		u.Model = ""

@@ -11,10 +11,14 @@ import (
 	"github.com/term-llm/term-llm/internal/mentions"
 )
 
-func (s *serveServer) ResolveMentionCatalog(provider string, now time.Time) mentionsearch.ModelCatalog {
+func (s *serveServer) ResolveMentionCatalog(provider string, live bool, now time.Time) mentionsearch.ModelCatalog {
 	rowsKey, snapshotKey := provider, provider
 	refresh := func(ctx context.Context) []mentions.ModelOption { return s.refreshMentionModels(ctx, provider) }
-	if catalog, ok := modelcatalog.ResolveGemini(s.cfgRef, provider); ok {
+	resolveGemini := modelcatalog.ResolveGeminiOffline
+	if live {
+		resolveGemini = modelcatalog.ResolveGemini
+	}
+	if catalog, ok := resolveGemini(s.cfgRef, provider); ok {
 		if catalog.Key == "" {
 			return mentionsearch.ModelCatalog{Options: llm.MentionModelOptions(s.cfgRef, provider, catalog.Local)}
 		}

@@ -119,6 +119,7 @@ type serveRuntime struct {
 	liveContext            func() (string, bool) // call-scoped context; accessed under mu
 	sideQuestion           sideQuestionRuntime
 	sideProviderFactory    func(providerKey, model string) (core.Provider, error)
+	sessionRunActive       func(sessionID string) bool
 
 	approvalModeWithoutTools *tools.ApprovalMode // Immutable preference when setup could not activate the policy.
 }
@@ -338,70 +339,6 @@ func (rt *serveRuntime) providerStateKey() string {
 		return cred
 	}
 	return strings.TrimSpace(rt.provider.Name())
-}
-
-func (rt *serveRuntime) restoreProviderState(ctx context.Context, sessionID string) {
-	if rt == nil || rt.store == nil || rt.provider == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	importer, ok := rt.provider.(core.ProviderStateImporter)
-	if !ok {
-		return
-	}
-	stateStore, ok := rt.store.(session.ProviderStateStore)
-	if !ok {
-		return
-	}
-	providerKey := rt.providerStateKey()
-	if providerKey == "" {
-		return
-	}
-	state, err := stateStore.LoadProviderState(ctx, sessionID, providerKey)
-	if err != nil {
-		log.Printf("[serve] load provider state failed for %s/%s: %v", sessionID, providerKey, err)
-		return
-	}
-	if len(state) == 0 {
-		return
-	}
-	if err := importer.ImportProviderState(state); err != nil {
-		log.Printf("[serve] import provider state failed for %s/%s: %v", sessionID, providerKey, err)
-	}
-}
-
-func (rt *serveRuntime) persistProviderState(ctx context.Context, sessionID string) {
-	// A tentative swap can share the source's provider key. Its checkpoint,
-	// including any learned window, only belongs on disk after the swap commits.
-	if rt == nil || rt.swapCandidate.Load() || rt.store == nil || rt.provider == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	stateStore, ok := rt.store.(session.ProviderStateStore)
-	if !ok {
-		return
-	}
-	providerKey := rt.providerStateKey()
-	if providerKey == "" {
-		return
-	}
-	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	exporter, ok := rt.provider.(core.ProviderStateExporter)
-	if !ok {
-		if err := stateStore.DeleteProviderState(dbCtx, sessionID, providerKey); err != nil {
-			log.Printf("[serve] delete provider state failed for %s/%s: %v", sessionID, providerKey, err)
-		}
-		return
-	}
-	state, ok := exporter.ExportProviderState()
-	if !ok || len(state) == 0 {
-		if err := stateStore.DeleteProviderState(dbCtx, sessionID, providerKey); err != nil {
-			log.Printf("[serve] delete provider state failed for %s/%s: %v", sessionID, providerKey, err)
-		}
-		return
-	}
-	if err := stateStore.SaveProviderState(dbCtx, sessionID, providerKey, state); err != nil {
-		log.Printf("[serve] save provider state failed for %s/%s: %v", sessionID, providerKey, err)
-	}
 }
 
 func (rt *serveRuntime) SessionNumber() int64 {

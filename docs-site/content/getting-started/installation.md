@@ -39,6 +39,13 @@ Prefer a terminal-only install, or using an older macOS version? [Homebrew](#hom
 the [shell installer](#linuxmacos-shell-installer), and [release archives](https://github.com/term-llm/term-llm/releases)
 remain supported on macOS.
 
+### iPhone & iPad companion app
+
+[Download term-llm on the App Store](https://apps.apple.com/app/term-llm/id6816673106)
+for iOS and iPadOS 17 or later. The app connects to a term-llm server or Hub
+you already run; it does not run term-llm on the device. [Pair a device](/guides/linked-devices/#pair-a-device)
+or tap **Try demo** to explore without a server.
+
 ### Supported release platforms
 
 Release archives support **Linux/macOS** on **amd64/arm64** and **Windows** on

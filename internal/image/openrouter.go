@@ -22,6 +22,7 @@ const openrouterImageEndpoint = "https://openrouter.ai/api/v1/chat/completions"
 type OpenRouterProvider struct {
 	apiKey  string
 	model   string
+	headers map[string]string
 	baseURL string
 }
 
@@ -100,7 +101,7 @@ func (p *OpenRouterProvider) doRequest(ctx context.Context, content []orMessageC
 	httpReq.Header.Set("X-Title", "term-llm")
 
 	client := &http.Client{}
-	resp, err := proxyclient.Do(client, httpReq)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(client, p.baseURL, false, p.headers), httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}

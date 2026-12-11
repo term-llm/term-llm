@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import DOMPurify from 'dompurify';
-import { highlight, highlightDiffLine } from './rich-highlight';
+import { highlight, highlightDiffLine, highlightLines } from './rich-highlight';
 import {
   decorateRichContent,
   renderMarkdown,
@@ -242,6 +242,14 @@ describe('markdown security and streaming', () => {
   it('highlights CSS diff lines with the registered CSS grammar', () => {
     expect(highlightDiffLine('.header-action:hover {', 'css')).toContain('hljs-selector-class');
     expect(highlightDiffLine('  background: var(--surface);', 'css')).toContain('hljs-attribute');
+  });
+
+  it('balances multi-line syntax spans across split source lines', () => {
+    const lines = highlightLines('/* line 1\n   line 2 */\nfunc main() {}', 'go');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('hljs-comment');
+    expect(lines[1]).toContain('hljs-comment');
+    expect(lines[2]).toContain('hljs-keyword');
   });
 
   it('registers the curated high-value language set', () => {

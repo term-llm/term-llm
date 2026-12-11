@@ -43,7 +43,7 @@ func LiveReportWithConfig(ctx context.Context, cfg *config.Config, provider stri
 	providerKey, providerType := resolveLiveUsageProvider(cfg, provider)
 	if cfg != nil {
 		switch providerType {
-		case config.ProviderTypeAgyBin, config.ProviderTypeClaudeBin, config.ProviderTypeCursorBin:
+		case config.ProviderTypeClaudeBin, config.ProviderTypeCursorBin:
 			// Direct quota fetchers use the default CLI account, not the
 			// per-provider environment used by inference.
 			if pc := cfg.GetProviderConfig(providerKey); pc != nil && strings.TrimSpace(pc.ProxyBinding) == "" && len(pc.Env) > 0 {

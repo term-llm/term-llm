@@ -67,7 +67,7 @@ func (s *Service) accountsAPI(w http.ResponseWriter, r *http.Request, sess sessi
 			return
 		}
 		next := old
-		if old.Kind == "chatgpt" || old.Kind == "grok" {
+		if old.Kind == "chatgpt" || old.Kind == "grok" || old.Kind == "copilot" {
 			next.identityHash = accountIdentityHash(old)
 		}
 		next.credentials = accountCredentials{}
@@ -164,8 +164,8 @@ func (s *Service) whoami(w http.ResponseWriter, caller Caller) {
 		if !route.Enabled {
 			continue
 		}
-		var authority string
-		if s.store.db.QueryRow("SELECT authority FROM grants WHERE caller=? AND route=?", caller.ID, route.Name).Scan(&authority) != nil || authority != route.authority {
+		var authority, raw string
+		if s.store.db.QueryRow("SELECT authority,client_values FROM grants WHERE caller=? AND route=?", caller.ID, route.Name).Scan(&authority, &raw) != nil || authority != route.authority || !projectRelayAccess(nil, &route, authority, raw) {
 			continue
 		}
 		entry := info{Name: route.Name, LocalPrefix: route.LocalPrefix, WebSocket: route.WebSocket}

@@ -1039,7 +1039,7 @@ func TestOllamaProviderListModelsDoesNotOverwriteCacheOnShowFailure(t *testing.T
 	if _, err := provider.ListModels(context.Background()); err != nil {
 		t.Fatalf("tags-only ListModels after show failure: %v", err)
 	}
-	cached := GetCachedOllamaModelInfos(srv.URL)
+	cached := GetCachedOllamaModelInfos(srv.URL, Options{})
 	if len(cached) != 1 || !slices.Equal(cached[0].ReasoningEfforts, ollamaReasoningEfforts) || cached[0].ConfiguredContext != 16384 {
 		t.Fatalf("show failure replaced complete cache: %#v", cached)
 	}

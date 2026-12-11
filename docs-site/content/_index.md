@@ -3,13 +3,11 @@ title: "term-llm"
 description: "Review code, edit files, research, and automate work with your choice of models. A powerful terminal tool and a complete browser workspace, in one self-hosted AI runtime."
 headline: "AI in your terminal."
 headline_second: "A workspace in your browser."
-intro: "Review code, edit files, research, and automate repeat work with the models you choose: hosted APIs, subscriptions, or local."
+intro: "Self-hosted AI agents for code, research, and automation. Use hosted or local models."
 web:
-  eyebrow: "The browser workspace"
-  title: "More than a chat window."
-  description: "Projects, saved conversations, Git worktrees, live diffs, and a terminal, served from your own machine. Extend it with your own widget apps."
+  title: "The browser workspace"
+  description: "Chat, review diffs, and run commands in your project."
   command: "term-llm serve web"
-  caption: "Real interface. Illustrative conversations and activity."
   slides:
     - id: review
       label: Review
@@ -48,6 +46,10 @@ web:
       alt: "term-llm chat @developer --mcp playwright showing a retry.go edit, an inline diff, and the MCP status in the terminal footer."
       url: "/guides/agents/"
       link: "Explore terminal agents"
+mobile:
+  title: "Your agents, away from your desk."
+  description: "Check in on your self-hosted agents from iPhone or iPad. No server yet? Try the in-app demo."
+  app_store: "https://apps.apple.com/app/term-llm/id6816673106"
 why:
   title: "Use any model, for any job."
   items:
@@ -66,15 +68,11 @@ why:
 terminal:
   eyebrow: "At home in your terminal"
   title: "Describe it, then pick a command."
-  description: "term-llm exec suggests commands with explanations and runs the one you pick. Not quite right? Refine the request."
+  description: "Run or refine a suggested command."
   command: 'term-llm exec "list files"'
   options:
     - command: "ls"
       explanation: "List files and directories in the current directory."
-    - command: "ls -la"
-      explanation: "Include hidden files, permissions, ownership, sizes, and timestamps."
-    - command: "ls -lh"
-      explanation: "Show detailed metadata with human-readable file sizes."
     - command: "ls -lt"
       explanation: "Sort by modification time, newest first."
     - command: "find . -maxdepth 1 -type f"
@@ -83,22 +81,15 @@ terminal:
 workflows:
   title: "Things to try first."
   items:
-    - title: "Understand an unfamiliar codebase"
-      text: "Trace behavior across files and ask follow-up questions without losing the thread."
+    - title: "Explore a codebase"
       command: 'term-llm chat @codebase'
       url: "/guides/agents/"
-    - title: "Review before you commit"
-      text: "Ask a git-aware reviewer to look for bugs in your staged changes."
+    - title: "Review a diff"
       command: 'term-llm ask @reviewer "review the staged changes"'
       url: "/guides/agents/#built-in-agents"
     - title: "Implement a fix"
-      text: "A developer agent reads code, makes changes, and runs checks, within the permissions you set."
       command: 'term-llm chat @developer'
       url: "/guides/file-editing/"
-    - title: "Put your diff to work"
-      text: "Pipe in the context you already have."
-      command: 'git diff --staged | term-llm ask @commit-message'
-      url: "/guides/usage/"
 control:
   title: "You decide what agents can do."
   items:
@@ -113,7 +104,7 @@ control:
       url: "/reference/usage-tracking/"
 install:
   title: "Install and ask a first question."
-  description: "Every release includes the browser workspace. There is nothing else to install."
+  description: "The browser workspace is included."
   mac_download: "https://term-llm.com/mac/download"
   homebrew: "brew install term-llm/tap/term-llm"
   shell: "curl -fsSL https://raw.githubusercontent.com/term-llm/term-llm/main/install.sh | sh"

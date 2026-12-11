@@ -271,7 +271,9 @@ func TestProxyStartupIsConcise(t *testing.T) {
 			s := testService(t)
 			s.opts.PublicURL = "http://localhost:8082"
 			if test.debug {
-				s.opts.DebugPayloadDir = filepath.Join(t.TempDir(), strings.Repeat("long-path-", 30))
+				if err := s.setPayloadDebugEnabled(true); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var out bytes.Buffer
 			s.printStartup(&out, "127.0.0.1:8082")

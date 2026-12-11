@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"net/http"
 	"sort"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/modelsdev"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 const (
@@ -147,7 +147,9 @@ func (p *ZenProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	// Sort by input price.
 	sort.Slice(models, func(i, j int) bool { return models[i].InputPrice < models[j].InputPrice })
 
-	RefreshZenCacheSync(models)
+	if !p.HasConfiguredHeaders() {
+		RefreshZenCacheSync(models)
+	}
 	return models, nil
 }
 

@@ -26,29 +26,29 @@
     "@taga3s/highlightjs-terraform": "1.0.7",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
-    "dompurify": "3.5.0",
+    "dompurify": "3.5.1",
     "highlight.js": "11.12.0",
     "katex": "0.19.1",
     "marked": "18.4.0",
-    "preact": "11.2.0"
+    "preact": "11.3.0"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "@preact/preset-vite": "2.10.6",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/preact": "3.2.6",
-    "@testing-library/user-event": "14.6.13",
+    "@testing-library/user-event": "14.6.14",
     "@types/node": "24.19.4",
     "@types/trusted-types": "2.0.7",
     "esbuild": "0.28.2",
-    "fake-indexeddb": "^6.2.8",
+    "fake-indexeddb": "^6.2.9",
     "jsdom": "31.0.1",
-    "oxlint": "1.96.0",
-    "prettier": "3.10.1",
-    "stylelint": "18.1.0",
+    "oxlint": "1.97.0",
+    "prettier": "3.10.2",
+    "stylelint": "18.2.0",
     "stylelint-config-standard": "41.1.0",
     "typescript": "7.0.2",
-    "vite": "8.4.0",
+    "vite": "8.4.1",
     "vitest": "5.1.2"
   }
 }

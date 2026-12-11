@@ -13,6 +13,23 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 )
 
+func TestLiveCallErrorsRedactConfiguredHeaders(t *testing.T) {
+	const secret = "live-gateway-secret"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": r.Header.Get("X-Gateway")}})
+	}))
+	defer server.Close()
+	headers := map[string]string{"X-Gateway": secret}
+	_, openAIErr := createOpenAICall(t.Context(), server.Client(), server.URL, openAIAuth{APIKey: "test", Headers: headers}, "offer", json.RawMessage(`{}`))
+	_, chatGPTErr := createChatGPTCall(t.Context(), server.Client(), server.URL, Auth{AccessToken: "test"}, headers, "", CallRequest{})
+	for _, err := range []error{openAIErr, chatGPTErr} {
+		if !errors.Is(err, ErrUnauthorized) || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "[redacted]") {
+			t.Fatal("live call lost auth classification or exposed a configured header")
+		}
+	}
+}
+
 func TestOpenAIRealtimeSessionJSONUsesGARealtimeShapeAndDelegationTool(t *testing.T) {
 	cfg := config.LiveConfig{Instructions: "configured"}
 	cfg.OpenAI.Model = "gpt-realtime-2.1"

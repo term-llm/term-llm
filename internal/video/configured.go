@@ -1,17 +1,19 @@
 package video
 
 import (
-	"fmt"
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/venice"
 )
 
 // NewConfiguredVeniceProvider configures the Venice video API root.
 func NewConfiguredVeniceProvider(cfg *config.Config, apiKey string) (*VeniceProvider, error) {
-	root, err := cfg.ProviderBaseURL("venice", cfg.Image.Venice.BaseURL, veniceBaseURL)
+	endpoint, err := cfg.ResolveFeatureEndpoint("venice", "image.venice.base_url", cfg.Image.Venice.BaseURL, veniceBaseURL, cfg.Image.Venice.Headers)
 	if err != nil {
-		return nil, fmt.Errorf("image.venice.base_url: %w", err)
+		return nil, err
 	}
 	p := NewVeniceProvider(apiKey)
-	p.baseURL = root
+	p.client = endpoint.Client(p.client)
+	p.baseURL = endpoint.BaseURL
+	p.catalogScope = venice.CatalogScope(endpoint, apiKey)
 	return p, nil
 }

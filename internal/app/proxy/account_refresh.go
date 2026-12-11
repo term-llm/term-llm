@@ -30,7 +30,7 @@ func accountIssuer(a accountRecord) (string, string) {
 	case "grok":
 		issuer, client = oauth.GrokTokenEndpoint, oauth.GrokClientID
 	case "copilot":
-		issuer = "https://api.github.com/copilot_internal/v2/token"
+		issuer = oauth.CopilotSessionURL
 	}
 	if a.operator.Issuer != "" {
 		issuer = a.operator.Issuer
@@ -265,12 +265,7 @@ func (s *Service) exchangeAccount(ctx context.Context, a accountRecord) (account
 	}
 	return a, nil
 }
-func setCopilotHeaders(h http.Header) {
-	h.Set("User-Agent", "GitHubCopilotChat/0.26.7")
-	h.Set("Editor-Version", "vscode/1.96.0")
-	h.Set("Editor-Plugin-Version", "copilot-chat/0.26.7")
-	h.Set("X-Github-Api-Version", "2025-04-01")
-}
+func setCopilotHeaders(h http.Header) { oauth.SetCopilotEditorHeaders(h) }
 
 const accountRefreshInterval = 2 * time.Minute
 const accountRetryBase = 5 * time.Second

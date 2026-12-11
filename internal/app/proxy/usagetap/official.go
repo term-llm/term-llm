@@ -52,6 +52,25 @@ func IsVeniceChatResponse(upstream string, resp *http.Response) bool {
 	return IsVeniceRoot(upstream) && isOfficialResponse(resp, "api.venice.ai", "/api/v1/chat/completions")
 }
 
+// isCopilotResponse requires the same GitHub-owned inference origin on the
+// configured root and the actual POST response request (including authority).
+func isCopilotResponse(upstream string, resp *http.Response, path string) bool {
+	if (path != "/chat/completions" && path != "/responses") || resp.Request == nil || resp.Request.Method != http.MethodPost {
+		return false
+	}
+	for _, host := range [...]string{
+		"api.githubcopilot.com",
+		"api.individual.githubcopilot.com",
+		"api.business.githubcopilot.com",
+		"api.enterprise.githubcopilot.com",
+	} {
+		if isOfficialResponse(resp, host, path) && isProviderRoot(upstream, host, "") {
+			return true
+		}
+	}
+	return false
+}
+
 func isOfficialJSON(upstream string, resp *http.Response, host, path string) bool {
 	if !isProviderRoot(upstream, host, "") || !isOfficialResponse(resp, host, path) || resp.Request.Method != http.MethodPost {
 		return false

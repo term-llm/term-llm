@@ -107,6 +107,11 @@ type TurnRequest struct {
 	ForkSource core.Provider
 	// NewProvider builds a standalone provider for the bounded replay path.
 	NewProvider func(providerKey, model string) (core.Provider, error)
+	// PrepareReplayAnchor optionally adjusts the anchor messages before building
+	// a standalone replay request (for example, injecting cwd/session context
+	// that was not part of the live provider's captured transcript prefix). It is
+	// never applied to TurnFork or TurnResume so captured boundary offsets match.
+	PrepareReplayAnchor func([]core.Message) []core.Message
 	// SessionID is the term-llm session a promoted lane belongs to. Empty for an
 	// unpromoted lane, which keeps its turns out of session state entirely.
 	SessionID string
@@ -288,6 +293,13 @@ func (l *Lane) PrepareTurn(request TurnRequest) (*Turn, error) {
 		return nil, errors.New("side questions are unavailable for this runtime")
 	}
 
+	var staleProvider core.Provider
+	defer func() {
+		if staleProvider != nil {
+			cleanupProvider(staleProvider)
+		}
+	}()
+
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.pending != nil {
@@ -301,8 +313,12 @@ func (l *Lane) PrepareTurn(request TurnRequest) (*Turn, error) {
 		if err != nil {
 			return nil, core.Request{}, err
 		}
-		messages, err := BuildMessages(request.Anchor.Messages, request.History, question,
-			request.ProviderKey, request.Model, request.InputLimit)
+		replayAnchor := request.Anchor.Messages
+		if request.PrepareReplayAnchor != nil {
+			replayAnchor = request.PrepareReplayAnchor(CloneMessages(replayAnchor))
+		}
+		messages, err := BuildMessagesWithByteBudget(replayAnchor, request.History, question,
+			request.ProviderKey, request.Model, request.InputLimit, llm.HelperPromptByteBudget(provider))
 		if err != nil {
 			cleanupProvider(provider)
 			return nil, core.Request{}, err
@@ -317,7 +333,7 @@ func (l *Lane) PrepareTurn(request TurnRequest) (*Turn, error) {
 		req := buildTurnRequest(request, messages, l.anchor.Provider.WorkingDir, l.sessionID)
 		return l.startTurnLocked(TurnResume, l.provider, req, nil, nil), nil
 	}
-	l.releaseProviderLocked()
+	staleProvider = l.takeProviderLocked()
 
 	if l.forkEligibleLocked(request) {
 		// The request carries the whole anchor; the provider derives what still
@@ -388,12 +404,10 @@ func (l *Lane) startTurnLocked(mode TurnMode, provider core.Provider, req core.R
 	return turn
 }
 
-func (l *Lane) releaseProviderLocked() {
+func (l *Lane) takeProviderLocked() core.Provider {
 	provider := l.provider
 	l.clearSessionLocked()
-	if provider != nil {
-		cleanupProvider(provider)
-	}
+	return provider
 }
 
 // buildTurnRequest assembles one lane turn's provider request. workingDir is
@@ -430,7 +444,37 @@ func (t *Turn) Run(ctx context.Context, emit func(core.Event)) (result Result, e
 		return Result{}, t.failure
 	}
 	result, err = runRequest(ctx, t.provider, t.request, t.mode == TurnReplay, emit)
+	if err != nil && t.mode == TurnFork && t.replay != nil && errors.Is(err, core.ErrHelperForkUnavailable) && result.Response == "" {
+		if t.fallbackToReplay() {
+			result, err = runRequest(ctx, t.provider, t.request, true, emit)
+		}
+	}
 	return result, err
+}
+
+// fallbackToReplay switches a TurnFork that failed before sending any prompt
+// (e.g. backend lacks session/fork or parent moved during fork) onto the
+// bounded standalone replay path.
+func (t *Turn) fallbackToReplay() bool {
+	if t.mode != TurnFork || t.replay == nil {
+		return false
+	}
+	branch := t.provider
+	l := t.lane
+	provider, request, err := t.replay()
+	l.mu.Lock()
+	if l.provider == branch {
+		l.clearSessionLocked()
+	}
+	if err != nil {
+		// Leave cleanup of branch to finishTurn so turn.provider is cleaned once.
+		l.mu.Unlock()
+		return false
+	}
+	t.mode, t.provider, t.request = TurnReplay, provider, request
+	l.mu.Unlock()
+	cleanupProvider(branch)
+	return true
 }
 
 // claim marks the turn as owning its provider's lifetime. Until it succeeds,

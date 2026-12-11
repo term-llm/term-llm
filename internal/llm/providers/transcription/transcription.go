@@ -79,15 +79,19 @@ func TranscribeFile(ctx context.Context, filePath string, opts Options) (string,
 		endpoint = "https://api.openai.com/v1/audio/transcriptions"
 	}
 
+	var reserved []string
+	if opts.Provider == "elevenlabs" {
+		reserved = append(reserved, "Xi-Api-Key")
+	}
+	headers, err := providerhttp.NormalizeHeaders(opts.Headers, reserved...)
+	if err != nil {
+		return "", err
+	}
 	bodyReader, contentType := newTranscriptionBody(filePath, f, opts.Provider, model, opts.Language, opts.Timestamps)
-
-	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bodyReader)
+	defer bodyReader.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bodyReader)
 	if err != nil {
 		return "", fmt.Errorf("build request: %w", err)
-	}
-	// Extra headers first so they cannot replace auth or the multipart boundary.
-	for key, value := range opts.Headers {
-		req.Header.Set(key, value)
 	}
 	if opts.APIKey != "" {
 		if opts.Provider == "elevenlabs" {
@@ -102,6 +106,9 @@ func TranscribeFile(ctx context.Context, filePath string, opts Options) (string,
 	if client == nil {
 		client = defaultClient
 	}
+	if _, delegated := proxyclient.Lookup(endpoint); !delegated {
+		client = providerhttp.WithHeaders(client, endpoint, true, headers)
+	}
 	resp, err := proxyclient.Do(client, req)
 	if err != nil {
 		return "", fmt.Errorf("whisper request: %w", err)
@@ -110,13 +117,7 @@ func TranscribeFile(ctx context.Context, filePath string, opts Options) (string,
 
 	if resp.StatusCode != http.StatusOK {
 		body := ReadLimitedBody(resp.Body, ErrorBodyLimit)
-		return "", providerhttp.NewStatusErrorMessageString(
-			fmt.Sprintf("whisper API error %d: %s", resp.StatusCode, body),
-			resp.StatusCode,
-			resp.Status,
-			resp.Header,
-			body,
-		)
+		return "", providerhttp.NewStatusErrorMessagef(resp, []byte(body), "whisper API error %d: %s", resp.StatusCode, body)
 	}
 
 	if opts.Provider == "elevenlabs" && opts.Timestamps {
@@ -139,7 +140,7 @@ func TranscribeFile(ctx context.Context, filePath string, opts Options) (string,
 	return result.Text, nil
 }
 
-func newTranscriptionBody(filePath string, file io.Reader, provider, model, language string, timestamps bool) (io.Reader, string) {
+func newTranscriptionBody(filePath string, file io.Reader, provider, model, language string, timestamps bool) (io.ReadCloser, string) {
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
 

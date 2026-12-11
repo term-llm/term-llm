@@ -23,6 +23,7 @@ const (
 	defaultUncommittedStreamMaxRetries = 5
 	stopSearchToolHint                 = "IMPORTANT: Do not call any tools. Use the information already retrieved and answer directly."
 	dynamicToolContinuationPrompt      = "Continue the task now that newly activated tools are available. Discover and use the new tools as required; do not repeat the activation call."
+	rejectedFinishContinuationPrompt   = "Your call to finish the task was rejected; its tool result explains why. Correct the arguments and call that tool again. Do not repeat the task."
 	PhaseCompacting                    = "Compacting"
 	PhaseCompactingWriteBrief          = "Compacting: write brief"
 	PhaseCompactingSummarizeHistory    = "Compacting: summarize history"

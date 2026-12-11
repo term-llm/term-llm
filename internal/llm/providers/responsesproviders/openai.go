@@ -80,9 +80,19 @@ func NewOpenAIProvider(apiKey, model string) *OpenAIProvider {
 
 func NewOpenAIProviderWithOptions(apiKey, model string, opts OpenAIProviderOptions) *OpenAIProvider {
 	actualModel, effort := parseOpenAIModelEffort(opts.ProviderName, model)
+	endpoint := opts.Endpoint
+	if _, delegated := proxyclient.Lookup(endpoint.BaseURL); delegated {
+		endpoint.Headers = nil
+	} else {
+		endpoint = openaiapi.Resolve(endpoint)
+		// An environment-selected root can also denote a delegated endpoint.
+		if _, delegated := proxyclient.Lookup(endpoint.BaseURL); delegated {
+			endpoint.Headers = nil
+		}
+	}
 	return &OpenAIProvider{
 		providerName:              opts.ProviderName,
-		endpoint:                  openaiapi.Resolve(opts.Endpoint),
+		endpoint:                  endpoint,
 		apiKey:                    apiKey,
 		model:                     actualModel,
 		effort:                    effort,
@@ -120,10 +130,13 @@ func (p *OpenAIProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create OpenAI models request: %w", err)
 	}
-	p.endpoint.Apply(httpReq.Header)
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 
-	resp, err := proxyclient.Do(defaultHTTPClient, httpReq)
+	client := defaultHTTPClient
+	if _, delegated := proxyclient.Lookup(httpReq.URL.String()); !delegated {
+		client = p.endpoint.Client(client)
+	}
+	resp, err := proxyclient.Do(client, httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list models: %w", err)
 	}
@@ -160,10 +173,13 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (Stream, error
 		p.responsesClient = &ResponsesClient{
 			BaseURL:            p.endpoint.URL("responses"),
 			GetAuthHeader:      func() string { return "Bearer " + p.apiKey },
-			ExtraHeaders:       p.endpoint.HeaderMap(),
 			HTTPClient:         defaultHTTPClient,
 			UseWebSocket:       p.useWebSocket,
 			DisableServerState: p.disableServerState,
+		}
+		if err := p.responsesClient.SetPlatformHeaders(p.endpoint.Headers); err != nil {
+			p.responsesClient = nil
+			return nil, err
 		}
 	}
 

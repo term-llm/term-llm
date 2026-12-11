@@ -19,7 +19,8 @@ func TestProxyPasskeyStartupPolicy(t *testing.T) {
 		name   string
 		change func(*Options)
 	}{
-		{"admin token bypass", func(o *Options) { o.AdminTokenFile = o.PasskeyBootstrapTokenFile }},
+		{"admin token reuses bootstrap secret", func(o *Options) { o.AdminTokenFile = o.PasskeyBootstrapTokenFile }},
+		{"missing operator secret", func(o *Options) { o.AdminTokenFile = o.PasskeyBootstrapTokenFile + ".missing" }},
 		{"missing origin", func(o *Options) { o.PublicURL = "" }},
 		{"insecure remote", func(o *Options) { o.PublicURL = "http://proxy.example.test" }},
 		{"IP origin", func(o *Options) { o.PublicURL = "https://127.0.0.1" }},

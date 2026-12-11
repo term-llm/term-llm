@@ -5,9 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
+	"github.com/term-llm/term-llm/internal/cache"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 )
@@ -27,7 +31,7 @@ func TestUsesEndpointModelCatalog(t *testing.T) {
 		{"opencode-go", config.ProviderConfig{Type: config.ProviderTypeOpenCodeGo}, false},
 		{"opencode-go", config.ProviderConfig{Type: config.ProviderTypeOpenCodeGo, BaseURL: "https://direct.example.test/go"}, false},
 		{"team-go", config.ProviderConfig{Type: config.ProviderTypeOpenCodeGo, BaseURL: "https://proxy.example.test/go", ProxyBinding: "https://proxy.example.test/go"}, true},
-		{"gateway", config.ProviderConfig{Type: config.ProviderTypeAnthropic, BaseURL: "https://gateway.example.com"}, false},
+		{"gateway", config.ProviderConfig{Type: config.ProviderTypeAnthropic, BaseURL: "https://gateway.example.com"}, true},
 	} {
 		if got := UsesEndpointModelCatalog(tc.name, tc.cfg); got != tc.want {
 			t.Errorf("UsesEndpointModelCatalog(%q, %+v) = %v, want %v", tc.name, tc.cfg, got, tc.want)
@@ -142,5 +146,134 @@ func TestGetProviderCompletionsIncludesConfiguredModelWithCuratedList(t *testing
 	got := GetProviderCompletions("openai:my-", false, cfg)
 	if !equalSlice(got, []string{"openai:my-finetune"}) {
 		t.Fatalf("completions = %v, want [openai:my-finetune]", got)
+	}
+}
+
+func TestRefreshCompatibleCatalogIgnoresUnneededChatURL(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	marker := filepath.Join(t.TempDir(), "ran-command")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" || r.Header.Get("X-Tenant") != "tenant" {
+			t.Errorf("unexpected catalog request %s", r.URL)
+		}
+		fmt.Fprint(w, `{"data":[{"id":"scoped"}]}`)
+	}))
+	defer server.Close()
+	pc := config.ProviderConfig{
+		Type: config.ProviderTypeOpenAICompat, BaseURL: server.URL + "/v1",
+		URL: "$(touch " + marker + ")", Headers: map[string]string{"X-Tenant": "tenant"},
+	}
+	if err := pc.ResolveCredentials("work"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshProviderEndpointModelsIfStale(t.Context(), "work", pc); err != nil {
+		t.Fatal(err)
+	}
+	if got := GetCachedEndpointModels(pc); !equalSlice(got, []string{"scoped"}) {
+		t.Fatalf("cache = %v", got)
+	}
+	pc.Headers = map[string]string{"X-Tenant": pc.URL}
+	if got := GetCachedEndpointModels(pc); len(got) != 0 {
+		t.Fatalf("unresolved header cache = %v", got)
+	}
+	if err := RefreshProviderEndpointModelsIfStale(t.Context(), "work", pc); err == nil {
+		t.Fatal("refresh used an unresolved header")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("a deferred chat URL or header was evaluated: %v", err)
+	}
+}
+
+func TestEndpointCatalogScopeUsesEffectiveHeaders(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	pc := config.ProviderConfig{
+		Type: config.ProviderTypeOpenAICompat, BaseURL: "https://gateway.example/v1", APIKey: "credential",
+		Headers: map[string]string{"X-Tenant": "one", "X-Other": "value"},
+	}
+	RefreshEndpointCacheSync(pc, []core.ModelInfo{{ID: "tenant-one", InputLimit: 123}})
+	pc.Headers = map[string]string{"x-other": "value", "x-tenant": " one ", "Authorization": "must-not-matter"}
+	if got := CachedEndpointModelInfos("work", pc); len(got) != 1 || got[0].ID != "tenant-one" || got[0].InputLimit != 123 {
+		t.Fatalf("equivalent effective headers read %v", got)
+	}
+	pc.Headers["x-tenant"] = "two"
+	if got := ModelIDsForConfiguredProvider(&config.Config{Providers: map[string]config.ProviderConfig{"work": pc}}, "work"); len(got) != 0 {
+		t.Fatalf("tenant two read tenant one's IDs: %v", got)
+	}
+}
+
+func TestPublicScopedCatalogsKeepBundledFallbackAndEfforts(t *testing.T) {
+	t.Setenv("OPENAI_BASE_URL", "")
+	t.Setenv("OPENAI_ORG_ID", "test-org")
+	t.Setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/")
+	for _, tc := range []struct {
+		kind  config.ProviderType
+		model string
+	}{
+		{config.ProviderTypeOpenAI, "gpt-6.1-sol"},
+		{config.ProviderTypeAnthropic, "claude-opus-4-7"},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			if err := cache.WriteModelCache(string(tc.kind), []string{"foreign-catalog-model"}); err != nil {
+				t.Fatal(err)
+			}
+			pc := config.ProviderConfig{Type: tc.kind, APIKey: "profile-key", Headers: map[string]string{"X-Tenant": "team"}}
+			if UsesEndpointModelCatalog("work", pc) || !UsesScopedEndpointCatalog("work", pc) {
+				t.Fatal("expected public root with scoped live cache")
+			}
+			cfg := &config.Config{Providers: map[string]config.ProviderConfig{"work": pc}}
+			check := func() {
+				t.Helper()
+				if got := GetProviderCompletions("work:"+tc.model+"-h", false, cfg); !slices.Contains(got, "work:"+tc.model+"-high") {
+					t.Errorf("missing curated effort: %v", got)
+				}
+				if got := GetProviderCompletions("work:foreign-", false, cfg); len(got) != 0 {
+					t.Errorf("borrowed another connection's live catalog: %v", got)
+				}
+			}
+			check() // cold scope: use bundled IDs and efforts
+			RefreshEndpointCacheSync(pc, []core.ModelInfo{{ID: tc.model}})
+			check() // own live scope: preserve bundled efforts when not returned
+			pc.BaseURL = "https://example.test/custom"
+			cfg.Providers["work"] = pc
+			if got := GetProviderCompletions("work:"+tc.model, false, cfg); len(got) != 0 {
+				t.Errorf("custom API root borrowed curated IDs: %v", got)
+			}
+		})
+	}
+}
+
+func TestOpenRouterAttributionDoesNotMakePublicCatalogPrivate(t *testing.T) {
+	pc := config.ProviderConfig{Type: config.ProviderTypeOpenRouter, APIKey: "test", AppURL: "https://example.test", AppTitle: "App"}
+	if UsesEndpointModelCatalog("work", pc) || !UsesScopedEndpointCatalog("work", pc) {
+		t.Fatal("attribution must scope live results without disabling public fallback")
+	}
+}
+
+func TestEndpointModelListerDoesNotReevaluateResolvedHeaders(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	marker := filepath.Join(t.TempDir(), "executed")
+	literal := "$(touch " + marker + ")"
+	t.Setenv("CATALOG_TEST_TENANT", literal)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Tenant") != literal {
+			t.Error("request did not send the resolved header verbatim")
+		}
+		fmt.Fprint(w, `{"data":[{"id":"scoped"}]}`)
+	}))
+	defer server.Close()
+	pc := config.ProviderConfig{Type: config.ProviderTypeOpenAICompat, BaseURL: server.URL, Headers: map[string]string{"X-Tenant": "${CATALOG_TEST_TENANT}"}}
+	if err := pc.ResolveForInference(); err != nil {
+		t.Fatal(err)
+	}
+	lister, err := NewEndpointModelLister("work", pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lister.ListModels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("a resolved header was evaluated again: %v", err)
 	}
 }

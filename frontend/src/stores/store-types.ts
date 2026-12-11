@@ -27,7 +27,16 @@ export type Modal =
   | 'skills'
   | 'commit'
   | 'share'
-  | 'side';
+  | 'side'
+  | 'file-preview';
+
+export interface FilePreviewTarget {
+  path: string;
+  line?: number;
+  endLine?: number;
+  label?: string;
+  sessionId?: string;
+}
 
 export interface ShareTarget {
   sessionId: string;

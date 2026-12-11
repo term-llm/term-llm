@@ -28,7 +28,7 @@ function route(provider: string, name: string, serves: string[]): ProxyAdminRout
 const state: ProxyState = {
   revision: 12,
   mode: 'ui',
-  auth: 'token',
+  auth: 'bearer',
   csrf: 'csrf',
   callers: [],
   admin_keys: [],

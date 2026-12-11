@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/term-llm/term-llm/internal/app/proxy/forwardhttp"
 	"github.com/term-llm/term-llm/internal/app/proxy/grantscope"
 	"golang.org/x/net/http/httpguts"
 )
@@ -15,11 +16,15 @@ import (
 // compileRoute keeps one public parent and one authority for all destinations.
 // Selected copies inherit the parent's identity, accounting and lifecycle policy.
 func compileRoute(r *Route, secrets map[string]material, discovery *upstreamDiscovery) (activeRoute, error) {
+	if r.relay {
+		r.Redirects, r.Usage = "refuse", "off"
+		r.ClientValues = grantscope.HeaderNames(r.ClientValues)
+	}
 	defaultRouteUsage(r)
 	if err := validatePolicy(r); err != nil {
 		return activeRoute{}, err
 	}
-	if r.RequestIDHeader != "" && !validHeader(r.RequestIDHeader) {
+	if r.RequestIDHeader != "" && !forwardhttp.ValidHeader(r.RequestIDHeader) {
 		return activeRoute{}, fmt.Errorf("invalid request ID header")
 	}
 	if len(r.Rules) == 0 {
@@ -98,7 +103,7 @@ func compileDestination(r *Route, secrets map[string]material, discovery *upstre
 	if r.CallerAuth.Header == "" {
 		r.CallerAuth = Auth{Header: "Authorization", Prefix: "Bearer "}
 	}
-	if !validHeader(r.CallerAuth.Header) || !httpguts.ValidHeaderFieldValue(r.CallerAuth.Prefix) {
+	if !forwardhttp.ValidHeader(r.CallerAuth.Header) || !httpguts.ValidHeaderFieldValue(r.CallerAuth.Prefix) {
 		return activeRoute{}, fmt.Errorf("invalid local authentication header")
 	}
 	headers, err := compileHeaders(*r, secrets)
@@ -187,7 +192,11 @@ func (r activeRoute) upstreamPath(escaped string) string {
 // the selected rule's upstream headers. A sibling protocol must not leak a local
 // token or a caller-supplied vendor key into this destination.
 func stripRouteHeaders(h http.Header, r activeRoute) {
-	stripHeaders(h, r.CallerAuth.Header)
+	if r.relay {
+		r.relayHeaders().Strip(h)
+		return
+	}
+	forwardhttp.StripHeaders(h, r.CallerAuth.Header)
 	for _, key := range r.credentialHeaders {
 		h.Del(key)
 	}

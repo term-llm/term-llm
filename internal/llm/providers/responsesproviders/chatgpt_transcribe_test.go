@@ -2,6 +2,7 @@ package responsesproviders
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,12 +14,13 @@ import (
 
 	"github.com/term-llm/term-llm/internal/credentials"
 	"github.com/term-llm/term-llm/internal/oauth"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 )
 
 type chatGPTTranscribeRequest struct {
 	auth, accountID, originator, userAgent string
 	filename, fileType, file               string
-	language                               string
+	language, gateway                      string
 	hasModel                               bool
 }
 
@@ -55,6 +57,7 @@ func setupChatGPTTranscribeTest(t *testing.T, handler func(w http.ResponseWriter
 			originator: r.Header.Get("originator"),
 			userAgent:  r.Header.Get("User-Agent"),
 			language:   r.FormValue("language"),
+			gateway:    r.Header.Get("X-Gateway"),
 		}
 		_, got.hasModel = r.MultipartForm.Value["model"]
 		if files := r.MultipartForm.File["file"]; len(files) == 1 {
@@ -181,6 +184,9 @@ func TestTranscribeChatGPT_UnauthorizedForcesRefresh(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fx := setupChatGPTTranscribeTest(t, func(w http.ResponseWriter, got chatGPTTranscribeRequest) {
+				if got.gateway != "scoped" || got.accountID != "acct-1" || got.file != "audio-bytes" {
+					t.Error("upload/retry did not preserve multipart, identity, and scoped extras")
+				}
 				if !tt.acceptNewToken || got.auth != "Bearer new-token" {
 					http.Error(w, `{"detail":"expired"}`, http.StatusUnauthorized)
 					return
@@ -189,7 +195,9 @@ func TestTranscribeChatGPT_UnauthorizedForcesRefresh(t *testing.T) {
 			})
 			fx.rotateOnRejected = tt.rotate
 
-			got, err := TranscribeChatGPT(context.Background(), writeTestAudio(t, "memo.wav", "audio-bytes"), "")
+			got, err := TranscribeChatGPTWithEndpoint(context.Background(), writeTestAudio(t, "memo.wav", "audio-bytes"), "", providerhttp.Endpoint{
+				Headers: map[string]string{"X-Gateway": "scoped", "ChatGPT-Account-ID": "fake", "Authorization": "fake", "Content-Type": "fake"},
+			})
 			if len(fx.requests) != tt.wantRequests || fx.rejectedRefreshes != 1 {
 				t.Fatalf("requests=%d rejectedRefreshes=%d, want %d and 1", len(fx.requests), fx.rejectedRefreshes, tt.wantRequests)
 			}
@@ -206,6 +214,42 @@ func TestTranscribeChatGPT_UnauthorizedForcesRefresh(t *testing.T) {
 				t.Fatalf("retry request = %+v, want full body", retry)
 			}
 		})
+	}
+}
+
+func TestTranscribeChatGPT_ScopedForbiddenDetectsCloudflareBeforeRedacting(t *testing.T) {
+	const wireBody = "<html>cloudflare</html>"
+	setupChatGPTTranscribeTest(t, func(w http.ResponseWriter, _ chatGPTTranscribeRequest) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, wireBody)
+	})
+	_, err := TranscribeChatGPTWithEndpoint(context.Background(), writeTestAudio(t, "memo.wav", "audio-bytes"), "", providerhttp.Endpoint{
+		Headers: map[string]string{"X-Gateway": "cloudflare"},
+	})
+	var status *HTTPStatusError
+	if !errors.As(err, &status) || !strings.Contains(status.Error(), "blocked by a Cloudflare challenge") || strings.Contains(status.Error(), wireBody) {
+		t.Fatalf("error = %v, want the Cloudflare diagnostic without the wire body", err)
+	}
+	if status.ProtocolBody() != wireBody || strings.Contains(status.Body, "cloudflare") {
+		t.Errorf("protocol body = %q, display body = %q", status.ProtocolBody(), status.Body)
+	}
+}
+
+func TestTranscribeChatGPT_ScopedRateLimitKeepsRawRetryMetadata(t *testing.T) {
+	setupChatGPTTranscribeTest(t, func(w http.ResponseWriter, got chatGPTTranscribeRequest) {
+		if got.gateway != "42" {
+			t.Errorf("X-Gateway = %q, want 42", got.gateway)
+		}
+		w.Header().Set("X-Codex-Primary-Reset-After-Seconds", "42")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":{"plan_type":"customer-42","resets_in_seconds":420}}`)
+	})
+	_, err := TranscribeChatGPTWithEndpoint(context.Background(), writeTestAudio(t, "memo.wav", "audio-bytes"), "", providerhttp.Endpoint{
+		Headers: map[string]string{"X-Gateway": "42"},
+	})
+	var rate *RateLimitError
+	if !errors.As(err, &rate) || rate.RetryAfter != 42*time.Second || !strings.Contains(rate.Error(), "customer-[redacted]") || strings.Contains(rate.Error(), "42") {
+		t.Fatalf("error = %#v, want typed 42-second delay with redacted display", err)
 	}
 }
 

@@ -23,7 +23,8 @@ type Provider struct {
 	client   *http.Client
 	// extraHeaders supplies per-request headers for gateway-fronted
 	// deployments (OpenCode Go attribution and bearer auth).
-	extraHeaders func(ctx context.Context) map[string]string
+	extraHeaders      func(ctx context.Context) map[string]string
+	configuredHeaders map[string]string
 	// allowThinkingWithTools permits thinking config alongside function
 	// tools on models that accept the combination.
 	allowThinkingWithTools bool
@@ -195,7 +196,7 @@ func (p *Provider) Stream(ctx context.Context, req core.Request) (core.Stream, e
 		if p.extraHeaders != nil {
 			extraHeaders = p.extraHeaders(ctx)
 		}
-		err := streamGeminiResponses(ctx, p.client, p.baseURL, p.apiKey, effectiveModel, extraHeaders, apiReq, func(resp *geminiGenerateContentResponse) error {
+		err := streamGeminiResponses(ctx, p.endpointClient(), p.baseURL, p.apiKey, effectiveModel, extraHeaders, apiReq, func(resp *geminiGenerateContentResponse) error {
 			if len(resp.Candidates) > 0 && resp.Candidates[0] != nil && resp.Candidates[0].FinishReason != "" {
 				terminationReason = resp.Candidates[0].FinishReason
 			}

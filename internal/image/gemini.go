@@ -31,6 +31,7 @@ type GeminiProvider struct {
 	apiKey      string
 	model       string
 	defaultSize string
+	headers     map[string]string
 	baseURL     string
 }
 
@@ -119,7 +120,7 @@ func (p *GeminiProvider) doRequest(ctx context.Context, parts []geminiPart, size
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("x-goog-api-key", p.apiKey)
 
-	resp, err := proxyclient.Do(geminiHTTPClient, httpReq)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(geminiHTTPClient, p.baseURL, false, p.headers), httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
@@ -131,7 +132,8 @@ func (p *GeminiProvider) doRequest(ctx context.Context, parts []geminiPart, size
 	}
 
 	if debug {
-		debugRawImageLog(debug, "Gemini Response", "status=%d\n%s", resp.StatusCode, truncateBase64InJSON(body))
+		displayBody := providerhttp.DiagnosticText(resp, string(body))
+		debugRawImageLog(debug, "Gemini Response", "status=%d\n%s", resp.StatusCode, truncateBase64InJSON([]byte(displayBody)))
 	}
 
 	if resp.StatusCode != http.StatusOK {

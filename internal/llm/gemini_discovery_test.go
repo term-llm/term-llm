@@ -154,3 +154,43 @@ func TestGeminiDiscoveryBoundToken(t *testing.T) {
 		t.Error("accepted mismatched proxy root")
 	}
 }
+
+func TestGeminiDiscoveryHeadersScopeEveryPage(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("X-Goog-Api-Key") != "shared-key" || r.Header.Get("X-Tenant") != "one" {
+			t.Error("catalog page is missing credential or tenant header")
+		}
+		if r.URL.Query().Get("pageToken") == "" {
+			w.Write([]byte(`{"nextPageToken":"next","models":[{"name":"models/first","supportedGenerationMethods":["generateContent"]}]}`))
+			return
+		}
+		w.Write([]byte(`{"models":[{"name":"models/second","supportedGenerationMethods":["generateContent"]}]}`))
+	}))
+	defer server.Close()
+	pc := config.ProviderConfig{Type: config.ProviderTypeGemini, BaseURL: server.URL, APIKey: "shared-key",
+		Headers: map[string]string{"X-Tenant": "one", "X-Goog-Api-Key": "ignored"}}
+	if err := RefreshGeminiModelsIfStale(t.Context(), pc); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("requests = %d, want 2 pages", got)
+	}
+	assert := func(headers map[string]string, want []string) {
+		t.Helper()
+		pc.Headers = headers
+		cfg := &config.Config{Providers: map[string]config.ProviderConfig{"work": pc}}
+		if got := ModelIDsForConfiguredProvider(cfg, "work"); !slices.Equal(got, want) {
+			t.Fatalf("offline IDs = %v, want %v", got, want)
+		}
+	}
+	assert(map[string]string{"x-tenant": " one "}, []string{"first", "second"})
+	assert(map[string]string{"X-Tenant": "two"}, nil)
+	marker := filepath.Join(t.TempDir(), "unexpected-lookup")
+	assert(map[string]string{"X-Tenant": "$(touch " + marker + ")"}, nil)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("offline lookup evaluated a header reference: %v", err)
+	}
+}

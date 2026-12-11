@@ -65,32 +65,30 @@ func NewClient(opts Options) (*Client, error) {
 		return nil, fmt.Errorf("typesafe: unsupported image format %q; use %q or %q", opts.ImageFormat, ImageFormatAssets, ImageFormatInline)
 	}
 	cfg := transport.Config{
-		Provider:       "typesafe",
-		APIKey:         opts.APIKey,
-		Headers:        opts.Headers,
-		BaseURL:        opts.BaseURL,
-		Timeout:        opts.Timeout,
-		DefaultBaseURL: DefaultBaseURL,
-		DefaultTimeout: DefaultTimeout,
-		MissingKeyHint: "set TYPESAFE_API_KEY (used only with the default endpoint) or classify.providers.<name>.api_key",
-		ErrorMessage:   errorMessage,
+		Provider:        "typesafe",
+		APIKey:          opts.APIKey,
+		Headers:         opts.Headers,
+		ReservedHeaders: []string{imagesHeader},
+		BaseURL:         opts.BaseURL,
+		Timeout:         opts.Timeout,
+		DefaultBaseURL:  DefaultBaseURL,
+		DefaultTimeout:  DefaultTimeout,
+		MissingKeyHint:  "set TYPESAFE_API_KEY (used only with the default endpoint) or classify.providers.<name>.api_key",
+		ErrorMessage:    errorMessage,
 	}
-	http, err := transport.New(cfg)
+	client, err := transport.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	imageHTTP := http
+	imageHTTP := client
 	if opts.ImageFormat == ImageFormatAssets {
-		cfg.Headers = make(map[string]string, len(opts.Headers)+1)
-		for k, v := range opts.Headers {
-			cfg.Headers[k] = v
-		}
-		cfg.Headers[imagesHeader] = "true"
+		cfg.ProtocolHeaders = make(http.Header)
+		cfg.ProtocolHeaders.Set(imagesHeader, "true")
 		if imageHTTP, err = transport.New(cfg); err != nil {
 			return nil, err
 		}
 	}
-	return &Client{http: http, imageHTTP: imageHTTP, imageFormat: opts.ImageFormat}, nil
+	return &Client{http: client, imageHTTP: imageHTTP, imageFormat: opts.ImageFormat}, nil
 }
 
 // Classify evaluates a state against typed questions.

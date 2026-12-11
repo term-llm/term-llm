@@ -15,6 +15,8 @@ import type { ProxyCaller, ProxyClient, ProxyRoute, ProxyState } from '../src/ap
 import { selectCopyField } from './clipboard';
 import { providerApproval, providerGroups, providerName } from './provider-groups';
 import { slugPattern } from './provider-name';
+import { relayHandoff, relayRoute } from './relay-client';
+import { relaySubmit } from './relay-fields';
 import { authLabel, joinLocalPrefix, routeRules } from './route-rules';
 import {
   actions,
@@ -23,6 +25,7 @@ import {
   clearPassword,
   confirmAction,
   dateTime,
+  disclosure,
   el,
   field,
   input,
@@ -187,6 +190,13 @@ export function callersView(state: ProxyState, api: ProxyClient, context: UICont
   name.placeholder = 'e.g. laptop, workstation';
   // Block additions until every native route in a provider is shared and ready.
   const groups = providerGroups(state);
+  const relayRoutes = new Set(
+    groups.flatMap((group) => {
+      const route = relayRoute(group);
+      return route ? [route.name] : [];
+    }),
+  );
+  const submitClient = relayRoutes.size ? relaySubmit : submit;
   const unavailable = new Map<string, string[]>();
   for (const group of groups) {
     const blocked = group.routes
@@ -222,18 +232,21 @@ export function callersView(state: ProxyState, api: ProxyClient, context: UICont
   }
   form.className = 'client-composer';
   form.id = 'client-composer';
-  const create = submit(
+  const create = submitClient(
     form,
     context,
     async () => {
       const selected = providers.selected();
       if (!selected.length) throw new Error('Select at least one provider to approve.');
+      const values = providers.clientValues();
       context.protectToken(true, true);
       context.announce('Creating client… wait for the one-time token.');
       view.inert = true;
       let issued = false;
       try {
-        const result = await api.createProviderCaller(name.value.trim(), selected, state.revision);
+        const result = await (values
+          ? api.createProviderCaller(name.value.trim(), selected, state.revision, values)
+          : api.createProviderCaller(name.value.trim(), selected, state.revision));
         issued = true;
         context.protectToken(true);
         const token = input(result.token);
@@ -273,11 +286,24 @@ export function callersView(state: ProxyState, api: ProxyClient, context: UICont
         if (configSnippet) panel.append(configSnippet);
         const routeNote = el(
           'p',
-          'Approval covers every current route in each approved provider. For curl examples, set TOKEN in your shell to this client token, not the administrator token.',
+          approvedGroups.every((group) => group.family === 'relay')
+            ? 'Use this client token instead of the upstream API key.'
+            : 'Approval covers every current route in each approved provider. For curl examples, set TOKEN in your shell to this client token, not the administrator token.',
         );
         routeNote.className = 'client-token-note';
         panel.append(routeNote);
         for (const route of state.routes.filter((candidate) => granted.has(candidate.name))) {
+          if (relayRoutes.has(route.name)) {
+            panel.append(
+              el('h3', route.name),
+              relayHandoff(
+                route,
+                location.origin,
+                result.caller.client_values?.[route.name] ?? values?.[route.name],
+              ),
+            );
+            continue;
+          }
           const provider = routeNativeProvider(route, state);
           if (provider) {
             if (routeAllowsClientApproval(route, state)) {
@@ -408,7 +434,7 @@ export function callersView(state: ProxyState, api: ProxyClient, context: UICont
     const approvals = new Map(
       groups.map((group) => [group.id, providerApproval(group, caller)] as const),
     );
-    const chosen = providerChips(groups, approvals, 'Provider approvals', unavailable);
+    const chosen = providerChips(groups, approvals, 'Provider approvals', unavailable, caller);
     const editor = el(
       'form',
       chosen.fields,
@@ -417,7 +443,14 @@ export function callersView(state: ProxyState, api: ProxyClient, context: UICont
         'Approval covers every current route in the provider. The token stays valid when approvals change. Unchecking revokes access to every route in that provider; dispatched requests may continue. Existing partial approvals stay unchanged unless you change them.',
       ),
     );
-    submit(
+    if (relayRoutes.size)
+      editor.append(
+        el(
+          'p',
+          'Changing a per-client header value re-approves that relay without issuing a new token.',
+        ),
+      );
+    submitClient(
       editor,
       context,
       async () => {
@@ -467,7 +500,18 @@ export function callersView(state: ProxyState, api: ProxyClient, context: UICont
       `Created ${dateTime(caller.created, 'Unknown')} · Last used ${dateTime(caller.last_used)} · ID ${caller.id}`,
     );
     meta.className = 'client-meta';
-    return [meta, editor];
+    const handoffs = groups.flatMap((group) => {
+      const route = relayRoute(group);
+      return route && caller.grants.includes(route.name)
+        ? [
+            disclosure(
+              `${providerName(group)} connection instructions`,
+              relayHandoff(route, location.origin, caller.client_values?.[route.name]),
+            ),
+          ]
+        : [];
+    });
+    return [meta, editor, ...handoffs];
   }
   let closeOpen: (() => void) | undefined;
   function activeRow(caller: ProxyCaller): HTMLElement {

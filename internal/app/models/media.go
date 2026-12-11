@@ -26,7 +26,7 @@ func (o *Options) runMedia(cmd *cobra.Command, cfg *config.Config) error {
 	if o.Refresh {
 		return fmt.Errorf("--refresh is ChatGPT-only; typed media listing always refreshes explicitly")
 	}
-	root, err := cfg.ProviderBaseURL("venice", cfg.Image.Venice.BaseURL, venice.BaseURL)
+	endpoint, err := cfg.ResolveFeatureEndpoint("venice", "image.venice.base_url", cfg.Image.Venice.BaseURL, venice.BaseURL, cfg.Image.Venice.Headers)
 	if err != nil {
 		return err
 	}
@@ -43,11 +43,11 @@ func (o *Options) runMedia(cmd *cobra.Command, cfg *config.Config) error {
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	models, err := venice.FetchMediaModels(ctx, &http.Client{}, key, root, o.Type)
+	models, err := venice.FetchMediaModels(ctx, endpoint.Client(&http.Client{}), key, endpoint.BaseURL, o.Type)
 	if err != nil {
 		return err
 	}
-	if err := venice.StoreMediaModels(root, o.Type, models); err != nil {
+	if err := venice.StoreMediaModels(venice.CatalogScope(endpoint, key), o.Type, models); err != nil {
 		return fmt.Errorf("save media model cache: %w", err)
 	}
 	if o.JSON {

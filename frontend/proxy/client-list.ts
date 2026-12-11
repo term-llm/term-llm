@@ -1,6 +1,13 @@
-import type { ProxyCaller, ProxyClient } from '../src/api/proxy-client';
+import type {
+  ProxyCaller,
+  ProxyClient,
+  ProxyClientValues,
+  ProxyProviderApprovalChange,
+} from '../src/api/proxy-client';
 import { providerName, providerTitle, type ProviderGroup } from './provider-groups';
 import { actions, confirmAction, dateTime, disclosure, el, type UIContext } from './dom';
+
+import { relayRoute, relaySlotFields } from './relay-client';
 
 const byProviderName = new Intl.Collator(undefined, { sensitivity: 'accent', numeric: true });
 
@@ -307,17 +314,13 @@ export function setRowExpanded(row: HTMLElement, open: boolean): void {
 
 export type ProviderApprovalState = 'none' | 'partial' | 'approved';
 
-export interface ProviderApprovalChange {
-  id: string;
-  approved: boolean;
-}
-
 export interface ProviderChips {
   fields: HTMLFieldSetElement;
   /** Provider IDs that are ticked and can be approved. */
   selected: () => string[];
   /** Explicit changes only; untouched legacy partial approvals are omitted. */
-  changes: () => ProviderApprovalChange[];
+  changes: () => ProxyProviderApprovalChange[];
+  clientValues: () => Record<string, ProxyClientValues> | undefined;
   reset: () => void;
 }
 
@@ -329,6 +332,7 @@ interface ApprovalChoice {
   label: HTMLLabelElement;
   text: HTMLSpanElement;
   touched: boolean;
+  relay?: ReturnType<typeof relaySlotFields>;
 }
 
 function paintApprovalChoice(choice: ApprovalChoice): void {
@@ -338,6 +342,7 @@ function paintApprovalChoice(choice: ApprovalChoice): void {
     : choice.control.indeterminate
       ? ' (needs approval)'
       : '';
+  if (choice.relay) choice.relay.fields.hidden = !choice.control.checked;
   choice.text.textContent = providerName(choice.group) + suffix;
   const routes = choice.group.routes.map((route) => route.name).join(', ');
   const title = providerTitle(choice.group);
@@ -356,6 +361,7 @@ export function providerChips(
   approvals: ReadonlyMap<string, ProviderApprovalState>,
   legend: string,
   unavailable: ReadonlyMap<string, readonly string[]> = new Map(),
+  caller?: ProxyCaller,
 ): ProviderChips {
   const choices: ApprovalChoice[] = groups.map((group) => {
     const initial = approvals.get(group.id) ?? 'none';
@@ -369,6 +375,7 @@ export function providerChips(
     const text = el('span');
     const label = el('label', control, text);
     label.className = 'check grant-chip';
+    const route = relayRoute(group);
     const choice: ApprovalChoice = {
       group,
       initial,
@@ -377,6 +384,13 @@ export function providerChips(
       label,
       text,
       touched: false,
+      relay:
+        route &&
+        relaySlotFields(
+          route,
+          caller?.client_values?.[route.name],
+          `Per-client headers for ${providerName(group)}`,
+        ),
     };
     paintApprovalChoice(choice);
     control.addEventListener('change', () => {
@@ -388,35 +402,46 @@ export function providerChips(
   });
   const chips = el('div', ...choices.map((choice) => choice.label));
   chips.className = 'grant-chips';
-  const fields = el('fieldset', el('legend', legend), chips);
+  const fields = el(
+    'fieldset',
+    el('legend', legend),
+    chips,
+    ...choices.flatMap(({ relay }) => (relay ? [relay.fields] : [])),
+  );
+  const selected = (choice: ApprovalChoice) =>
+    !(choice.initial === 'none' && choice.blocked.length) && choice.control.checked;
   fields.className = 'client-grant-fields';
   return {
     fields,
-    selected: () =>
-      choices
-        // The submit guard temporarily disables every control before invoking us.
-        .filter(
-          (choice) =>
-            !(choice.initial === 'none' && choice.blocked.length) && choice.control.checked,
-        )
-        .map((choice) => choice.group.id),
+    // The submit guard temporarily disables controls, so use the underlying choice state.
+    selected: () => choices.filter(selected).map((choice) => choice.group.id),
+    clientValues: () => {
+      const entries = choices.flatMap((choice): [string, ProxyClientValues][] => {
+        const route = relayRoute(choice.group);
+        return route && choice.relay && selected(choice) ? [[route.name, choice.relay.read()]] : [];
+      });
+      return entries.length ? Object.fromEntries(entries) : undefined;
+    },
     changes: () => {
-      const out: ProviderApprovalChange[] = [];
+      const out: ProxyProviderApprovalChange[] = [];
       for (const choice of choices) {
         // Existing approvals can be revoked, but unavailable routes cannot gain access.
-        if (choice.blocked.length && choice.control.checked) continue;
-        if (choice.initial === 'partial') {
-          if (choice.touched) out.push({ id: choice.group.id, approved: choice.control.checked });
-          continue;
-        }
-        if (choice.control.checked !== (choice.initial === 'approved'))
-          out.push({ id: choice.group.id, approved: choice.control.checked });
+        const approved = choice.control.checked;
+        if (choice.blocked.length && approved) continue;
+        const toggled =
+          choice.initial === 'partial'
+            ? choice.touched
+            : approved !== (choice.initial === 'approved');
+        if (!toggled && !(approved && choice.relay?.changed())) continue;
+        const values = approved ? choice.relay?.read() : undefined;
+        out.push({ id: choice.group.id, approved, ...(values ? { client_values: values } : {}) });
       }
       return out;
     },
     reset: () =>
       choices.forEach((choice) => {
         choice.touched = false;
+        choice.relay?.reset();
         choice.control.checked = choice.initial === 'approved';
         choice.control.indeterminate = choice.initial === 'partial';
         paintApprovalChoice(choice);

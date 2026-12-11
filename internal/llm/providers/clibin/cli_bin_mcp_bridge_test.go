@@ -54,7 +54,6 @@ func TestCLIMCPBridgeLifecycle(t *testing.T) {
 		name     string
 		provider testBridgeProvider
 	}{
-		{"agy-bin", NewAgyBinProvider("", nil)},
 		{"claude-bin", NewClaudeBinProvider("sonnet", nil)},
 		{"cursor-bin", NewCursorBinProvider("auto-smart", nil)},
 		{"grok-bin", NewGrokBinProvider("", nil)},

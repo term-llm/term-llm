@@ -159,7 +159,7 @@ func TestCopilotStreamResponses_UsesSessionIDForResponsesCaching(t *testing.T) {
 
 	provider := &CopilotProvider{
 		model:        "gpt-5.2",
-		apiBaseURL:   "https://api.githubcopilot.com",
+		apiBaseURL:   "https://example.test/v1",
 		sessionToken: "copilot-session-token",
 		responsesClient: &ResponsesClient{
 			BaseURL:       "https://example.test/v1/responses",

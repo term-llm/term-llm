@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/openaiapi"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 // EmbeddingResult contains the embeddings and metadata from an API call
@@ -76,7 +79,7 @@ func NewEmbeddingProvider(cfg *config.Config, providerOverride string) (Embeddin
 		if apiKey == "" {
 			return nil, fmt.Errorf("OPENAI_API_KEY not configured. Set environment variable or add to embed.openai.api_key in config")
 		}
-		endpoint, err := cfg.OpenAIEndpointWithBaseURL("embed.openai.base_url", cfg.Embed.OpenAI.BaseURL)
+		endpoint, err := cfg.OpenAIEndpointForFeature("embed.openai.base_url", cfg.Embed.OpenAI.BaseURL, cfg.Embed.OpenAI.Headers)
 		if err != nil {
 			return nil, fmt.Errorf("OpenAI embedding endpoint: %w", err)
 		}
@@ -88,44 +91,22 @@ func NewEmbeddingProvider(cfg *config.Config, providerOverride string) (Embeddin
 		return p, nil
 
 	case "chatgpt":
-		baseURL, err := config.ResolveBaseURL("embed.chatgpt.base_url", cfg.Embed.ChatGPT.BaseURL, openaiapi.DefaultBaseURL)
+		root := cfg.Embed.ChatGPT.BaseURL
+		if strings.TrimSpace(root) == "" {
+			root = openaiapi.DefaultBaseURL
+		}
+		endpoint, err := cfg.ResolveFeatureEndpoint("chatgpt", "embed.chatgpt.base_url", root, config.DefaultLiveChatGPTCallBaseURL, cfg.Embed.ChatGPT.Headers)
 		if err != nil {
 			return nil, err
 		}
-		p := NewChatGPTProviderWithBaseURL(baseURL)
+		p := newChatGPTProviderWithEndpoint(openaiapi.Endpoint{BaseURL: endpoint.BaseURL, Headers: endpoint.Headers})
 		if model != "" {
 			p.model = model
 		}
 		return p, nil
 
 	case "venice":
-		providerCfg := cfg.GetProviderConfig("venice")
-		if providerCfg == nil || config.InferProviderType("venice", providerCfg.Type) != config.ProviderTypeVenice {
-			return nil, fmt.Errorf("Venice embedding requires a native providers.venice entry")
-		}
-		if err := providerCfg.ResolveForInference(); err != nil {
-			return nil, fmt.Errorf("resolve Venice embedding credentials: %w", err)
-		}
-		apiKey := strings.TrimSpace(providerCfg.ResolvedAPIKey)
-		if apiKey == "" && strings.TrimSpace(providerCfg.APIKey) != "" {
-			resolved, err := config.ResolveValue(providerCfg.APIKey)
-			if err != nil {
-				return nil, fmt.Errorf("resolve Venice embedding API key: %w", err)
-			}
-			apiKey = strings.TrimSpace(resolved)
-		}
-		if apiKey == "" {
-			return nil, fmt.Errorf("VENICE_API_KEY not configured. Set providers.venice.api_key or VENICE_API_KEY")
-		}
-		baseURL, err := cfg.ProviderBaseURL("venice", "", veniceEmbedBaseURL)
-		if err != nil {
-			return nil, fmt.Errorf("Venice embedding base_url: %w", err)
-		}
-		p := NewVeniceProvider(apiKey, baseURL)
-		if model != "" {
-			p.model = model
-		}
-		return p, nil
+		return newConfiguredVeniceProvider(cfg, model)
 
 	case "gemini":
 		apiKey, err := cfg.Embed.GeminiKey().Resolve()
@@ -136,11 +117,12 @@ func NewEmbeddingProvider(cfg *config.Config, providerOverride string) (Embeddin
 			return nil, fmt.Errorf("GEMINI_API_KEY not configured. Set environment variable or add to embed.gemini.api_key in config")
 		}
 		p := NewGeminiProvider(apiKey)
-		baseURL, err := cfg.ProviderBaseURL("gemini", cfg.Embed.Gemini.BaseURL, strings.TrimSuffix(geminiEmbedBaseURL, "/models"))
+		baseURL, err := cfg.ResolveFeatureEndpoint("gemini", "embed.gemini.base_url", cfg.Embed.Gemini.BaseURL, strings.TrimSuffix(geminiEmbedBaseURL, "/models"), cfg.Embed.Gemini.Headers)
 		if err != nil {
 			return nil, fmt.Errorf("embed.gemini.base_url: %w", err)
 		}
-		p.baseURL = baseURL + "/models"
+		p.baseURL = baseURL.BaseURL + "/models"
+		p.headers = baseURL.Headers
 		if model != "" {
 			p.model = model
 		}
@@ -155,11 +137,12 @@ func NewEmbeddingProvider(cfg *config.Config, providerOverride string) (Embeddin
 			return nil, fmt.Errorf("JINA_API_KEY not configured. Get a free key at https://jina.ai/embeddings/ and set JINA_API_KEY or add to embed.jina.api_key in config")
 		}
 		p := NewJinaProvider(apiKey)
-		baseURL, err := cfg.ProviderBaseURL("jina", cfg.Embed.Jina.BaseURL, strings.TrimSuffix(jinaEndpoint, "/embeddings"))
+		baseURL, err := cfg.ResolveFeatureEndpoint("jina", "embed.jina.base_url", cfg.Embed.Jina.BaseURL, strings.TrimSuffix(jinaEndpoint, "/embeddings"), cfg.Embed.Jina.Headers)
 		if err != nil {
 			return nil, fmt.Errorf("embed.jina.base_url: %w", err)
 		}
-		p.baseURL = baseURL
+		p.baseURL = baseURL.BaseURL
+		p.headers = baseURL.Headers
 		if model != "" {
 			p.model = model
 		}
@@ -174,22 +157,22 @@ func NewEmbeddingProvider(cfg *config.Config, providerOverride string) (Embeddin
 			return nil, fmt.Errorf("VOYAGE_API_KEY not configured. Set environment variable or add to embed.voyage.api_key in config")
 		}
 		p := NewVoyageProvider(apiKey)
-		baseURL, err := cfg.ProviderBaseURL("voyage", cfg.Embed.Voyage.BaseURL, strings.TrimSuffix(voyageEndpoint, "/embeddings"))
+		baseURL, err := cfg.ResolveFeatureEndpoint("voyage", "embed.voyage.base_url", cfg.Embed.Voyage.BaseURL, strings.TrimSuffix(voyageEndpoint, "/embeddings"), cfg.Embed.Voyage.Headers)
 		if err != nil {
 			return nil, fmt.Errorf("embed.voyage.base_url: %w", err)
 		}
-		p.baseURL = baseURL
+		p.baseURL = baseURL.BaseURL
+		p.headers = baseURL.Headers
 		if model != "" {
 			p.model = model
 		}
 		return p, nil
 
 	case "ollama":
-		baseURL, err := config.ResolveBaseURL("embed.ollama.base_url", cfg.Embed.Ollama.BaseURL, config.DefaultEmbedOllamaBaseURL)
+		p, err := newConfiguredOllamaProvider(cfg)
 		if err != nil {
-			return nil, fmt.Errorf("embed.ollama.base_url: %w", err)
+			return nil, err
 		}
-		p := NewOllamaProvider(baseURL)
 		if model != "" {
 			p.model = model
 		}
@@ -198,6 +181,116 @@ func NewEmbeddingProvider(cfg *config.Config, providerOverride string) (Embeddin
 	default:
 		return nil, fmt.Errorf("unknown embedding provider: %s (valid: gemini, openai, chatgpt, venice, jina, voyage, ollama)", provider)
 	}
+}
+
+func newConfiguredVeniceProvider(cfg *config.Config, model string) (*VeniceProvider, error) {
+	feature := cfg.Embed.Venice
+	const name = "venice"
+	pc := cfg.GetProviderConfig(name)
+	if pc != nil && config.InferProviderType(name, pc.Type) != config.ProviderTypeVenice {
+		pc = nil
+	}
+	if pc == nil && strings.TrimSpace(feature.BaseURL) == "" && strings.TrimSpace(feature.APIKey) == "" && len(feature.Headers) == 0 {
+		return nil, fmt.Errorf("Venice embedding requires a native providers.venice entry or explicit embed.venice settings")
+	}
+	endpoint, err := cfg.ResolveFeatureEndpoint(name, "embed.venice.base_url", feature.BaseURL, veniceEmbedBaseURL, feature.Headers)
+	if err != nil {
+		return nil, err
+	}
+	apiKey, err := veniceEmbeddingKey(cfg, endpoint.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("resolve Venice embedding API key: %w", err)
+	}
+	if apiKey == "" {
+		return nil, fmt.Errorf("Venice embedding API key not configured: set embed.venice.api_key or configure credentials for the matching native endpoint")
+	}
+	p := NewVeniceProvider(apiKey, endpoint.BaseURL)
+	p.headers = endpoint.Headers
+	if model != "" {
+		p.model = model
+	}
+	return p, nil
+}
+
+func veniceEmbeddingKey(cfg *config.Config, root string) (string, error) {
+	if binding, delegated := proxyclient.Lookup(root); delegated {
+		return binding.Token, nil
+	}
+	feature := cfg.Embed.Venice
+	key, err := config.Cred(feature.APIKey).Resolve()
+	if key != "" || err != nil {
+		return key, err
+	}
+	shared := scopedEmbeddingProvider(cfg, "venice", feature.BaseURL, root, veniceEmbedBaseURL)
+	if shared != nil || providerhttp.SameRoot(root, veniceEmbedBaseURL) {
+		return embeddingProviderKey(shared, "VENICE_API_KEY")
+	}
+	return "", nil
+}
+
+func newConfiguredOllamaProvider(cfg *config.Config) (*OllamaProvider, error) {
+	feature := cfg.Embed.Ollama
+	fallback := config.DefaultEmbedOllamaBaseURL
+	if pc := cfg.GetProviderConfig("ollama"); pc != nil && config.InferProviderType("ollama", pc.Type) == config.ProviderTypeOllama {
+		if host := strings.TrimSpace(os.Getenv("OLLAMA_HOST")); host != "" {
+			if !strings.HasPrefix(host, "http://") && !strings.HasPrefix(host, "https://") {
+				host = "http://" + host
+			}
+			fallback = host
+		}
+	}
+	// The embedding endpoint defaults to local even when chat is remote.
+	// Treat the local default as an independently selected root, and use the
+	// inference fallback only when deciding whether that root can inherit.
+	root := feature.BaseURL
+	if strings.TrimSpace(root) == "" {
+		root = config.DefaultEmbedOllamaBaseURL
+	}
+	endpoint, err := cfg.ResolveFeatureEndpoint("ollama", "embed.ollama.base_url", root, fallback, feature.Headers)
+	if err != nil {
+		return nil, err
+	}
+	var opts OllamaOptions
+	if _, delegated := proxyclient.Lookup(endpoint.BaseURL); !delegated {
+		opts.Headers = endpoint.Headers
+		opts.APIKey, err = config.Cred(feature.APIKey).Resolve()
+		if err == nil && opts.APIKey == "" {
+			if shared := scopedEmbeddingProvider(cfg, "ollama", root, endpoint.BaseURL, fallback); shared != nil {
+				opts.APIKey, err = embeddingProviderKey(shared)
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("resolve Ollama embedding API key: %w", err)
+		}
+	}
+	return NewOllamaProvider(endpoint.BaseURL, opts), nil
+}
+
+func scopedEmbeddingProvider(cfg *config.Config, name, override, root, fallback string) *config.ProviderConfig {
+	shared := cfg.GetProviderConfig(name)
+	if shared == nil || string(config.InferProviderType(name, shared.Type)) != name {
+		return nil
+	}
+	if strings.TrimSpace(override) == "" || override == shared.BaseURL {
+		return shared
+	}
+	if !config.Cred(shared.BaseURL).IsDeferred() {
+		base, err := config.ResolveBaseURL("providers."+name+".base_url", shared.BaseURL, fallback)
+		if err == nil && providerhttp.SameRoot(base, root) {
+			return shared
+		}
+	}
+	return nil
+}
+
+func embeddingProviderKey(pc *config.ProviderConfig, env ...string) (string, error) {
+	if pc != nil {
+		if pc.ResolvedAPIKey != "" {
+			return pc.ResolvedAPIKey, nil
+		}
+		return config.Cred(pc.APIKey, env...).Resolve()
+	}
+	return config.Cred("", env...).Resolve()
 }
 
 // InferEmbeddingProvider returns an available embedding provider based on

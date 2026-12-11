@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"github.com/term-llm/term-llm/internal/llm/core"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -19,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/mcphttp"
 )
 
@@ -518,7 +518,6 @@ func TestInlineLoopCLIProvidersSupportInlineFlush(t *testing.T) {
 	claude := NewClaudeBinProvider("sonnet", nil)
 	grok := NewGrokBinProvider("grok-4.5", nil)
 	cursor := NewCursorBinProvider("auto-smart", nil)
-	agy := NewAgyBinProvider("", nil)
 
 	cases := []struct {
 		name         string
@@ -531,7 +530,6 @@ func TestInlineLoopCLIProvidersSupportInlineFlush(t *testing.T) {
 		}},
 		{"grok_bin", grok, &grok.cliToolBridgeState, grok.formatToolOutput},
 		{"cursor_bin", cursor, &cursor.cliToolBridgeState, cursor.formatToolOutput},
-		{"agy_bin", agy, &agy.cliToolBridgeState, agy.formatToolOutput},
 	}
 
 	for _, tc := range cases {

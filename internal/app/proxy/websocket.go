@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/app/proxy/forwardhttp"
 )
 
 const websocketLifetime = time.Hour
@@ -155,7 +157,7 @@ func (b *countingSocket) closeBody() error {
 }
 
 func validWebsocketRequest(r *http.Request) bool {
-	return r.Method == http.MethodGet && r.ProtoMajor == 1 && r.ProtoMinor == 1 && len(r.Header.Values("Upgrade")) == 1 && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && hasConnectionToken(r.Header, "upgrade")
+	return r.Method == http.MethodGet && r.ProtoMajor == 1 && r.ProtoMinor == 1 && len(r.Header.Values("Upgrade")) == 1 && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && forwardhttp.HasConnectionToken(r.Header, "upgrade")
 }
 
 // upgradedConn intentionally exposes net.Conn but not TCP CloseWrite. A

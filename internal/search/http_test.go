@@ -33,7 +33,7 @@ func TestAuthenticatedSearchRefusesRedirects(t *testing.T) {
 	}))
 	defer source.Close()
 
-	for _, provider := range []string{"brave", "exa", "exa_mcp", "google", "keenable", "parallel", "perplexity", "sofya", "tavily", "youcom"} {
+	for _, provider := range []string{"brave", "exa", "exa_mcp", "google", "keenable", "parallel", "perplexity", "sofya", "specstream", "tavily", "youcom"} {
 		t.Run(provider, func(t *testing.T) {
 			cfg := &config.Config{Search: config.SearchConfig{
 				Provider:   provider,
@@ -45,6 +45,7 @@ func TestAuthenticatedSearchRefusesRedirects(t *testing.T) {
 				Parallel:   config.SearchParallelConfig{APIKey: key, BaseURL: source.URL},
 				Perplexity: config.SearchPerplexityConfig{APIKey: key, BaseURL: source.URL},
 				Sofya:      config.SearchSofyaConfig{APIKey: key, BaseURL: source.URL},
+				SpecStream: config.SearchSpecStreamConfig{APIKey: key, BaseURL: source.URL},
 				Tavily:     config.SearchTavilyConfig{APIKey: key, BaseURL: source.URL},
 				YouCom:     config.SearchYouComConfig{APIKey: key, BaseURL: source.URL},
 			}}

@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+func TestLoadRejectsDuplicateCaseFoldedHeaderNames(t *testing.T) {
+	for _, source := range []string{
+		"providers:\n  ollama:\n    headers:\n      X-Site: private-one\n      x-site: private-two\n",
+		"image:\n  openai:\n    headers:\n      X-Site: private-one\n      x-site: private-two\n",
+	} {
+		_, err := parseFileSettings("test.yaml", []byte(source))
+		if err == nil || !strings.Contains(err.Error(), "duplicate case-insensitive HTTP header") || strings.Contains(err.Error(), "private-") {
+			t.Fatalf("expected a redacted duplicate-header error, got %v", err)
+		}
+	}
+}
+
 func TestLoadMergesDefaultsCaseInsensitively(t *testing.T) {
 	configHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configHome)

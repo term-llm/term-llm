@@ -194,7 +194,7 @@ function setup(overrides: Partial<ProxyState> = {}) {
   };
   const state: ProxyState = {
     defaults: null,
-    auth: 'token',
+    auth: 'bearer',
     mode: 'ui',
     revision: 7,
     csrf: 'csrf',

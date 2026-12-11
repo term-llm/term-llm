@@ -119,11 +119,21 @@ func newSearcher(cfg *config.Config) (Searcher, error) {
 		}
 		return NewSofyaSearcher(apiKey, nil), nil
 
+	case "specstream":
+		apiKey, err := cfg.Search.SpecStreamKey().Resolve()
+		if err != nil {
+			return nil, fmt.Errorf("search.specstream.api_key: %w", err)
+		}
+		if apiKey == "" {
+			return nil, fmt.Errorf("specstream search requires SPECSTREAM_API_KEY")
+		}
+		return NewSpecStreamSearcher(apiKey, nil), nil
+
 	case "duckduckgo":
 		return NewDuckDuckGoLite(nil), nil
 
 	default:
-		return nil, fmt.Errorf("unknown search provider: %s (valid: exa, exa_mcp, perplexity, parallel, tavily, brave, google, youcom, keenable, sofya, duckduckgo)", provider)
+		return nil, fmt.Errorf("unknown search provider: %s (valid: exa, exa_mcp, perplexity, parallel, tavily, brave, google, youcom, keenable, sofya, specstream, duckduckgo)", provider)
 	}
 }
 
@@ -168,10 +178,14 @@ func Available(cfg *config.Config) error {
 		if !cfg.Search.SofyaKey().Configured() {
 			return fmt.Errorf("sofya search requires SOFYA_API_KEY")
 		}
+	case "specstream":
+		if !cfg.Search.SpecStreamKey().Configured() {
+			return fmt.Errorf("specstream search requires SPECSTREAM_API_KEY")
+		}
 	case "exa_mcp", "youcom", "keenable", "duckduckgo":
 		// No credentials required.
 	default:
-		return fmt.Errorf("unknown search provider: %s (valid: exa, exa_mcp, perplexity, parallel, tavily, brave, google, youcom, keenable, sofya, duckduckgo)", provider)
+		return fmt.Errorf("unknown search provider: %s (valid: exa, exa_mcp, perplexity, parallel, tavily, brave, google, youcom, keenable, sofya, specstream, duckduckgo)", provider)
 	}
 	return nil
 }

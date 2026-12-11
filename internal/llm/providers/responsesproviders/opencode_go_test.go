@@ -743,3 +743,64 @@ func newOpenCodeGoTestServer(t *testing.T) (*httptest.Server, *openCodeGoTestRec
 	}))
 	return server, recorder
 }
+
+func TestOpenCodeGoConfiguredHeadersAreScopedToDataPlaneAndCatalogIdentity(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	server, recorder := newOpenCodeGoTestServer(t)
+	defer server.Close()
+	newProvider := func(tenant string) *OpenCodeGoProvider {
+		p := newOpenCodeGoProvider("test-key", "chat-model", server.URL, server.URL+"/catalog", server.Client())
+		if err := p.SetConfiguredHeaders(map[string]string{"X-Gateway": tenant, "X-Opencode-Client": "fake", "X-Opencode-Session": "fake", "Authorization": "fake", "X-Api-Key": "fake", "X-Goog-Api-Key": "fake"}); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := newProvider("first")
+	for model, auth := range map[string]string{"chat-model": "Authorization", "responses-model": "Authorization", "messages-model": "X-Api-Key", "gemini-model": "X-Goog-Api-Key"} {
+		drainOpenCodeGoStream(t, mustOpenCodeGoStream(t, p, Request{Model: model, SessionID: "native-session", Messages: []Message{UserText("hi")}}))
+		r := recorder.lastInferenceRequest(t)
+		if r.Header.Get("X-Gateway") != "first" || r.Header.Get(openCodeGoClientHeader) != openCodeGoClientID || r.Header.Get(openCodeGoSessionHeader) != "native-session" || !strings.Contains(r.Header.Get(auth), "test-key") {
+			t.Errorf("%s lost the configured extra or native auth/attribution", r.Path)
+		}
+	}
+	if r := recorder.lastRequestForPath(t, "/models"); r.Header.Get("X-Gateway") != "first" {
+		t.Error("live model listing did not receive configured extras")
+	}
+	if r := recorder.lastRequestForPath(t, "/catalog"); r.Header.Get("X-Gateway") != "" || r.Header.Get("Authorization") != "" {
+		t.Error("external metadata received private headers")
+	}
+	other := newProvider("second")
+	if other.catalog.cacheKey == p.catalog.cacheKey {
+		t.Fatal("two gateway tenants shared a catalog key")
+	}
+	if _, err := other.ListModels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r := recorder.lastRequestForPath(t, "/models"); r.Header.Get("X-Gateway") != "second" {
+		t.Error("second tenant reused the first tenant's catalog")
+	}
+}
+
+func TestOpenCodeGoDoesNotPublishUnscopedCatalogOnConstruction(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	old := latestOpenCodeGoCatalog()
+	t.Cleanup(func() {
+		openCodeGoCatalogs.Lock()
+		openCodeGoCatalogs.latest = old
+		openCodeGoCatalogs.Unlock()
+	})
+	const publicKey = "public-fixture"
+	if err := writeCachedOpenCodeGoModels(openCodeGoCatalogScope(publicKey, opencodeGoBaseURL), []opencodeGoModel{{ModelInfo: ModelInfo{ID: "public-model"}}}); err != nil {
+		t.Fatal(err)
+	}
+	public := primeOpenCodeGoCatalogScope(publicKey, opencodeGoBaseURL)
+	p := NewOpenCodeGoProvider("fresh-private-key", "chat-model")
+	if err := p.SetConfiguredHeaders(map[string]string{"X-Gateway": "private"}); err != nil {
+		t.Fatal(err)
+	}
+	NewOpenCodeGoProvider("no-headers-but-empty", "chat-model")
+	p.catalog.publishPublic(p.baseURL) // Even successful configured loads cannot publish.
+	if latestOpenCodeGoCatalog() != public {
+		t.Fatal("an empty or configured scope displaced the native catalog")
+	}
+}

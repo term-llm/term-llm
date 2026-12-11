@@ -130,22 +130,26 @@ func TestConfiguredImageProviderResolvesOnlySelectedCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	cp := p.(*OpenAICompatibleProvider)
-	if cp.apiKey != "local-test-key" || cp.endpoint != "http://127.0.0.1:8080/v1/images/generations" {
+	if cp.apiKey != "local-test-key" || cp.endpoint.BaseURL != "http://127.0.0.1:8080/v1" {
 		t.Fatal("selected environment config not resolved")
 	}
 }
 
 func TestConfiguredImageProviderHTTPFailureAndCancellation(t *testing.T) {
+	t.Setenv("COMPAT_MEDIA_GATEWAY", "private")
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.Header.Get("Authorization") != "Bearer test-only-key" {
+		if r.Header.Get("X-Gateway") != "private" {
+			t.Error("resolved configured header missing")
+		}
+		if r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Authorization") != "Bearer test-only-key" {
 			t.Error("explicit credential not forwarded")
 		}
 		http.Error(w, `{"error":{"message":"Janus is not loaded"}}`, http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"local": {Type: config.ProviderTypeOpenAICompat, BaseURL: server.URL, APIKey: "test-only-key", Model: "janus"}}}
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{"local": {Type: config.ProviderTypeOpenAICompat, BaseURL: server.URL, APIKey: "test-only-key", Model: "janus", Headers: map[string]string{"X-Gateway": "${COMPAT_MEDIA_GATEWAY}", "authorization": "spoof", "content-type": "spoof"}}}}
 	p, err := NewImageProvider(cfg, "local")
 	if err != nil {
 		t.Fatal(err)

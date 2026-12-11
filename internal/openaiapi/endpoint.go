@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/term-llm/term-llm/internal/providerhttp"
 )
 
 const (
@@ -43,26 +45,19 @@ func Resolve(configured Endpoint) Endpoint {
 	resolved := Endpoint{
 		BaseURL: strings.TrimRight(firstNonEmpty(configured.BaseURL, os.Getenv(EnvBaseURL), DefaultBaseURL), "/"),
 	}
-	headers := make(map[string]string, len(configured.Headers)+2)
-	present := make(map[string]bool, len(configured.Headers))
-	for key, value := range configured.Headers {
-		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if isReservedHeader(key) {
-			continue
-		}
-		if key != "" && value != "" {
-			headers[key] = value
-			present[strings.ToLower(key)] = true
-		}
+	headers, _ := providerhttp.NormalizeHeaders(configured.Headers)
+	if headers == nil {
+		headers = make(map[string]string, 2)
 	}
 	for _, fallback := range []struct{ header, env string }{
 		{HeaderOrganization, EnvOrganization},
 		{HeaderProject, EnvProject},
 	} {
-		if present[strings.ToLower(fallback.header)] {
-			continue
-		}
-		if value := strings.TrimSpace(os.Getenv(fallback.env)); value != "" {
+		canonical := http.CanonicalHeaderKey(fallback.header)
+		if value, ok := headers[canonical]; ok {
+			delete(headers, canonical)
+			headers[fallback.header] = value
+		} else if value := strings.TrimSpace(os.Getenv(fallback.env)); value != "" {
 			headers[fallback.header] = value
 		}
 	}
@@ -103,18 +98,12 @@ func (e Endpoint) HeaderMap() map[string]string {
 
 // Apply sets the extra request headers on h.
 func (e Endpoint) Apply(h http.Header) {
-	for key, value := range e.Headers {
-		h.Set(key, value)
-	}
+	providerhttp.ApplyHeaders(h, e.Headers)
 }
 
-func isReservedHeader(key string) bool {
-	for _, reserved := range []string{"Authorization", "Content-Type", "Accept"} {
-		if strings.EqualFold(key, reserved) {
-			return true
-		}
-	}
-	return false
+// Client applies extras only within this API endpoint's scope.
+func (e Endpoint) Client(client *http.Client) *http.Client {
+	return providerhttp.WithHeaders(client, e.BaseURL, false, e.Headers)
 }
 
 func firstNonEmpty(values ...string) string {

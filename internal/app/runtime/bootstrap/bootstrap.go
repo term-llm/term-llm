@@ -45,35 +45,7 @@ func RegisterModelLimits(cfg *config.Config) {
 	for name, pc := range cfg.Providers {
 		providerModels := configuredProviderModels(pc)
 
-		if pc.ContextWindow > 0 || pc.MaxOutputTokens > 0 {
-			var inputLimit, outputLimit int
-			validLimits := true
-			switch {
-			case pc.ContextWindow > 0 && pc.MaxOutputTokens > 0:
-				inputLimit = pc.ContextWindow - pc.MaxOutputTokens
-				outputLimit = pc.MaxOutputTokens
-				if inputLimit <= 0 {
-					validLimits = false // nonsensical config, skip limits for this provider
-				}
-			case pc.ContextWindow > 0:
-				// Only context_window set: use full window as input limit.
-				// Output clamping won't apply — compaction fires but output
-				// tokens are uncapped. Set max_output_tokens for tighter control.
-				inputLimit = pc.ContextWindow
-			case pc.MaxOutputTokens > 0:
-				outputLimit = pc.MaxOutputTokens
-			}
-			if validLimits && (inputLimit > 0 || outputLimit > 0) {
-				for _, model := range providerModels {
-					limits = append(limits, llm.ConfigModelLimit{
-						Provider:    name,
-						Model:       model,
-						InputLimit:  inputLimit,
-						OutputLimit: outputLimit,
-					})
-				}
-			}
-		}
+		limits = appendConfiguredModelLimits(limits, cfg, name, pc, providerModels)
 
 		switch strings.ToLower(strings.TrimSpace(pc.Reasoning)) {
 		case "enabled", "enable", "on", "true", "yes":
@@ -120,6 +92,63 @@ func RegisterModelLimits(cfg *config.Config) {
 	// Always register (even if empty) so a config reload clears stale metadata.
 	llm.RegisterConfigLimits(limits)
 	llm.RegisterConfigReasoningEfforts(reasoning)
+}
+
+// appendConfiguredModelLimits registers model object limits under their exact
+// IDs, aliases and declared effort variants. Plain configured names keep the
+// existing provider-default behavior. ChatGPT applies its own context policy.
+func appendConfiguredModelLimits(limits []llm.ConfigModelLimit, cfg *config.Config, provider string, pc config.ProviderConfig, names []string) []llm.ConfigModelLimit {
+	seen := make(map[string]bool)
+	appendOverride := func(model string) {
+		if seen[model] {
+			return
+		}
+		entry, ok := config.ModelConfigForProviderModel(cfg, provider, model)
+		if !ok || (entry.ContextWindow <= 0 && entry.MaxOutputTokens <= 0) {
+			return
+		}
+		seen[model] = true
+		window, output := pc.ContextWindow, pc.MaxOutputTokens
+		if entry.ContextWindow > 0 {
+			window = entry.ContextWindow
+		}
+		if entry.MaxOutputTokens > 0 {
+			output = entry.MaxOutputTokens
+		}
+		if input := modelInputBudget(window, output); input > 0 {
+			limits = append(limits, llm.ConfigModelLimit{Provider: provider, Model: model, InputLimit: input, ModelOverride: true})
+		}
+	}
+	if config.InferProviderType(provider, pc.Type) != config.ProviderTypeChatGPT {
+		for _, entry := range pc.ModelConfigs {
+			for _, name := range []string{entry.ID, entry.Alias} {
+				if name = strings.TrimSpace(name); name == "" {
+					continue
+				}
+				appendOverride(name)
+				for _, effort := range entry.ReasoningEfforts {
+					if effort = strings.TrimSpace(effort); effort != "" {
+						appendOverride(name + "-" + effort)
+					}
+				}
+			}
+		}
+	}
+
+	input, output := modelInputBudget(pc.ContextWindow, pc.MaxOutputTokens), max(0, pc.MaxOutputTokens)
+	if (pc.ContextWindow > 0 && input == 0) || (input == 0 && output == 0) {
+		return limits
+	}
+	for _, name := range names {
+		if !seen[name] {
+			limits = append(limits, llm.ConfigModelLimit{Provider: provider, Model: name, InputLimit: input, OutputLimit: output})
+		}
+	}
+	return limits
+}
+
+func modelInputBudget(window, output int) int {
+	return max(0, max(0, window)-max(0, output))
 }
 
 func configuredProviderModels(pc config.ProviderConfig) []string {

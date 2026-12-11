@@ -100,6 +100,9 @@ func init() {
 			Skills:        &editSkills,
 		})
 	editCmd.Flags().Lookup("skills").Usage = "Skill instructions: comma-separated names to preload, or 'none' (no skill discovery or declared capabilities)"
+	// The edit flow never hands a tool registry to the model; say so instead of advertising tools it cannot call.
+	editCmd.Flags().Lookup("tools").Usage = "Not available to the editing model; use 'ask' or 'chat' for tool-assisted edits"
+	editCmd.Flags().Lookup("mcp").Usage = "Starts MCP server(s) but does not expose them to the editing model; use 'ask' or 'chat' for tool-assisted edits"
 
 	if err := editCmd.MarkFlagRequired("file"); err != nil {
 		panic(fmt.Sprintf("failed to mark file flag required: %v", err))

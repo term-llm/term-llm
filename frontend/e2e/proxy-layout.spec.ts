@@ -124,18 +124,16 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.getByRole('heading', { name: 'Add a provider' })).toBeFocused();
     // The standalone proxy deliberately keeps its existing light palette.
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-    const buttons = await page
-      .locator('.route-preset-choice, .route-preset-custom')
-      .evaluateAll((items) =>
-        items.map((item) => {
-          const rect = item.getBoundingClientRect();
-          return { x: rect.x, width: rect.width };
-        }),
-      );
-    expect(buttons).toHaveLength(1);
-    for (const button of buttons) {
-      expect(button.x).toBeCloseTo(buttons[0].x, 0);
-      if (page.viewportSize()!.width > 640) expect(button.width).toBeCloseTo(buttons[0].width, 0);
+    const picker = page.locator('.route-picker');
+    const relay = picker.getByRole('button', { name: 'Relay to an HTTPS API' });
+    const custom = picker.getByRole('button', { name: 'Custom endpoint' });
+    await expect(relay).toBeVisible();
+    await expect(custom).toBeVisible();
+    const bounds = (await picker.boundingBox())!;
+    for (const choice of [relay, custom]) {
+      const button = (await choice.boundingBox())!;
+      expect(button.x).toBeGreaterThanOrEqual(bounds.x);
+      expect(button.x + button.width).toBeLessThanOrEqual(bounds.x + bounds.width);
     }
     await page.screenshot({ path: testInfo.outputPath(`proxy-${scheme}.png`), fullPage: true });
     await page.getByRole('button', { name: 'Custom endpoint', exact: true }).click();
@@ -497,7 +495,7 @@ test('Clients issues tokens for approved providers and shows copy toasts without
   ];
   const state: ProxyState = {
     ...snapshot,
-    auth: 'token',
+    auth: 'bearer',
     revision: 3,
     routes,
     providers: [
@@ -758,7 +756,7 @@ test('Clients preserves legacy partial approvals and edits only explicit provide
   };
   const state: ProxyState = {
     ...snapshot,
-    auth: 'token',
+    auth: 'bearer',
     revision: 5,
     routes: [
       {
@@ -1495,7 +1493,7 @@ for (const width of [1440, 390]) {
       });
       const state: ProxyState = {
         ...snapshot,
-        auth: 'token',
+        auth: 'bearer',
         accounts: [],
         callers: [],
         presets: [
@@ -1747,7 +1745,7 @@ for (const width of [1440, 390]) {
 function configuredClaudeState(mode: ProxyState['mode'] = 'ui'): ProxyState {
   return {
     ...snapshot,
-    auth: 'token',
+    auth: 'bearer',
     mode,
     has_requests: true,
     callers: [
@@ -2027,8 +2025,17 @@ for (const { id, label, issuer, verificationURL, upstream } of [
     verificationURL: 'https://accounts.x.ai/device',
     upstream: 'https://cli-chat-proxy.grok.com/v1',
   },
+  {
+    id: 'copilot',
+    label: 'GitHub Copilot',
+    issuer: 'GitHub',
+    verificationURL: 'https://github.com/login/device',
+    upstream: 'https://api.githubcopilot.com',
+  },
 ] as const) {
-  test(`${label} sign-in creates a route before approving the provider`, async ({ page }) => {
+  test(`${label} sign-in creates a route before approving the provider`, async ({
+    page,
+  }, testInfo) => {
     const providerRoute = {
       serves: [],
       profile: id,
@@ -2043,7 +2050,7 @@ for (const { id, label, issuer, verificationURL, upstream } of [
     };
     const state: ProxyState = {
       ...snapshot,
-      auth: 'token',
+      auth: 'bearer',
       accounts: [],
       routes: [
         {
@@ -2089,6 +2096,7 @@ for (const { id, label, issuer, verificationURL, upstream } of [
       ],
     };
     let approved = false;
+    let tests = 0;
     const approvals: unknown[] = [];
     await page.route('http://proxy.test/_proxy/api/**', async (request) => {
       const url = new URL(request.request().url());
@@ -2117,12 +2125,27 @@ for (const { id, label, issuer, verificationURL, upstream } of [
           id,
           label,
           routes: [id],
+          testable: true,
         });
         state.accounts = [
           { name: `${id}-account`, kind: id, state: 'ready', generation: 1, updated: 1 },
         ];
         state.revision = 2;
         return request.fulfill({ json: { status: 'connected', route: providerRoute.name } });
+      }
+      if (url.pathname === `/_proxy/api/providers/${id}/test` && method === 'POST') {
+        tests += 1;
+        return request.fulfill({
+          json: {
+            ok: true,
+            route: id,
+            status: 200,
+            models: 3,
+            sample: ['model-a', 'model-b', 'model-c'],
+            latency_ms: 120,
+            message: 'Connected — 3 models available',
+          },
+        });
       }
       if (url.pathname.endsWith('/callers') && method === 'PUT') {
         const body = request.request().postDataJSON() as {
@@ -2144,6 +2167,11 @@ for (const { id, label, issuer, verificationURL, upstream } of [
     await expect(providerItem(page, 'legacy')).toHaveAttribute('aria-current', 'true');
     await choosePreset(page, label);
     await expect(page.getByRole('heading', { name: `Set up ${label}`, exact: true })).toBeVisible();
+    // Setup is a focused step: existing providers and their actions are hidden.
+    await expect(providerItem(page, 'legacy')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Add provider', exact: true })).toBeHidden();
+    await expect(page.locator('.provider-onboarding-steps')).toContainText('no separate Save step');
+    await page.screenshot({ path: testInfo.outputPath(`${id}-setup.png`), fullPage: true });
     for (const field of [
       'API key',
       'Credential source',
@@ -2171,6 +2199,13 @@ for (const { id, label, issuer, verificationURL, upstream } of [
     await expect(item.locator('.provider-list-count')).toHaveText('0');
     await expect(code).toHaveCount(0);
     expect(approvals).toEqual([]);
+    // Sign-in confirms the connection itself; the button re-runs the same check.
+    expect(tests).toBe(1);
+    await detail.getByRole('button', { name: `Test connection for ${id}`, exact: true }).click();
+    await expect(detail.locator('.provider-check-result')).toHaveText(
+      '✓ Connected — 3 models available (model-a, model-b, model-c) · 120 ms',
+    );
+    expect(tests).toBe(2);
     const access = detail.locator('.route-access');
     await access.getByLabel('Desktop', { exact: true }).check();
     await access.getByRole('button', { name: 'Approve selected', exact: true }).click();
@@ -2217,7 +2252,7 @@ test('Provider approval creates one show-once client for every current route', a
   ];
   const state: ProxyState = {
     ...snapshot,
-    auth: 'token',
+    auth: 'bearer',
     revision: 4,
     routes,
     providers: [
@@ -2348,7 +2383,7 @@ test('Providers group ChatGPT routes under one OAuth account and keep OpenAI rou
   };
   const state: ProxyState = {
     ...snapshot,
-    auth: 'token',
+    auth: 'bearer',
     revision: 7,
     accounts: [
       { name: 'chatgpt-work', kind: 'chatgpt', state: 'ready', generation: 1, updated: 1 },
@@ -2687,4 +2722,103 @@ test('Usage matrix keeps every quota window visible without a disclosure', async
   await expect(table.locator('details')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('quota-matrix.png'), fullPage: true });
+});
+
+test('creates a relay and approves an existing client with a header value', async ({ page }) => {
+  const caller = {
+    id: 'c_alice',
+    name: 'Alice',
+    created: 1,
+    grants: [] as string[],
+    revoked: false,
+    created_by: '',
+    external_id: '',
+  };
+  const current: ProxyState = { ...snapshot, callers: [caller] };
+  await page.route('http://proxy.test/_proxy/api/state', (route) =>
+    route.fulfill({ json: current }),
+  );
+  await page.route('http://proxy.test/_proxy/api/providers', async (request) => {
+    const data = request.request().postDataJSON();
+    expect(data).toMatchObject({
+      revision: 1,
+      name: 'forum',
+      family: 'relay',
+      value: 'synthetic-key',
+      route: {
+        upstream: 'https://forum.example.test',
+        local_prefix: '/forum/',
+        enabled: true,
+        allow: ['GET /t/*'],
+        client_values: ['Api-Username'],
+        caller_auth: { header: 'Api-Key', prefix: '' },
+        set_headers: { 'Api-Key': { secret: 'forum' } },
+      },
+    });
+    current.routes = [
+      {
+        ...data.route,
+        name: 'forum',
+        profile: '',
+        provider: 'forum',
+        serves: [],
+        allow_insecure_http: false,
+      },
+    ];
+    current.providers = [
+      {
+        id: 'forum',
+        label: 'forum',
+        family: 'relay',
+        routes: ['forum'],
+        status: 'green',
+        reason: '',
+      },
+    ];
+    current.revision++;
+    await request.fulfill({ status: 201, json: { revision: current.revision } });
+  });
+  await page.route('http://proxy.test/_proxy/api/callers', async (request) => {
+    expect(request.request().method()).toBe('PUT');
+    expect(request.request().postDataJSON()).toEqual({
+      id: caller.id,
+      revision: 2,
+      provider_changes: [
+        { id: 'forum', approved: true, client_values: { 'Api-Username': 'alice' } },
+      ],
+    });
+    current.revision++;
+    current.callers = [
+      { ...caller, grants: ['forum'], client_values: { forum: { 'Api-Username': 'alice' } } },
+    ];
+    await request.fulfill({ json: { ok: true } });
+  });
+  await page.goto('http://proxy.test/_proxy/?tab=routes');
+  await choosePreset(page, 'Relay to an HTTPS API');
+  await page.getByLabel('Relay name', { exact: true }).fill('forum');
+  await page.getByLabel('Upstream base URL', { exact: true }).fill('https://forum.example.test');
+  await page.getByLabel('Client token header', { exact: true }).selectOption('Api-Key');
+  await page.getByLabel('Upstream key header', { exact: true }).fill('Api-Key');
+  await page.getByLabel('Upstream key prefix', { exact: true }).fill('');
+  await page.getByLabel('Upstream key value', { exact: true }).fill('synthetic-key');
+  await page.getByLabel('Allow entries', { exact: true }).fill('GET /t/*');
+  await page.getByLabel('Per-client header names', { exact: true }).fill('Api-Username');
+  await page.getByRole('button', { name: 'Create relay', exact: true }).click();
+  const detail = await openProvider(page, 'forum');
+  await detail.getByText('Approve Alice', { exact: true }).click();
+  await detail.getByRole('textbox', { name: 'Api-Username', exact: true }).fill('alice');
+  await detail.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(detail.getByRole('heading', { name: /Clients with access/ })).toHaveText(
+    'Clients with access 1',
+  );
+  await detail.getByText('Connection instructions', { exact: true }).click();
+  const handoff = detail.locator('.relay-handoff');
+  await expect(handoff).toBeVisible();
+  await expect(handoff).toContainText('http://proxy.test/forum/');
+  await expect(handoff).toContainText('Api-Username: alice');
+  await expect(handoff).not.toContainText('synthetic-key');
+  await expect(detail.getByRole('heading', { name: 'Copy this token now' })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
 });

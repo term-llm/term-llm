@@ -148,7 +148,7 @@ it('issues without a second passkey prompt, protects the pending and shown token
 });
 
 it('does not let a refresh started before issuance drop the pending token view', async () => {
-  const { root, issue, readState, create, click } = await setup({ auth: 'token' });
+  const { root, issue, readState, create, click } = await setup({ auth: 'bearer' });
   let deliverState!: (response: Response) => void;
   readState.mockReturnValueOnce(
     new Promise((resolve) => {
@@ -164,7 +164,7 @@ it('does not let a refresh started before issuance drop the pending token view',
   click('Refresh state');
   create();
   await waitFor(() => expect(issue).toHaveBeenCalledOnce());
-  deliverState(Response.json({ auth: 'token', mode: 'ui', revision: 23, csrf: 'state-csrf' }));
+  deliverState(Response.json({ auth: 'bearer', mode: 'ui', revision: 23, csrf: 'state-csrf' }));
   await waitFor(() =>
     expect(getByRole(root, 'button', { name: 'Refresh state' })).not.toBeDisabled(),
   );
@@ -207,7 +207,7 @@ it.each([false, true])(
 
 it('uses only the session in token mode and clears pending protection when issuance fails', async () => {
   const { root, issue, get, create, requests, mutation } = await setup({
-    auth: 'token',
+    auth: 'bearer',
     mode: 'file',
   });
   expect(root).toHaveTextContent('routes added later');

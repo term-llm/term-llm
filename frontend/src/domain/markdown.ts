@@ -8,7 +8,14 @@ import DOMPurify from 'dompurify';
 import { Marked, Renderer } from 'marked';
 import { findStableMarkdownBoundary, isInCodeBlockFast } from './markdown-streaming';
 
-import { escapeHTML, externalLink, markdownHooks, scrollableTable } from './markdown-hooks';
+import {
+  createLinkRenderer,
+  escapeHTML,
+  externalLink,
+  markdownHooks,
+  scrollableTable,
+} from './markdown-hooks';
+import { hydrateFileLinkSlots, type ParsedFileLink } from './file-links';
 import { audioMediaHTML } from './audio-media';
 import { iconHTML } from '../components/Icon';
 
@@ -133,6 +140,9 @@ export function sanitizeMarkdownHTML(
       'data-frame-markup-reference',
       'data-frame-markup-active',
       'data-frame-markup-hidden',
+      'data-file-path',
+      'data-file-line',
+      'data-file-end-line',
     ],
     ALLOW_UNKNOWN_PROTOCOLS: false,
   });
@@ -224,19 +234,30 @@ export function renderMarkdown(
 ): string {
   const math = protectMath(source || '');
   const mediaSlots = new Map<string, string>();
-  const options =
-    resolveMedia && variant !== 'user'
-      ? {
-          async: false as const,
-          renderer: mediaRenderer(resolveMedia, mediaSlots, variant === 'streaming'),
-        }
-      : { async: false as const };
-  let rendered = (variant === 'user' ? userMarkdown : chatMarkdown).parse(math.source, options);
+  const fileLinkSlots = new Map<string, ParsedFileLink>();
+  const linkRenderer = createLinkRenderer(fileLinkSlots);
+  let renderer: Renderer;
+  if (resolveMedia && variant !== 'user') {
+    renderer = mediaRenderer(resolveMedia, mediaSlots, variant === 'streaming');
+    renderer.link = linkRenderer;
+  } else {
+    renderer = new Renderer();
+    renderer.link = linkRenderer;
+    renderer.table = scrollableTable;
+    if (variant === 'user') {
+      renderer.html = ({ text }) => escapeHTML(text);
+      renderer.image = linkRenderer;
+    }
+  }
+  let rendered = (variant === 'user' ? userMarkdown : chatMarkdown).parse(math.source, {
+    async: false as const,
+    renderer,
+  });
   rendered = rendered.replace(/TERM_LLM_MATH_(\d+)_TOKEN/g, (_match, index: string) =>
     escapeHTML(math.values[Number(index)] || ''),
   );
   const sanitized = sanitizeMarkdownHTML(rendered);
-  if (!mediaSlots.size) return sanitized;
+  if (!mediaSlots.size && !fileLinkSlots.size) return sanitized;
   // Template contents stay inert: ordinary images must not fetch during this pass.
   const root = document.createElement('template');
   root.innerHTML = sanitized;
@@ -259,6 +280,7 @@ export function renderMarkdown(
     // Each generated placeholder can be consumed only once.
     mediaSlots.delete(placeholder);
   }
+  hydrateFileLinkSlots(root.content, fileLinkSlots);
   return root.innerHTML;
 }
 

@@ -7,19 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/spf13/pflag"
 	"github.com/term-llm/term-llm/internal/config"
-	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
+	"github.com/term-llm/term-llm/internal/llm/factory"
 	"github.com/term-llm/term-llm/internal/llm/providerusage"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 )
-
-const agyBinUsageMinimumVersion = "1.1.11"
 
 type agyBinUsageEnvelope struct {
 	ConversationID string `json:"conversation_id"`
@@ -60,13 +57,6 @@ type agyBinUsageBucket struct {
 	Disabled          bool     `json:"disabled,omitempty"`
 }
 
-var (
-	agyUsageLookPath     = exec.LookPath
-	agyUsageCommand      = runAgyUsageCommand
-	agyProxyUsageCommand = clibin.ReadAgyProxyUsage
-	agyUsageExec         = runAgyUsageExec
-)
-
 func validateAgyBinUsageFlags(cmd interface{ Flags() *pflag.FlagSet }) error {
 	var incompatible []string
 	cmd.Flags().Visit(func(flag *pflag.Flag) {
@@ -82,7 +72,11 @@ func validateAgyBinUsageFlags(cmd interface{ Flags() *pflag.FlagSet }) error {
 }
 
 func runAgyBinUsage(parent context.Context, out io.Writer, jsonOutput bool) error {
-	return withAgyBinUsage(parent, func(raw json.RawMessage, report agyBinUsageReport, source string) error {
+	return runAgyBinUsageFor(parent, nil, proxyclient.AgyNativeKind, out, jsonOutput)
+}
+
+func runAgyBinUsageFor(parent context.Context, cfg *config.Config, providerName string, out io.Writer, jsonOutput bool) error {
+	handle := func(raw json.RawMessage, report agyBinUsageReport, source string) error {
 		if jsonOutput {
 			var pretty bytes.Buffer
 			if err := json.Indent(&pretty, raw, "", "  "); err != nil {
@@ -92,47 +86,57 @@ func runAgyBinUsage(parent context.Context, out io.Writer, jsonOutput bool) erro
 			return err
 		}
 		return writeAgyBinUsageWithSource(out, report, time.Now(), providerUsageFormatOptions(out), source)
-	})
+	}
+	if cfg != nil {
+		return withAgyBinUsageWithConfig(parent, cfg, providerName, handle)
+	}
+	return withAgyBinUsageFor(parent, providerName, handle)
 }
 
 // withAgyBinUsage fetches agy's quota data and passes it to handle. One
 // redaction scope keeps the proxy token out of every error, including handle's.
 func withAgyBinUsage(parent context.Context, handle func(raw json.RawMessage, report agyBinUsageReport, source string) error) error {
-	binding, err := configuredAgyUsageProxy()
+	return withAgyBinUsageFor(parent, proxyclient.AgyNativeKind, handle)
+}
+
+func withAgyBinUsageFor(parent context.Context, providerName string, handle func(raw json.RawMessage, report agyBinUsageReport, source string) error) error {
+	cfg, err := loadProviderUsageConfig()
+	if err != nil {
+		return fmt.Errorf("could not load Antigravity proxy usage configuration: %w", err)
+	}
+	return withAgyBinUsageWithConfig(parent, cfg, providerName, handle)
+}
+
+func withAgyBinUsageWithConfig(ctx context.Context, cfg *config.Config, providerName string, handle func(json.RawMessage, agyBinUsageReport, string) error) (retErr error) {
+	var pc *config.ProviderConfig
+	if cfg != nil {
+		pc = cfg.GetProviderConfig(providerName)
+	}
+	if err := config.ValidateProviderCompatibility(providerName, pc); err != nil {
+		return err
+	}
+	root, err := pc.AgyProxyRoot()
 	if err != nil {
 		return err
 	}
-	return withAgyBinUsageBinding(parent, binding, handle)
-}
-
-func withAgyBinUsageWithConfig(parent context.Context, cfg *config.Config, providerName string, handle func(raw json.RawMessage, report agyBinUsageReport, source string) error) error {
-	binding, err := configuredAgyUsageProxyFor(cfg, providerName)
-	if err != nil {
-		return err
-	}
-	return withAgyBinUsageBinding(parent, binding, handle)
-}
-
-func withAgyBinUsageBinding(parent context.Context, binding *proxyclient.Binding, handle func(raw json.RawMessage, report agyBinUsageReport, source string) error) (retErr error) {
-	if binding != nil {
+	source := "Live from agy (safe)"
+	timeout := 20 * time.Second
+	if root != "" {
+		binding, err := proxyclient.ResolveAgyNativeBinding(root)
+		if err != nil {
+			return err
+		}
 		defer func() { retErr = redactAgyProxyToken(retErr, binding.Token) }()
+		source = "Live through credential proxy"
+		// Bound mode covers proxy discovery, one-time sandboxed --version, seeding, and usage.
+		timeout = 45 * time.Second
 	}
-	binary, err := agyUsageLookPath("agy")
-	if err != nil {
-		return errors.New("agy-bin usage requires the Antigravity CLI (`agy`) in PATH")
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
-	var output []byte
-	if binding != nil {
-		output, err = agyProxyUsageCommand(ctx, binary, binding.Root)
-	} else {
-		output, err = agyUsageCommand(ctx, binary)
-	}
+	output, err := readAgyUsage(ctx, pc)
 	if err != nil {
 		return err
 	}
@@ -140,63 +144,15 @@ func withAgyBinUsageBinding(parent context.Context, binding *proxyclient.Binding
 	if err != nil {
 		return err
 	}
-	source := "Live from agy"
-	if binding != nil {
-		source = "Live through credential proxy"
-	}
 	return handle(raw, report, source)
 }
 
-func runAgyUsageCommand(ctx context.Context, binary string) ([]byte, error) {
-	versionOutput, versionStderr, err := agyUsageExec(ctx, binary, "--version")
+var readAgyUsage = func(ctx context.Context, pc *config.ProviderConfig) ([]byte, error) {
+	p, err := factory.NewAgyProvider(pc)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("agy version check timed out: %w", ctx.Err())
-		}
-		return nil, agyUsageCommandFailure("check agy version", err, versionStderr)
+		return nil, err
 	}
-	version := strings.TrimSpace(string(versionOutput))
-	if !clibin.AgyVersionAtLeast(version, 1, 1, 11) {
-		if version == "" {
-			version = "unknown"
-		}
-		return nil, fmt.Errorf("agy-bin usage requires agy %s or newer (found %s); older versions may send /usage to a model", agyBinUsageMinimumVersion, version)
-	}
-
-	// Since agy 1.1.11, /usage is a read-only print-mode command. It refreshes
-	// quota and returns structured data without starting a turn, spending quota,
-	// or creating a conversation. Attach the prompt to -p so appending flags in
-	// the future cannot accidentally make a flag become the prompt.
-	output, stderr, err := agyUsageExec(ctx, binary, "--output-format", "json", "-p=/usage")
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("agy usage request timed out: %w", ctx.Err())
-		}
-		return nil, agyUsageCommandFailure("fetch agy usage", err, stderr)
-	}
-	return output, nil
-}
-
-func runAgyUsageExec(ctx context.Context, binary string, args ...string) ([]byte, string, error) {
-	command := exec.CommandContext(ctx, binary, args...)
-	command.WaitDelay = 2 * time.Second
-	output, err := command.Output()
-	if err == nil {
-		return output, "", nil
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return output, string(exitErr.Stderr), err
-	}
-	return output, "", err
-}
-
-func agyUsageCommandFailure(action string, commandErr error, stderr string) error {
-	detail := strings.TrimSpace(stderr)
-	if detail != "" {
-		return fmt.Errorf("%s: %s: %w", action, detail, commandErr)
-	}
-	return fmt.Errorf("%s: %w", action, commandErr)
+	return p.ReadUsage(ctx)
 }
 
 func parseAgyBinUsageOutput(output []byte) (json.RawMessage, agyBinUsageReport, error) {
@@ -214,10 +170,10 @@ func parseAgyBinUsageOutput(output []byte) (json.RawMessage, agyBinUsageReport, 
 	if strings.TrimSpace(envelope.ConversationID) != "" || envelope.NumTurns != 0 || envelope.Usage.InputTokens != 0 ||
 		envelope.Usage.OutputTokens != 0 || envelope.Usage.ThinkingTokens != 0 || envelope.Usage.CacheReadTokens != 0 ||
 		envelope.Usage.TotalTokens != 0 {
-		return nil, agyBinUsageReport{}, errors.New("agy started or persisted an agent turn for /usage; refusing the result (update agy before retrying)")
+		return nil, agyBinUsageReport{}, errors.New("agy started or persisted an agent turn for usage; refusing the result (update agy before retrying)")
 	}
 	if envelope.Command == nil || !strings.EqualFold(strings.TrimSpace(envelope.Command.Name), "usage") || len(envelope.Command.Data) == 0 {
-		return nil, agyBinUsageReport{}, fmt.Errorf("agy did not return structured usage data (agy %s or newer is required)", agyBinUsageMinimumVersion)
+		return nil, agyBinUsageReport{}, errors.New("agy did not return structured usage data; update agy")
 	}
 	var report agyBinUsageReport
 	if err := json.Unmarshal(envelope.Command.Data, &report); err != nil {

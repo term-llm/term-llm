@@ -23,6 +23,16 @@ type Gemini struct {
 // ResolveGemini resolves the client and row-cache key together, not through the name-keyed
 // inference factory cache. Rotation must take effect even while rows are fresh.
 func ResolveGemini(cfg *config.Config, name string) (Gemini, bool) {
+	return resolveGemini(cfg, name, true)
+}
+
+// ResolveGeminiOffline computes only scopes whose credentials are already
+// known; it never reads deferred sources to identify cached rows.
+func ResolveGeminiOffline(cfg *config.Config, name string) (Gemini, bool) {
+	return resolveGemini(cfg, name, false)
+}
+
+func resolveGemini(cfg *config.Config, name string, live bool) (Gemini, bool) {
 	if cfg == nil {
 		return Gemini{}, false
 	}
@@ -34,7 +44,11 @@ func ResolveGemini(cfg *config.Config, name string) (Gemini, bool) {
 		return Gemini{}, true
 	}
 	if len(pc.Models) == 0 {
-		if p, key, err := llm.GeminiDiscoveryScope(pc); err == nil {
+		scope := llm.GeminiDiscoveryScope
+		if live {
+			scope = llm.LiveGeminiDiscoveryScope
+		}
+		if p, key, err := scope(pc); err == nil {
 			return Gemini{Key: key, lister: p}, true
 		}
 	}

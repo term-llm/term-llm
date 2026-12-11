@@ -12,36 +12,37 @@ import (
 // engineTurnCompletion borrows a settled provider attempt and the run-level
 // values that its terminal path may advance. It never owns stream cleanup.
 type engineTurnCompletion struct {
-	ctx                                                               context.Context
-	send                                                              corestream.Sender
-	req                                                               *core.Request
-	attempt, maxTurns                                                 int
-	runID                                                             string
-	modelSwitchOrdinal, nextTurn                                      *int
-	forcedChoice                                                      *forcedChoiceState
-	originalToolChoice                                                core.ToolChoice
-	originalTools                                                     []core.ToolSpec
-	turnCallback                                                      TurnCompletedCallback
-	responseCallback                                                  ResponseCompletedCallback
-	compaction                                                        *runCompactionController
-	sendDone                                                          func() error
-	task                                                              *restart.Task
-	checkpointErr                                                     *error
-	baseMessageCount                                                  int
-	toolCalls, syncToolCalls                                          []core.ToolCall
-	syncToolResults                                                   []core.Message
-	textBuilder, reasoningBuilder                                     *strings.Builder
-	reasoningSummaryParts                                             []string
-	reasoningItemID, reasoningEncryptedContent                        string
-	reasoningKind                                                     core.ReasoningKind
-	providerReplayParts, inlineSyncParts                              []core.Part
-	turnMetrics                                                       core.TurnMetrics
-	buildOrderedInlineAssistant                                       func([]core.Part) core.Message
-	finishingToolExecuted, preserveInlineToolOrder, syncToolsExecuted bool
-	inlineToolLoop                                                    bool
-	hasFinalAnswer, replayFollowup, briefToolCall                     bool
-	recoveredToolWork                                                 bool
-	recoveryPriorErr, uncommittedPriorErr                             error
+	ctx                                           context.Context
+	send                                          corestream.Sender
+	req                                           *core.Request
+	attempt, maxTurns                             int
+	runID                                         string
+	modelSwitchOrdinal, nextTurn                  *int
+	forcedChoice                                  *forcedChoiceState
+	originalToolChoice                            core.ToolChoice
+	originalTools                                 []core.ToolSpec
+	turnCallback                                  TurnCompletedCallback
+	responseCallback                              ResponseCompletedCallback
+	compaction                                    *runCompactionController
+	sendDone                                      func() error
+	task                                          *restart.Task
+	checkpointErr                                 *error
+	baseMessageCount                              int
+	toolCalls, syncToolCalls                      []core.ToolCall
+	syncToolResults                               []core.Message
+	textBuilder, reasoningBuilder                 *strings.Builder
+	reasoningSummaryParts                         []string
+	reasoningItemID, reasoningEncryptedContent    string
+	reasoningKind                                 core.ReasoningKind
+	providerReplayParts, inlineSyncParts          []core.Part
+	turnMetrics                                   core.TurnMetrics
+	buildOrderedInlineAssistant                   func([]core.Part) core.Message
+	finish                                        finishStatus
+	preserveInlineToolOrder, syncToolsExecuted    bool
+	inlineToolLoop                                bool
+	hasFinalAnswer, replayFollowup, briefToolCall bool
+	recoveredToolWork                             bool
+	recoveryPriorErr, uncommittedPriorErr         error
 }
 
 func (e *Engine) completeTextTurn(c *engineTurnCompletion) (bool, error) {
@@ -166,9 +167,11 @@ func (e *Engine) completeSyncTurn(c *engineTurnCompletion) (bool, error) {
 	providerReplayParts, inlineSyncParts := c.providerReplayParts, c.inlineSyncParts
 	turnMetrics := c.turnMetrics
 	buildOrderedInlineAssistant := c.buildOrderedInlineAssistant
-	finishingToolExecuted := c.finishingToolExecuted
+	finish := c.finish
 	preserveInlineToolOrder := c.preserveInlineToolOrder
-	syncToolsExecuted, inlineToolLoop := c.syncToolsExecuted, c.inlineToolLoop
+	// A rejected finish needs the ordinary bounded follow-up path, even
+	// when the provider normally completes its tool loop inline.
+	syncToolsExecuted, inlineToolLoop := c.syncToolsExecuted, c.inlineToolLoop && finish != finishRejected
 	defer func() {
 		*c.req = req
 		*c.modelSwitchOrdinal = modelSwitchOrdinal
@@ -219,7 +222,7 @@ func (e *Engine) completeSyncTurn(c *engineTurnCompletion) (bool, error) {
 		// deliberately ends the current ACP prompt so the next provider turn can
 		// reconnect with the expanded MCP catalogue. claude-bin and grok-bin
 		// use the same tool-result flush for queued steering.
-		if finishingToolExecuted {
+		if finish == finishAccepted {
 			if err := sendDone(); err != nil {
 				return true, err
 			}
@@ -258,11 +261,9 @@ func (e *Engine) completeSyncTurn(c *engineTurnCompletion) (bool, error) {
 		}
 		if attempt == maxTurns-1 {
 			e.markSteeringRunNonConsuming()
-			if err := send.Send(core.Event{Type: core.EventPhase, Text: MaxTurnsExceededWarning(maxTurns)}); err != nil {
-				return true, err
-			}
-			return true, &MaxTurnsExceededError{MaxTurns: maxTurns}
+			return true, turnsExhausted(send, maxTurns)
 		}
+		req.Messages = rejectedFinishFollowup(req.Messages, c.inlineToolLoop, finish)
 
 		// Check for user steering (MCP sync path)
 		if steering := e.drainSteeringForNextTurn(attempt < maxTurns-2); len(steering) > 0 {
@@ -321,7 +322,7 @@ func (e *Engine) completeAsyncTurn(c *engineTurnCompletion) error {
 	reasoningEncryptedContent, reasoningKind := c.reasoningEncryptedContent, c.reasoningKind
 	providerReplayParts := c.providerReplayParts
 	turnMetrics := c.turnMetrics
-	finishingToolExecuted := c.finishingToolExecuted
+	finish := c.finish
 	defer func() {
 		*c.req = req
 		*c.modelSwitchOrdinal = modelSwitchOrdinal
@@ -452,18 +453,12 @@ func (e *Engine) completeAsyncTurn(c *engineTurnCompletion) error {
 	}
 
 	transcriptForApproval := buildApprovalTranscript(req.ApprovalTranscriptPrefix, req.Messages, assistantMsg)
-	toolResults, err := e.executeToolCalls(ctx, registered, req.ParallelToolCalls, send, req.Debug, req.DebugRaw, transcriptForApproval)
+	toolResults, batchFinish, err := e.executeToolCalls(ctx, registered, req.ParallelToolCalls, send, req.Debug, req.DebugRaw, transcriptForApproval)
 	if err != nil {
 		return err
 	}
 
-	finishingToolExecuted = false
-	for _, call := range registered {
-		if e.tools.IsFinishingTool(call.Name) {
-			finishingToolExecuted = true
-			break
-		}
-	}
+	finish = max(finish, batchFinish)
 
 	// Restore original (client-facing) names so conversation history
 	// references the names the client expects.
@@ -504,17 +499,14 @@ func (e *Engine) completeAsyncTurn(c *engineTurnCompletion) error {
 		return err
 	}
 
-	if finishingToolExecuted {
+	if finish == finishAccepted {
 		if err := sendDone(); err != nil {
 			return err
 		}
 		return nil
 	}
 	if attempt == maxTurns-1 {
-		if err := send.Send(core.Event{Type: core.EventPhase, Text: MaxTurnsExceededWarning(maxTurns)}); err != nil {
-			return err
-		}
-		return &MaxTurnsExceededError{MaxTurns: maxTurns}
+		return turnsExhausted(send, maxTurns)
 	}
 	if err := e.applyPendingRequestModelSwitch(ctx, &req, send, runID, &modelSwitchOrdinal, attempt+1); err != nil {
 		return err

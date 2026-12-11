@@ -319,3 +319,60 @@ func TestForkHelperConversationUsesForkSessionWithoutMutatingLive(t *testing.T) 
 		t.Fatalf("live provider mutated: session=%q messages=%d", live.sessionID, live.messagesSent)
 	}
 }
+
+func TestClaudeBinTipForkStateImportForksOnceAndTakesOwnership(t *testing.T) {
+	parent := NewClaudeBinProvider("opus-max", nil)
+	parent.sessionID = "parent-native"
+	parent.owner = "parent-session"
+	parent.messagesSent = 2
+	parent.transcriptDigest = claudeTranscriptDigest([]core.Message{core.UserText("hi"), core.AssistantText("hello")}, 2)
+
+	exported, ok := parent.ExportProviderState()
+	if !ok {
+		t.Fatal("expected exported provider state")
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(exported, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw["owner"] != "parent-session" {
+		t.Fatalf("exported owner = %v, want parent-session", raw["owner"])
+	}
+	raw["fork_session"] = true
+	copiedForChild, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	child := NewClaudeBinProvider("opus-max", nil)
+	if err := child.ImportProviderState(copiedForChild); err != nil {
+		t.Fatal(err)
+	}
+	if !child.forkSession || child.owner != "parent-session" || child.sessionID != "parent-native" {
+		t.Fatalf("imported child state = {session:%q owner:%q fork:%v}", child.sessionID, child.owner, child.forkSession)
+	}
+	childReq := core.Request{
+		SessionID: "child-session",
+		Messages:  []core.Message{core.UserText("hi"), core.AssistantText("hello"), core.UserText("branch question")},
+	}
+	args, _ := child.buildArgs(context.Background(), childReq, eventSender{})
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--resume parent-native") || !strings.Contains(joined, "--fork-session") {
+		t.Fatalf("first child turn args = %q, want --resume parent-native --fork-session", joined)
+	}
+
+	// Simulate Claude CLI returning the forked child native session ID.
+	child.sessionID = "child-native"
+	child.recordTurnBoundary(childReq, "parent-native", nil)
+	if child.forkSession {
+		t.Fatal("child still requests --fork-session after branching")
+	}
+	if child.owner != "child-session" {
+		t.Fatalf("child owner = %q, want child-session", child.owner)
+	}
+	args2, _ := child.buildArgs(context.Background(), childReq, eventSender{})
+	joined2 := strings.Join(args2, " ")
+	if !strings.Contains(joined2, "--resume child-native") || strings.Contains(joined2, "--fork-session") {
+		t.Fatalf("second child turn args = %q, want --resume child-native without --fork-session", joined2)
+	}
+}

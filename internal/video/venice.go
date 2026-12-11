@@ -92,9 +92,10 @@ type Retrieval struct {
 }
 
 type VeniceProvider struct {
-	apiKey  string
-	baseURL string
-	client  *http.Client
+	apiKey       string
+	baseURL      string
+	catalogScope string
+	client       *http.Client
 }
 
 func NewVeniceProvider(apiKey string) *VeniceProvider {

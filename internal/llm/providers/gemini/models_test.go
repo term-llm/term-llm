@@ -22,7 +22,7 @@ func TestListModelsPages(t *testing.T) {
 	calls := 0
 	p := NewWithOptions("test-key", "", Options{BaseURL: "https://gateway.invalid/v1beta/models?tenant=a", ExtraHeaders: func(context.Context) map[string]string { return map[string]string{"X-Gateway": "test"} }, Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
-		if r.Method != "GET" || r.URL.Path != "/v1beta/models" || r.URL.Query().Get("tenant") != "a" || r.URL.Query().Has("key") || r.Header.Get("x-goog-api-key") != "test-key" || r.Header.Get("X-Gateway") != "test" {
+		if r.Method != "GET" || r.URL.Path != "/v1beta/models" || r.URL.Query().Get("tenant") != "a" || r.URL.Query().Has("key") || r.Header.Get("x-goog-api-key") != "test-key" || r.Header.Get("X-Gateway") != "test" || r.Header.Get("X-Extra") != "configured" {
 			t.Fatalf("unexpected catalog request: %v %v", r.URL, r.Header)
 		}
 		switch calls {
@@ -40,6 +40,9 @@ func TestListModelsPages(t *testing.T) {
 			return nil, fmt.Errorf("unexpected extra page")
 		}
 	})}})
+	if err := p.SetConfiguredHeaders(map[string]string{"X-Extra": "configured", "X-Gateway": "fake", "X-Goog-Api-Key": "fake"}); err != nil {
+		t.Fatal(err)
+	}
 	got, err := p.ListModels(context.Background())
 	if err != nil {
 		t.Fatal(err)

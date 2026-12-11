@@ -32,21 +32,21 @@ func TestResolveBaseURL(t *testing.T) {
 	}
 }
 
-func TestProviderBaseURLPrecedenceAndIsolation(t *testing.T) {
-	cfg := &Config{Providers: map[string]ProviderConfig{"gemini": {BaseURL: "https://shared.example/prefix/", APIKey: "file:///not-used-by-endpoint", Headers: map[string]string{"unused": "file:///not-used"}}}}
+func TestFeatureEndpointPrecedenceAndIsolation(t *testing.T) {
+	cfg := &Config{Providers: map[string]ProviderConfig{"gemini": {BaseURL: "https://shared.example/prefix/", APIKey: "file:///not-used-by-endpoint"}}}
 	for _, tc := range []struct{ raw, want string }{{"https://feature.example/api/", "https://feature.example/api"}, {"", "https://shared.example/prefix"}} {
-		got, err := cfg.ProviderBaseURL("gemini", tc.raw, "https://default.example")
-		if err != nil || got != tc.want {
-			t.Fatalf("got=%q err=%v", got, err)
+		got, err := cfg.ResolveFeatureEndpoint("gemini", "image.gemini.base_url", tc.raw, "https://default.example", nil)
+		if err != nil || got.BaseURL != tc.want {
+			t.Fatalf("got=%q err=%v", got.BaseURL, err)
 		}
 	}
 	cfg.Providers["gemini"] = ProviderConfig{Type: ProviderTypeOpenAICompat, BaseURL: "https://different.example"}
-	got, err := cfg.ProviderBaseURL("gemini", "", "https://default.example")
-	if err != nil || got != "https://default.example" {
-		t.Fatalf("got=%q err=%v", got, err)
+	got, err := cfg.ResolveFeatureEndpoint("gemini", "image.gemini.base_url", "", "https://default.example", nil)
+	if err != nil || got.BaseURL != "https://default.example" {
+		t.Fatalf("got=%q err=%v", got.BaseURL, err)
 	}
 	cfg.Providers["gemini"] = ProviderConfig{BaseURL: "file:///nonexistent-audit-base"}
-	if _, err = cfg.ProviderBaseURL("gemini", "", "https://default.example"); err == nil {
+	if _, err = cfg.ResolveFeatureEndpoint("gemini", "image.gemini.base_url", "", "https://default.example", nil); err == nil {
 		t.Fatal("explicit deferred failure fell back")
 	}
 }
@@ -72,11 +72,11 @@ func TestResolveBaseURLRejectsExplicitEmpty(t *testing.T) {
 		}
 	}
 	cfg := &Config{Providers: map[string]ProviderConfig{"gemini": {BaseURL: "https://shared.example/v1"}}}
-	if _, err := cfg.ProviderBaseURL("gemini", "${EMPTY_API_ROOT}", "https://public.example/v1"); err == nil {
+	if _, err := cfg.ResolveFeatureEndpoint("gemini", "image.gemini.base_url", "${EMPTY_API_ROOT}", "https://public.example/v1", nil); err == nil {
 		t.Fatal("empty feature override fell through to shared root")
 	}
 	cfg.Providers["gemini"] = ProviderConfig{BaseURL: "${EMPTY_API_ROOT}"}
-	if _, err := cfg.ProviderBaseURL("gemini", "", "https://public.example/v1"); err == nil {
+	if _, err := cfg.ResolveFeatureEndpoint("gemini", "image.gemini.base_url", "", "https://public.example/v1", nil); err == nil {
 		t.Fatal("empty shared override fell through to public root")
 	}
 }

@@ -1,6 +1,9 @@
 package acp
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 const ProtocolVersion1 = 1
 
@@ -40,6 +43,7 @@ type MCPCapabilities struct {
 }
 
 type SessionCapabilities struct {
+	Fork                  json.RawMessage `json:"fork,omitempty"`
 	Resume                json.RawMessage `json:"resume,omitempty"`
 	Close                 json.RawMessage `json:"close,omitempty"`
 	List                  json.RawMessage `json:"list,omitempty"`
@@ -48,11 +52,15 @@ type SessionCapabilities struct {
 }
 
 func capabilityPresent(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
 	return len(raw) > 0 && string(raw) != "null" && string(raw) != "false"
 }
 
 func (c SessionCapabilities) SupportsResume() bool { return capabilityPresent(c.Resume) }
 func (c SessionCapabilities) SupportsClose() bool  { return capabilityPresent(c.Close) }
+
+func (c SessionCapabilities) SupportsFork() bool { return capabilityPresent(c.Fork) }
+func (c SessionCapabilities) SupportsList() bool { return capabilityPresent(c.List) }
 
 type AgentCapabilities struct {
 	LoadSession         bool                `json:"loadSession"`

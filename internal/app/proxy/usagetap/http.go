@@ -42,6 +42,9 @@ func ForHTTPResponse(upstream string, adapters bool, resp *http.Response) (Tap, 
 		return NewEventStream(), Bedrock
 	}
 	p := ForResponse(path, ct)
+	if adapters && len(resp.Header.Values("Content-Type")) <= 1 && (p.format == JSON || p.format == SSE || p.format == missingContentType) && isCopilotResponse(upstream, resp, path) {
+		p.copilot = &copilotCharge{}
+	}
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		// WS upgrades usually have no Content-Type. Select only the endpoint schema.
 		p = ForResponse(path, "application/json")

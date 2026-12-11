@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"net/http"
@@ -75,9 +76,10 @@ const callErrorBodyLimit = 4 << 10
 
 // CreateCall exchanges an SDP offer for the provider's answer and call id.
 func CreateCall(ctx context.Context, client *http.Client, baseURL string, auth Auth, sessionID string, request CallRequest) (CallResponse, error) {
-	if client == nil {
-		client = http.DefaultClient
-	}
+	return createChatGPTCall(ctx, client, baseURL, auth, nil, sessionID, request)
+}
+
+func createChatGPTCall(ctx context.Context, client *http.Client, baseURL string, auth Auth, headers map[string]string, sessionID string, request CallRequest) (CallResponse, error) {
 	endpoint, err := callURL(baseURL)
 	if err != nil {
 		return CallResponse{}, err
@@ -93,7 +95,7 @@ func CreateCall(ctx context.Context, client *http.Client, baseURL string, auth A
 	httpReq.Header.Set("Content-Type", "application/json")
 	auth.apply(httpReq.Header, sessionID)
 
-	resp, err := proxyclient.Do(client, httpReq)
+	resp, err := proxyclient.Do(scopedLiveHTTPClient(client, baseURL, endpoint, headers), httpReq)
 	if err != nil {
 		return CallResponse{}, fmt.Errorf("create live call: %w", err)
 	}
@@ -149,7 +151,7 @@ func callErrorMessage(resp *http.Response) string {
 	if message == "" {
 		return http.StatusText(resp.StatusCode)
 	}
-	return message
+	return providerhttp.DiagnosticText(resp, message)
 }
 
 // ParseCallID extracts the call id from a Location header. The provider

@@ -103,6 +103,9 @@ func (p *Parser) feedEvent(data []byte, turns *webSocketTurns) {
 		if p.venice != nil && p.format == SSE {
 			p.venice.sawDone = true
 		}
+		if p.copilot != nil && p.format == SSE {
+			p.copilot.sawDone = true
+		}
 		return
 	}
 	if p.protocol == TypeSafeSystemOne {
@@ -116,6 +119,9 @@ func (p *Parser) feedEvent(data []byte, turns *webSocketTurns) {
 			turns.loseRequests()
 		}
 		return
+	}
+	if p.copilot != nil {
+		p.copilot.observe(data, o, p.protocol)
 	}
 	p.observeDiagnostics(data, o)
 	switch p.protocol {
@@ -191,7 +197,11 @@ func readOpenAIUsage(o object, responses bool) (u Usage, bad bool) {
 		// Cache writes, when reported, are included in the input total.
 		u.CacheWrite = read(inputDetails, "cache_write_tokens")
 	}
-	u.Reasoning = read(obj(m[outDetails]), "reasoning_tokens")
+	outputDetails := obj(m[outDetails])
+	if _, present := outputDetails["reasoning_tokens"]; !responses && !present {
+		outputDetails = m // Some Chat Completions providers report reasoning directly in usage.
+	}
+	u.Reasoning = read(outputDetails, "reasoning_tokens")
 	return u, bad
 }
 

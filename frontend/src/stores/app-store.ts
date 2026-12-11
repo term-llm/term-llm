@@ -79,6 +79,7 @@ import { ChildSessionStore } from './child-session-store';
 import { requestTranscriptScrollToTail } from '../components/transcript-scroll';
 import type {
   DiffState,
+  FilePreviewTarget,
   HubAgent,
   Modal,
   PendingSteering,
@@ -225,6 +226,7 @@ export class AppStore {
   readonly hubAgents: Signal<HubAgent[]>;
   readonly modal = signal<Modal>('');
   readonly shareTarget = signal<ShareTarget | null>(null);
+  readonly filePreviewTarget = signal<FilePreviewTarget | null>(null);
   readonly toasts: Signal<Toast[]>;
   readonly currentPlan: Signal<CurrentPlan | null>;
   readonly planOpen: Signal<boolean>;
@@ -2144,6 +2146,15 @@ export class AppStore {
     }
     this.shareTarget.value = { sessionId: session.id, anchorMessageId };
     this.modal.value = 'share';
+  }
+  openFilePreview(target: FilePreviewTarget): void {
+    const sessionId = target.sessionId ?? this.activeSessionId.peek() ?? '';
+    this.filePreviewTarget.value = { ...target, sessionId };
+    this.modal.value = 'file-preview';
+  }
+  closeFilePreview(): void {
+    this.filePreviewTarget.value = null;
+    if (this.modal.peek() === 'file-preview') this.modal.value = '';
   }
   openBranchContext(messageId: string, prefill = ''): void {
     this.branchStore.openContext(messageId, prefill);

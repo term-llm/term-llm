@@ -11,12 +11,14 @@ import (
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/mediautil"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 )
 
 // OpenAICompatibleProvider generates images through a configured Images API.
 // It deliberately does not assume support for OpenAI-specific options or editing.
 type OpenAICompatibleProvider struct {
-	name, endpoint, apiKey, model string
+	name, apiKey, model string
+	endpoint            providerhttp.Endpoint
 }
 
 func newConfiguredImageProvider(cfg *config.Config, name, model string) (ImageProvider, error) {
@@ -48,7 +50,12 @@ func newConfiguredImageProvider(cfg *config.Config, name, model string) (ImagePr
 	if err != nil || base == nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
 		return nil, fmt.Errorf("image provider %q requires an HTTP(S) base_url without credentials, query or fragment", name)
 	}
-	return &OpenAICompatibleProvider{name: name, endpoint: strings.TrimRight(base.String(), "/") + "/images/generations", apiKey: pc.ResolvedAPIKey, model: model}, nil
+	headers, err := providerhttp.NormalizeHeaders(pc.Headers)
+	if err != nil {
+		return nil, fmt.Errorf("image provider %q: %w", name, err)
+	}
+	endpoint := providerhttp.Endpoint{BaseURL: strings.TrimRight(base.String(), "/"), Headers: headers}
+	return &OpenAICompatibleProvider{name: name, endpoint: endpoint, apiKey: pc.ResolvedAPIKey, model: model}, nil
 }
 
 func (p *OpenAICompatibleProvider) Name() string             { return p.name }
@@ -76,7 +83,7 @@ func (p *OpenAICompatibleProvider) Generate(ctx context.Context, req GenerateReq
 	if err != nil {
 		return nil, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint.BaseURL+"/images/generations", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -84,5 +91,5 @@ func (p *OpenAICompatibleProvider) Generate(ctx context.Context, req GenerateReq
 	if p.apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
-	return doOpenAIImageRequest(openaiHTTPClient, request)
+	return doOpenAIImageRequest(p.endpoint.Client(openaiHTTPClient), request)
 }

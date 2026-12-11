@@ -8,7 +8,7 @@ import (
 // Apply only explicitly mentioned routes inside the transaction. In particular,
 // never round-trip the client's other route names through the current snapshot:
 // that would replace their saved authorities, widening stale or partial grants.
-func (s *store) changeProviderGrants(ctx context.Context, id string, changes map[string]string) error {
+func (s *store) changeProviderGrants(ctx context.Context, id string, changes map[string]string, values map[string]string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -18,20 +18,24 @@ func (s *store) changeProviderGrants(ctx context.Context, id string, changes map
 		return err
 	}
 	for route, authority := range changes {
-		if err := changeProviderGrant(ctx, tx, id, route, authority); err != nil {
+		if err := changeProviderGrant(ctx, tx, id, route, authority, values[route]); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func changeProviderGrant(ctx context.Context, tx *sql.Tx, id, route, authority string) error {
+func changeProviderGrant(ctx context.Context, tx *sql.Tx, id, route, authority, raw string) error {
 	var err error
 	if authority == "" {
 		_, err = tx.ExecContext(ctx, "DELETE FROM grants WHERE caller=? AND route=?", id, route)
 	} else {
-		_, err = tx.ExecContext(ctx, `INSERT INTO grants(caller,route,authority) VALUES(?,?,?)
-			ON CONFLICT(caller,route) DO UPDATE SET authority=excluded.authority WHERE grants.authority!=excluded.authority`, id, route, authority)
+		if raw == "" {
+			raw = "{}"
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO grants(caller,route,authority,client_values) VALUES(?,?,?,?)
+			ON CONFLICT(caller,route) DO UPDATE SET authority=excluded.authority,client_values=excluded.client_values
+			WHERE grants.authority!=excluded.authority OR grants.client_values!=excluded.client_values`, id, route, authority, raw)
 	}
 	if err != nil {
 		return err

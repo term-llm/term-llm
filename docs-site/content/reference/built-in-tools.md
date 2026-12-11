@@ -12,7 +12,7 @@ term-llm includes built-in tools for file operations and shell access. Enable th
 
 ```bash
 term-llm chat --tools read_file,shell,grep        # Enable specific tools
-term-llm exec --tools read_file,write_file,edit_file,shell,grep,glob,view_image
+term-llm exec --tools read_file,write_file,edit_file,shell,grep,glob,view_image "list files"
 ```
 
 ### Available Tools

@@ -87,7 +87,34 @@ func (s *Service) setPayloadDebugEnabled(enabled bool) error {
 	if s.payloadDebug != nil {
 		s.payloadDebug.setEnabled(enabled)
 	}
+	return s.rememberPayloadDebug(enabled)
+}
+
+// The admin toggle survives restarts through a marker in the private state
+// directory. A --debug-payload-dir capture is already on at startup.
+func (s *Service) payloadDebugMarker() string {
+	return filepath.Join(s.opts.StateDir, "debug-payloads.enabled")
+}
+
+func (s *Service) rememberPayloadDebug(enabled bool) error {
+	if !enabled {
+		if err := os.Remove(s.payloadDebugMarker()); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("forget debug capture setting: %w", err)
+		}
+		return nil
+	}
+	if err := os.WriteFile(s.payloadDebugMarker(), nil, 0o600); err != nil {
+		return fmt.Errorf("remember debug capture setting: %w", err)
+	}
 	return nil
+}
+
+// Best effort: an archive that can no longer be opened leaves capture off,
+// which the Debug tab reports; it must not keep the proxy from starting.
+func (s *Service) restorePayloadDebug() {
+	if _, err := os.Stat(s.payloadDebugMarker()); err == nil && s.payloadDebug == nil {
+		_ = s.setPayloadDebugEnabled(true)
+	}
 }
 
 func (d *payloadDebugger) setEnabled(enabled bool) {

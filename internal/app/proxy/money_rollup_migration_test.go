@@ -9,6 +9,8 @@ import (
 	"github.com/term-llm/term-llm/internal/sqliteutil"
 )
 
+const removeProxyV13 = `ALTER TABLE grants DROP COLUMN client_values; `
+
 const removeProxyV12 = `DROP TRIGGER money_rollup_insert; DROP TRIGGER money_rollup_update; DROP TRIGGER money_rollup_delete; DROP TABLE money_rollup; DROP TABLE money_rollup_dirty; `
 
 func TestProxyV12MoneyRollupMigration(t *testing.T) {
@@ -43,7 +45,7 @@ func TestProxyV12MoneyRollupMigration(t *testing.T) {
 	if err := st.initialize(); err != nil {
 		t.Fatal(err)
 	}
-	if snapshot() != before || proxyCount(t, st, "PRAGMA user_version") != 12 {
+	if snapshot() != before || proxyCount(t, st, "PRAGMA user_version") != schemaVersion {
 		t.Fatal("migration changed retained evidence or failed to advance marker")
 	}
 	if proxyCount(t, st, `SELECT count(*) FROM money_rollup_dirty WHERE slot IN (-1,0,23333)`) != 3 || proxyCount(t, st, `SELECT count(*) FROM money_rollup_dirty`) != 3 {

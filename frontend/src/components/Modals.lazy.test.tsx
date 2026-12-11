@@ -17,6 +17,9 @@ vi.mock('./WidgetsModal', () => {
 vi.mock('./RenameModal', () => {
   throw new Error('Chunk unavailable');
 });
+vi.mock('./FilePreviewModal', () => {
+  throw new Error('Chunk unavailable');
+});
 
 it('keeps a failed commit chunk dismissible through the commit store', async () => {
   const store = new AppStore(testConfig);
@@ -104,6 +107,25 @@ it('clears the rename target when a failed rename chunk is dismissed', async () 
     fireEvent.click(screen.getByRole('button', { name: 'Close Rename session' }));
     expect(store.modal.value).toBe('');
     expect(store.renameTarget.value).toBeNull();
+  } finally {
+    logged.mockRestore();
+    store.dispose();
+  }
+});
+
+it('clears the file preview target when a failed file preview chunk is dismissed', async () => {
+  const store = new AppStore(testConfig);
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    render(
+      <StoreContext.Provider value={store}>
+        <Modals />
+      </StoreContext.Provider>,
+    );
+    act(() => store.openFilePreview({ path: '/repo/main.go', line: 10 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close File preview' }));
+    expect(store.modal.value).toBe('');
+    expect(store.filePreviewTarget.value).toBeNull();
   } finally {
     logged.mockRestore();
     store.dispose();

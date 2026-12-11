@@ -51,7 +51,7 @@ func runServeWith(parentCtx context.Context, deps serveDeps, opts *Options, args
 	ctx, stop := signal.NotifyContextWithParent(parentCtx)
 	defer stop()
 
-	cfg, err := bootstrap.LoadConfigWithSetup()
+	cfg, err := loadServeConfig(ctx)
 	if err != nil {
 		return err
 	}

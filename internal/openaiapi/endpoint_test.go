@@ -31,7 +31,7 @@ func TestResolvePrecedence(t *testing.T) {
 			},
 			want: Endpoint{
 				BaseURL: "https://config.example/v1",
-				Headers: map[string]string{"openai-organization": "org-config", HeaderProject: "proj-env", "X-Proxy-Key": "secret"},
+				Headers: map[string]string{HeaderOrganization: "org-config", HeaderProject: "proj-env", "X-Proxy-Key": "secret"},
 			},
 		},
 		{

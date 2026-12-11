@@ -54,7 +54,7 @@ func invalidFunctionParametersError(err error) *responsesError {
 	var payload struct {
 		Error *responsesError `json:"error"`
 	}
-	if json.Unmarshal([]byte(statusErr.Body), &payload) != nil || payload.Error == nil {
+	if json.Unmarshal([]byte(statusErr.ProtocolBody()), &payload) != nil || payload.Error == nil {
 		return nil
 	}
 	if !isInvalidToolSchemaError(payload.Error) {

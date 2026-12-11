@@ -58,6 +58,10 @@ func (s Sender) destination() Sender {
 	return s
 }
 
+// WithContext restricts delivery to a derived context while preserving the
+// stream-owned lifetime guard. The supplied context should derive from Context.
+func (s Sender) WithContext(ctx context.Context) Sender { s = s.destination(); s.ctx = ctx; return s }
+
 // Context returns the context bounding sends.
 func (s Sender) Context() context.Context { return s.destination().ctx }
 

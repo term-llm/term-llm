@@ -325,6 +325,16 @@ func (s *serveServer) routeSessionCommit(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *serveServer) routeSessionResources(w http.ResponseWriter, r *http.Request, sessionID, requestedSessionID, suffix string) bool {
+	if suffix == "file" {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
+			return true
+		}
+		s.handleSessionFile(w, r, sessionID)
+		return true
+	}
+
 	if suffix == "file-changes" || suffix == "file-changes/diff" || suffix == "file-changes/content" {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")

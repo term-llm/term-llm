@@ -71,7 +71,7 @@ func fetchDelegatedGrokModels(ctx context.Context, endpoint, token string) ([]Mo
 	defer cancel()
 	// The proxy owns vendor OAuth and the account ID; a 401 is not a local
 	// refresh signal. Authorize with the same binding used to scope the cache.
-	return requestGrokModels(ctx, endpoint, token, "")
+	return requestGrokModels(ctx, endpoint, token, "", nil)
 }
 
 func splitDelegatedGrokModel(catalog []ModelInfo, model string) (string, string) {
@@ -113,7 +113,12 @@ func (p *GrokProvider) resolveGrokModel(ctx context.Context, requested string) (
 
 func (p *GrokProvider) clampOutputTokens(requested int, model string, catalog []ModelInfo) int {
 	if !p.creds.Delegated() {
-		return clampGrokOutputTokens(requested, model)
+		if p.baseURL == "" && len(p.configuredHeaders) == 0 {
+			return clampGrokOutputTokens(requested, model)
+		}
+		if scoped, err := p.directCatalogScope().load(); err == nil {
+			catalog = scoped.Models
+		}
 	}
 	for _, info := range catalog {
 		if info.ID == model && info.OutputLimit > 0 {

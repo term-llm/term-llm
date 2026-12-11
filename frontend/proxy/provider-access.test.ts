@@ -122,7 +122,7 @@ function snapshot(group: ProviderGroup, overrides: Partial<ProxyState> = {}): Pr
   return {
     defaults: null,
     providers: [],
-    auth: 'token',
+    auth: 'bearer',
     mode: 'ui',
     revision: 7,
     routes: group.routes,

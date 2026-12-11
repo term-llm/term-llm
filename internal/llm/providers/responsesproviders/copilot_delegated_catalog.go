@@ -59,11 +59,11 @@ func RefreshDelegatedCopilotModelsIfStale(ctx context.Context, baseURL string) e
 	}
 	ctx, cancel := context.WithTimeout(ctx, copilotCatalogRefreshTimeout)
 	defer cancel()
-	models, err := fetchCopilotModels(ctx, binding.Root+"/models", binding.Token)
+	catalog, err := fetchCopilotCatalog(ctx, binding.Root+"/models", binding.Token, nil)
 	if err != nil {
 		return err
 	}
-	return cache.WriteModelInfoCache(key, modelInfosToCache(models))
+	return cache.WriteModelInfoCache(key, copilotCatalogToCache(catalog))
 }
 
 func listDelegatedCopilotModels(ctx context.Context, baseURL string) ([]ModelInfo, error) {
@@ -71,11 +71,11 @@ func listDelegatedCopilotModels(ctx context.Context, baseURL string) ([]ModelInf
 	if err != nil {
 		return nil, err
 	}
-	models, err := fetchCopilotModels(ctx, binding.Root+"/models", binding.Token)
+	catalog, err := fetchCopilotCatalog(ctx, binding.Root+"/models", binding.Token, nil)
 	if err == nil {
-		_ = cache.WriteModelInfoCache(copilotDelegatedCatalogKey(binding), modelInfosToCache(models))
+		_ = cache.WriteModelInfoCache(copilotDelegatedCatalogKey(binding), copilotCatalogToCache(catalog))
 	}
-	return models, err
+	return copilotCatalogInfos(catalog), err
 }
 
 // DelegatedCopilotInputLimit keeps runtime context limits scoped to the same

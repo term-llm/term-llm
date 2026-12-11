@@ -145,19 +145,28 @@ func loadExtensionEntry(root *os.Root, id string) (Entry, map[string][]byte, boo
 		files, err = walkExtensionAssets(root, id)
 	}
 	if err == nil {
-		for _, entry := range []string{e.CSS, e.JS, e.Icons} {
-			if entry != "" && files[id+"/"+entry] == nil && err == nil {
-				err = fmt.Errorf("entry point %s is missing", entry)
-			}
-		}
-	}
-	if err == nil && e.Icons != "" {
-		e.IconSymbols, err = iconSymbols(files[id+"/"+e.Icons])
+		err = checkEntryPoints(&e, files, id+"/")
 	}
 	if err != nil {
 		e.Error = err.Error()
 	}
 	return e, files, true
+}
+
+// checkEntryPoints confirms each manifest entry point exists among files (keyed
+// by prefix plus the relative path) and reads the icon sprite's symbols.
+func checkEntryPoints(e *Entry, files map[string][]byte, prefix string) error {
+	for _, entry := range []string{e.CSS, e.JS, e.Icons} {
+		if entry != "" && files[prefix+entry] == nil {
+			return fmt.Errorf("entry point %s is missing", entry)
+		}
+	}
+	if e.Icons != "" {
+		var err error
+		e.IconSymbols, err = iconSymbols(files[prefix+e.Icons])
+		return err
+	}
+	return nil
 }
 
 // validateExtensionManifest reports the first manifest validation failure. A

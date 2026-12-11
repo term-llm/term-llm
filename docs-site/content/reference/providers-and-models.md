@@ -167,7 +167,7 @@ Use `term-llm config path` to locate configuration. Native OAuth uses [`credenti
 | `claude-bin` | `claude-bin` | none; install Claude Code (claude on PATH) | claude-bin (upstream listing) |
 | `grok-bin` | `grok-bin` | oauth; install the Grok Build CLI and log in | grok-bin (upstream listing) |
 | `cursor-bin` | `cursor-bin` | oauth; `CURSOR_API_KEY`; run cursor-agent login or set CURSOR_API_KEY | cursor-bin (upstream listing) |
-| `agy-bin` | `agy-bin` | oauth; install agy and complete its login | agy-bin (upstream listing) |
+| `agy-bin` | `agy-bin` | oauth; install agy; use term-llm agy-login or a shared-login proxy | agy-bin (upstream listing) |
 | `vibe-bin` | `vibe-bin` | oauth; install Mistral Vibe and sign in with vibe | vibe-bin (upstream listing) |
 | `ollama` | `ollama` | none; `OLLAMA_HOST`; set OLLAMA_HOST or add providers.ollama to config.yaml | ollama (upstream listing) |
 | `vllm` | `vllm` | none; add providers.vllm (base_url) to config.yaml | compatible (upstream listing) |
@@ -198,7 +198,7 @@ Use `term-llm config path` to locate configuration. Native OAuth uses [`credenti
 | `vllm` | Configured endpoint/model; optional `VLLM_API_KEY` | Whether a key is required depends on your server. |
 | `claude-bin` | Installed `claude` CLI and its login | Uses Claude Code's authentication; no separate term-llm API key required. |
 | `cursor-bin` | Installed `cursor-agent` CLI and its login, or `CURSOR_API_KEY` | Model availability comes from the companion CLI/account. |
-| `agy-bin` | Installed `agy` CLI (1.3.3 or newer) and its login | Uses Antigravity CLI credentials. |
+| `agy-bin` | ACP-capable `agy` CLI and its login, or a registered shared-login proxy | Personal profiles use agy’s own login; bound profiles use only the operator’s grant. |
 | `grok-bin` | Installed `grok` CLI; `GROK_AUTH_PATH` or `~/.grok/auth.json` | Grok Build CLI integration, separate from `grok` OAuth. |
 | `vibe-bin` | Installed Mistral Vibe CLI (`vibe-acp`) and its sign-in | Uses the Vibe subscription; term-llm does not read the Vibe credential and drops an inherited `MISTRAL_API_KEY`. |
 | `lmstudio` | Configured `openai_compatible` endpoint and loaded model | A custom provider name, not a separate built-in adapter. |
@@ -207,6 +207,136 @@ Use `term-llm config path` to locate configuration. Native OAuth uses [`credenti
 Custom names such as `lmstudio` use `openai_compatible` endpoints; unknown names require explicit configuration and may use `<PROVIDER_NAME>_API_KEY`. The table lists built-in adapters only.
 
 `debug` is a local test provider, not a hosted service. See the [compaction debugging example](/guides/debugging/#exercise-automatic-compaction-locally).
+
+### Antigravity (ACP)
+
+`agy-bin` always runs the unmodified `agy acp` harness. An ordinary personal
+profile needs no mode flag:
+
+```yaml
+providers:
+  personal-agy:
+    type: agy-bin
+    model: gemini-4-neon-high
+```
+
+The `safe` field is deprecated and accepted only on `agy-bin`. Omit it:
+`true` changes nothing; `false` warns once and still runs ACP. There is no
+legacy provider or local request-rewriting proxy to switch back to. Saved
+legacy conversations replay the transcript rather than resuming a legacy ID.
+
+**Personal profiles** are **designed to comply with the Antigravity terms;
+not confirmed by Google**. This claim does **not** cover the opt-in
+[shared-login proxy](#shared-login-proxy). Personal ACP has been tested with
+agy **1.5.25**; the harness must advertise the required ACP capabilities.
+
+**Operating contract:** agy owns inference, model requests, tool selection, its
+entire tool loop, native conversation history and compaction. term-llm is the
+ACP client/UI and an authenticated local MCP tool server. With a personal profile it neither intercepts
+traffic nor reads, copies, links or refreshes credentials. The custom agent keeps
+agy's harness (`excludeDefaultComponents: false`, `inheritCustomizations: false`,
+`tools: []`); there is no harness-stripping option. agy's resource/task tools and
+notices remain. System instructions use the supported `systemPrompt.append`
+extension, resent on every session open/resume/load.
+
+Personal inference uses **real HOME**, with process and ACP cwd both set to an isolated,
+term-llm-owned `neutral/` git root. The user's workspace appears only in an
+appended `<workspace>` block; workspace rules, agents, hooks and MCP configs are
+not loaded by agy. The fixed inference argv is:
+
+```text
+agy acp --agent term-llm --gemini-dir <session-dir> --app-data-dir ../../home/.gemini/antigravity-cli
+```
+
+**Ancestor isolation:** git must be installed. agy 1.5.25 walks cwd ancestors
+and can load a parent agent, rules or AGENTS.md even when cwd itself is empty.
+term-llm initializes neutral with `git init -q` and validates before every spawn
+that it is its own git toplevel and contains only `.git`. Contamination or a
+missing boundary is an error naming the path; there is no downgrade.
+
+There is no permission-bypass flag. ACP permission responses allow only
+the active turn's registered `mcp_term-llm_*` tools (plus `read_spill`); term-llm's own tool approvals remain authoritative.
+CLI wire audit (`TERM_LLM_CLI_WIRE_TRACE`) is refused for all agy profiles.
+`--debug` shows ACP lifecycle/bridge diagnostics, not decrypted model traffic
+or authentication data.
+
+**Personal login and storage:** availability means `agy` is on PATH;
+term-llm does not probe the keychain or token file. macOS uses agy's existing keychain login. When
+agy reports authentication required (including on file-token platforms), run:
+
+```bash
+term-llm agy-login                 # or: term-llm agy-login personal-agy
+# Optional, explicitly requested cleanup of old cached copies/links:
+term-llm agy-login --purge-legacy-copies
+```
+
+agy performs the interactive login itself. The private durable store is
+`$XDG_STATE_HOME/term-llm/agy-safe/` (default
+`~/.local/state/term-llm/agy-safe/`), not the cache:
+
+```text
+home/.gemini/antigravity-cli/  # agy-owned conversations/brain/login store
+sessions/<id>/config/         # term-llm agent + authenticated MCP endpoint
+sessions/<id>/spills/         # term-llm session-scoped large text
+neutral/.git/                # validated git boundary; no other neutral entries
+```
+
+Usage calls `agy usage --json`, with real HOME on macOS and the safe profile HOME
+on other platforms; no quota API is called by term-llm. Session deletion
+asks agy to run `conversations clean -y <ids>` with the profile HOME, then removes
+only term-llm's session config/spills. Native cleanup failures warn rather than
+blocking term-llm history deletion. Owner-less session/ephemeral directories are
+eligible for collection after 24 hours; an active owner is never destructively
+cleaned. Pre-existing legacy login copies are left alone unless you explicitly
+request cleanup.
+
+One user and one entitlement use this profile. Processes are lazy, capped at
+four main processes with LRU eviction of idle ones, plus one context-queued
+ephemeral process, and expire after ten idle
+minutes. Shutdown closes stdin before terminating the process tree after five
+seconds. Tool sets rebind by restarting and resuming; interrupted turns are not
+automatically retried. Branches fork natively when supported, otherwise replay.
+
+| Feature | ACP behavior |
+|---|---|
+| Large tool output | 9,000-byte text budget including a UTF-8-safe head/tail preview and marker; full output is available with session-scoped `read_spill(id, offset)`. Native tool-result images remain image content. |
+| Large user text / attachments | Text above about 150 KB is spilled; the prompt names `read_spill`. Tool-free ephemeral requests instead refuse oversized text (their MCP config is empty). agy still owns image processing. |
+| Mismatched history | Fresh replay; at most the latest 200 messages, with an explicit omission marker. |
+| agy's sanitization | Invisible Unicode and ESC may be stripped; not restored. |
+| Harness and notices | About 7 KB of extra harness text (usually cached), resource/task tools and notices are retained. |
+| Context meter | Unknown until the first ACP `usage_update`. |
+| Personal file-token login | One-time separate `term-llm agy-login`; term-llm never accesses the token. |
+
+#### Shared-login proxy
+
+An explicitly bound `agy-bin` profile runs the same harness, with a different
+credential owner. **The proxy holds and refreshes the real Google token.** The
+personal-profile compliance statement above does not apply to this setup.
+See [Antigravity proxy setup](/guides/credential-proxy/#run-personal-antigravity-through-the-proxy)
+for enrollment and the `proxy:` configuration.
+
+Each worker launch discovers its exact registered route and points the child's
+`HTTPS_PROXY` directly at the proxy's authenticated CONNECT endpoint. It trusts
+the system roots and the proxy's name-constrained CA; it does not inherit the
+user's proxy or TLS overrides. There is no local relay or request rewriting.
+A missing grant, invalid bootstrap, or unenrolled operator stops the launch;
+there is no fallback to your personal sign-in. `term-llm agy-login` refuses a
+bound profile. Enrollment is the operator's `term-llm proxy run agy -- acp --login`.
+
+The worker's private store is `term-llm/agy-proxy-v2/<binding-hash>/acp/`
+under `$XDG_CACHE_HOME` (or the OS cache directory), scoped by route and caller.
+Proxy-bound `agy-bin` workers are supported on Linux and macOS only (Windows fails
+closed with no direct fallback). Every agy start atomically replaces the proxy's
+placeholder in `home/.gemini/antigravity-cli/antigravity-oauth-token` and
+leaves it there on exit for concurrent workers. Inference, `agy usage --json`,
+`agy models`, and conversation cleanup use the same private HOME on Linux and
+macOS. Catalog listings are cached under a per-binding key (scoped by route and
+caller) so shell completion works without reading or overwriting the personal
+cache. History deletion checks registered roots; owner-less collection runs
+within each active root. On macOS the sandbox denies Keychain access and
+allows the system DNS resolver socket (`/private/var/run/mDNSResponder`),
+loopback (for MCP), and outbound connections to the proxy **port** on
+any host, not an IP restriction to one server.
 
 ### OAuth sign-in and sign-out
 
@@ -299,7 +429,7 @@ providers:
 
 term-llm appends paths such as `/v1/messages` and `/v1/models` to `base_url`. The field supports the same lazy `srv://` and `$()` endpoint resolution as `url`. Omit `base_url` to use `ANTHROPIC_BASE_URL` if set, otherwise Anthropic's standard API endpoint.
 
-Use `headers` to send extra HTTP headers with every Anthropic request, for example a workspace ID for an organization-scoped API key or a gateway token. `headers` is accepted only by `anthropic`, `bedrock`, and `openai` providers (see [OpenAI organization, project, and gateway](#openai-organization-project-and-gateway)); on Bedrock, `anthropic-beta` values are moved into the request body's `anthropic_beta` list (Bedrock does not read the header) and all other headers are covered by the SigV4 signature. Values support `${ENV}`, `$()`, `op://`, and `file://` resolution; entries that resolve to an empty value are not sent. Header names are case-insensitive, and `term-llm config show` redacts values whose names contain `key`, `token`, `secret`, `password`, `credential`, or `auth`.
+Use `headers` to send extra HTTP headers with Anthropic requests, for example a workspace ID or gateway token. On Bedrock, `anthropic-beta` is moved into the request body's `anthropic_beta` list and the remaining extras are applied before SigV4 signing.
 
 ```yaml
 providers:
@@ -308,6 +438,14 @@ providers:
       anthropic-workspace-id: wrkspc_...
       x-gateway-token: $(op-cache read "op://Private/Gateway/token")
 ```
+
+## Gateway headers
+
+Set `providers.<name>.headers` on a provider whose HTTP transport term-llm owns. The headers apply to supported operations on that endpoint, including chat and live model discovery. Companion CLI providers own their transport and do not accept this setting. If a compatible provider is configured with an exact chat `url`, supply `base_url` separately to enable model discovery; term-llm does not infer a catalog endpoint from the chat URL.
+
+Header names are case-insensitive. Values can reference `${ENV}`, `$()`, `op://`, and `file://`; blank values are not sent. `term-llm config show` redacts configured header values. The adapter owns authentication, request encoding, and protocol headers; use `api_key` instead of setting `Authorization` directly.
+
+Features such as images, embeddings, and transcription can use their own `headers` map (for example `image.openai.headers`). When a feature shares the provider's API root, its entries override the provider entries; an explicit empty entry suppresses an inherited header. To use a different feature root, configure its gateway headers on the feature itself. This includes existing OpenAI image or embedding setups that used to get provider headers at an overridden root. The headers don't follow cross-endpoint redirects or get passed to third-party metadata services, OAuth exchanges, or result download hosts. For delegated connections, set upstream headers on the credential proxy with `set_headers`, not in the caller's provider config. If Copilot selects an unfamiliar API root during token exchange, it requires an explicit `providers.<name>.base_url` before sending configured extras there.
 
 ## OpenAI organization, project, and gateway
 
@@ -330,7 +468,7 @@ Each setting falls back to the standard OpenAI SDK environment variables when it
 | `headers.OpenAI-Organization` | `OPENAI_ORG_ID` |
 | `headers.OpenAI-Project` | `OPENAI_PROJECT_ID` |
 
-term-llm appends `/responses`, `/models`, and similar paths to `base_url`. The endpoint and headers apply to Responses requests over HTTP/SSE and WebSockets, and to model listing. They also apply to the other OpenAI API-key features: embeddings (`embed.provider: openai`), images (`image.provider: openai`), and transcription (`transcription.provider: openai`). Those features read `providers.openai` when it is the native OpenAI provider, even if their API key comes from `embed.openai.api_key` or `image.openai.api_key`. Configured `Authorization`, `Content-Type`, and `Accept` headers are ignored, so the API key always authenticates and request bodies keep their generated content type. The ChatGPT OAuth providers never use these settings.
+term-llm appends `/responses`, `/models`, and similar paths to `base_url`. The endpoint and headers apply to Responses requests over HTTP/SSE and WebSockets, and to model listing. They also apply to the other OpenAI API-key features: embeddings (`embed.provider: openai`), images (`image.provider: openai`), and transcription (`transcription.provider: openai`). Those features use `providers.openai` when it is the native OpenAI provider and they share its API root, even if their API key comes from `embed.openai.api_key` or `image.openai.api_key`. A different root uses feature-local headers. Configured `Authorization`, `Content-Type`, and `Accept` headers are ignored, so the API key always authenticates and request bodies keep their generated content type. The ChatGPT OAuth providers never use these settings.
 
 Live voice and classify keep their own endpoint settings, so set their headers in `live.openai.headers` ([Live voice](/guides/live-voice/)) and `classify.providers.<name>.headers` ([Classify](/guides/classify/)). Both fall back to `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`, but not to `OPENAI_BASE_URL`.
 
@@ -557,6 +695,19 @@ providers:
 ```
 
 Without an explicit `base_url`, the adapter checks `OLLAMA_HOST`, then uses `http://127.0.0.1:11434`. A host without a URL scheme is interpreted as HTTP. Do **not** append `/v1` to a native Ollama base URL. For an intentionally OpenAI-compatible Ollama connection, use a separate profile such as `ollama_compat` with `type: openai_compatible` and `base_url: http://127.0.0.1:11434/v1`.
+
+For a native Ollama gateway, keep `type: ollama` and configure the gateway on the provider:
+
+```yaml
+providers:
+  ollama:
+    base_url: https://gateway.example.com/ollama
+    api_key: ${OLLAMA_GATEWAY_KEY} # optional bearer authentication
+    headers:
+      X-Gateway-Tenant: ${OLLAMA_GATEWAY_TENANT}
+```
+
+This is used for native chat and model metadata. Ollama embeddings still default to the local server, even when chat uses a remote gateway. To share a remote connection, set `embed.ollama.base_url` to that same root; use `embed.ollama.api_key` and `embed.ollama.headers` for feature-specific settings.
 
 | Ollama field | Purpose |
 |---|---|

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 const fakeCLIModeEnv = "TERM_LLM_TEST_FAKE_CLI"
@@ -48,10 +47,6 @@ func runFakeCLIMode(mode string, args []string) int {
 		return runFakeClaudeStartupSteering()
 	case "claude_native_interrupt":
 		return runFakeClaudeNativeInterrupt()
-	case "oversized_stdout_agy":
-		writeRepeatedBytes(os.Stdout, 'x', 17825792)
-		time.Sleep(30 * time.Second)
-		return 0
 	case "oversized_stdout_claude":
 		r := bufio.NewReader(os.Stdin)
 		_, _ = r.ReadString('\n')

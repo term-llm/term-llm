@@ -90,15 +90,6 @@ func delegatedModelIDs(models []core.ModelInfo, fallback string) []string {
 	return ids
 }
 
-func usesScopedClaudeModelCatalog(cfg *config.Config, provider string) bool {
-	if cfg == nil {
-		return false
-	}
-	pc := cfg.Providers[provider]
-	return config.InferProviderType(provider, pc.Type) == config.ProviderTypeClaudeBin &&
-		(delegatedModelRoute(pc) != "" || clibin.ClaudeBinProxyRoot(pc.Env) != "")
-}
-
 // UsesDelegatedModelCatalog reports whether discovery is scoped to a proxy route.
 func UsesDelegatedModelCatalog(cfg *config.Config, provider string) bool {
 	if cfg == nil {

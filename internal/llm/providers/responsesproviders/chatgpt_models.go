@@ -31,6 +31,8 @@ const (
 	// https://github.com/openai/codex/releases/latest
 	// Older client versions receive an older catalog even with a forced refresh.
 	chatGPTModelsClientVersion = "0.167.0"
+	// ChatGPTModelsClientVersion lets the credential proxy request the same catalog.
+	ChatGPTModelsClientVersion = chatGPTModelsClientVersion
 	chatGPTModelsCacheFile     = "chatgpt_models_cache_v2.json"
 	chatGPTModelsCacheTTL      = 5 * time.Minute
 	chatGPTModelsTimeout       = 5 * time.Second
@@ -210,8 +212,8 @@ func (p *ChatGPTProvider) refreshChatGPTModelFacts(ctx context.Context) ([]Model
 	if len(models) == 0 {
 		return nil, fmt.Errorf("ChatGPT models request returned no models")
 	}
-	if p.baseURL == "" {
-		_ = saveChatGPTModelsCache(chatGPTModelsCache{
+	if _, bound := proxyclient.Lookup(p.baseURL); !bound && !p.creds.Delegated() {
+		_ = saveChatGPTModelsCacheFile(p.directCatalogFile(), chatGPTModelsCache{
 			AccountID:     p.creds.AccountID,
 			FetchedAt:     time.Now(),
 			ETag:          etag,
@@ -223,15 +225,11 @@ func (p *ChatGPTProvider) refreshChatGPTModelFacts(ctx context.Context) ([]Model
 }
 
 func (p *ChatGPTProvider) chatGPTModelFacts(ctx context.Context) ([]ModelInfo, bool, error) {
-	if p.baseURL != "" {
-		refresh := p.refreshChatGPTModelFacts
-		if p.creds.Delegated() {
-			refresh = func(ctx context.Context) ([]ModelInfo, error) { return p.proxyChatGPTModelFacts(ctx, false) }
-		}
-		models, err := refresh(ctx)
+	if p.delegated() {
+		models, err := p.proxyChatGPTModelFacts(ctx, false)
 		return models, err == nil, err
 	}
-	if cache, err := loadChatGPTModelsCacheForAccount(chatGPTModelsClientVersion, p.creds.AccountID); err == nil && time.Since(cache.FetchedAt) <= chatGPTModelsCacheTTL {
+	if cache, err := p.loadDirectCatalog(); err == nil && time.Since(cache.FetchedAt) <= chatGPTModelsCacheTTL {
 		return cache.Models, true, nil
 	}
 
@@ -239,8 +237,11 @@ func (p *ChatGPTProvider) chatGPTModelFacts(ctx context.Context) ([]ModelInfo, b
 	if err == nil {
 		return models, true, nil
 	}
-	if cache, cacheErr := loadChatGPTModelsCacheForAccount(chatGPTModelsClientVersion, p.creds.AccountID); cacheErr == nil && len(cache.Models) > 0 {
+	if cache, cacheErr := p.loadDirectCatalog(); cacheErr == nil && len(cache.Models) > 0 {
 		return cache.Models, false, nil
+	}
+	if p.directCatalogFile() != chatGPTModelsCacheFile {
+		return nil, false, err
 	}
 	return staticChatGPTModelInfos(), false, nil
 }
@@ -284,7 +285,7 @@ func (p *ChatGPTProvider) fetchChatGPTModels(ctx context.Context) ([]ModelInfo, 
 	if client == nil {
 		client = http.DefaultClient
 	}
-	resp, err := proxyclient.Do(client, req)
+	resp, err := proxyclient.Do(directEndpointClient(client, req.URL.String(), true, p.configuredHeaders), req)
 	if err != nil {
 		return nil, "", err
 	}
@@ -485,12 +486,14 @@ func firstNonZero(values ...int) int {
 	return 0
 }
 
-func chatGPTModelsCachePath() (string, error) {
+func chatGPTModelsCachePath() (string, error) { return chatGPTModelCachePath(chatGPTModelsCacheFile) }
+
+func chatGPTModelCachePath(file string) (string, error) {
 	dataDir, err := appdata.GetDataDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dataDir, chatGPTModelsCacheFile), nil
+	return filepath.Join(dataDir, file), nil
 }
 
 func loadChatGPTModelsCache(expectedVersion string) (chatGPTModelsCache, error) {
@@ -498,7 +501,11 @@ func loadChatGPTModelsCache(expectedVersion string) (chatGPTModelsCache, error) 
 }
 
 func loadChatGPTModelsCacheForAccount(expectedVersion, expectedAccountID string) (chatGPTModelsCache, error) {
-	path, err := chatGPTModelsCachePath()
+	return loadChatGPTModelsCacheFile(chatGPTModelsCacheFile, expectedVersion, expectedAccountID)
+}
+
+func loadChatGPTModelsCacheFile(file, expectedVersion, expectedAccountID string) (chatGPTModelsCache, error) {
+	path, err := chatGPTModelCachePath(file)
 	if err != nil {
 		return chatGPTModelsCache{}, err
 	}
@@ -527,7 +534,11 @@ func loadChatGPTModelsCacheForAccount(expectedVersion, expectedAccountID string)
 }
 
 func saveChatGPTModelsCache(cache chatGPTModelsCache) error {
-	path, err := chatGPTModelsCachePath()
+	return saveChatGPTModelsCacheFile(chatGPTModelsCacheFile, cache)
+}
+
+func saveChatGPTModelsCacheFile(file string, cache chatGPTModelsCache) error {
+	path, err := chatGPTModelCachePath(file)
 	if err != nil {
 		return err
 	}

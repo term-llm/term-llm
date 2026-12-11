@@ -1,9 +1,11 @@
 package proxy
 
 import (
+	"database/sql"
 	"net/http"
 	"strings"
 
+	"github.com/term-llm/term-llm/internal/app/proxy/grantscope"
 	"github.com/term-llm/term-llm/internal/proxyprofile"
 )
 
@@ -20,10 +22,23 @@ func distinctCallerSecret(token string) string {
 }
 
 func (s *store) authorize(token string, r activeRoute) (Caller, error) {
+	caller, _, err := s.authorizeRoute(token, r)
+	return caller, err
+}
+
+func (s *store) authorizeRoute(token string, r activeRoute) (Caller, grantscope.Values, error) {
 	hash, tag := callerTokenHash(token)
 	caller := Caller{Tag: tag}
-	err := s.authorizeStmt.QueryRow(hash, r.Name, r.authority).Scan(&caller.ID, &caller.Name)
-	return caller, err
+	var raw string
+	err := s.authorizeStmt.QueryRow(hash, r.Name, r.authority).Scan(&caller.ID, &caller.Name, &raw)
+	if err != nil || !r.relay {
+		return caller, nil, err
+	}
+	values, ok := grantscope.DecodeValues(r.ClientValues, raw)
+	if !ok {
+		return caller, nil, sql.ErrNoRows
+	}
+	return caller, values, nil
 }
 
 func (s *store) callerForToken(token string) (Caller, error) {

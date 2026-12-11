@@ -161,14 +161,15 @@ func debugRawHTTPErrorResponse(enabled bool, label string, resp *http.Response, 
 		return
 	}
 	var debugInfo strings.Builder
-	fmt.Fprintf(&debugInfo, "Status: %d %s\n", resp.StatusCode, resp.Status)
+	fmt.Fprintf(&debugInfo, "Status: %d %s\n", resp.StatusCode, providerhttp.DiagnosticText(resp, resp.Status))
 	debugInfo.WriteString("Headers:\n")
-	for key, values := range resp.Header {
+	for key, values := range providerhttp.DiagnosticHeaders(resp) {
 		for _, value := range values {
 			fmt.Fprintf(&debugInfo, "  %s: %s\n", key, value)
 		}
 	}
 	debugInfo.WriteString("Body:\n")
+	body = []byte(providerhttp.DiagnosticText(resp, string(body)))
 	var prettyBody bytes.Buffer
 	if json.Indent(&prettyBody, body, "", "  ") == nil {
 		debugInfo.WriteString(prettyBody.String())

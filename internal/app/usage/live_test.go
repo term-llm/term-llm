@@ -19,27 +19,24 @@ import (
 )
 
 func TestLiveReportAgyBin(t *testing.T) {
-	stubAgyUsageConfig(t, &config.Config{})
-	agyUsageLookPath = func(string) (string, error) { return "/bin/agy", nil }
-	agyUsageCommand = func(context.Context, string) ([]byte, error) { return []byte(agyUsageFixture), nil }
+	legacy := false
+	stubUsageConfig(t, &config.Config{Providers: map[string]config.ProviderConfig{"agy-bin": {Safe: &legacy}}})
+	stubOfficialUsage(t)
 
 	report, err := LiveReport(context.Background(), "agy-bin")
 	if err != nil {
 		t.Fatalf("LiveReport: %v", err)
 	}
-	if report.Provider != "antigravity" || report.Source != "Live from agy" || len(report.Limits) != 2 || report.Limits[0].Name != "Gemini Models" {
+	if report.Provider != "antigravity" || report.Source != "Live from agy (safe)" || len(report.Limits) != 2 || report.Limits[0].Name != "Gemini Models" {
 		t.Fatalf("report = %+v", report)
 	}
 }
 
 func TestLiveReportAgyBinInvalidBindingNoFallback(t *testing.T) {
-	stubAgyUsageConfig(t, &config.Config{Providers: map[string]config.ProviderConfig{
+	stubUsageConfig(t, &config.Config{Providers: map[string]config.ProviderConfig{
 		"agy-bin": {ProxyBinding: "https://unregistered.example.test/agy"},
 	}})
-	agyUsageLookPath = func(string) (string, error) {
-		t.Fatal("invalid binding must not look up agy")
-		return "", nil
-	}
+
 	if _, err := LiveReport(context.Background(), "agy-bin"); err == nil || !strings.Contains(err.Error(), "no direct fallback") {
 		t.Fatalf("error = %v", err)
 	}
@@ -165,9 +162,9 @@ func TestLiveReportRejectsUnsupportedProvider(t *testing.T) {
 }
 
 func TestLiveReportCanonicalizesProviderName(t *testing.T) {
-	stubAgyUsageConfig(t, &config.Config{})
-	agyUsageLookPath = func(string) (string, error) { return "/bin/agy", nil }
-	agyUsageCommand = func(context.Context, string) ([]byte, error) { return []byte(agyUsageFixture), nil }
+	legacy := false
+	stubUsageConfig(t, &config.Config{Providers: map[string]config.ProviderConfig{"agy-bin": {Safe: &legacy}}})
+	stubOfficialUsage(t)
 
 	report, err := LiveReport(context.Background(), "  AGY-BIN \t")
 	if err != nil {
@@ -247,19 +244,13 @@ func TestLiveReportWithConfigSupportsCustomAliases(t *testing.T) {
 			cfg := &config.Config{Providers: map[string]config.ProviderConfig{
 				"work": {Type: providerType, Env: map[string]string{"HOME": t.TempDir()}},
 			}}
-			if _, err := LiveReportWithConfig(context.Background(), cfg, "work"); err == nil || !strings.Contains(err.Error(), "per-provider CLI environment") {
+			if _, err := LiveReportWithConfig(context.Background(), cfg, "work"); err == nil || !(strings.Contains(err.Error(), "per-provider CLI environment") || providerType == config.ProviderTypeAgyBin && strings.Contains(err.Error(), "refuses environment override HOME")) {
 				t.Fatalf("error = %v", err)
 			}
 		})
 	}
 
 	t.Run("agy-bin alias enforces proxy binding fail closed", func(t *testing.T) {
-		oldLook := agyUsageLookPath
-		t.Cleanup(func() { agyUsageLookPath = oldLook })
-		agyUsageLookPath = func(string) (string, error) {
-			t.Fatal("invalid alias binding must not look up agy")
-			return "", nil
-		}
 		cfg := &config.Config{Providers: map[string]config.ProviderConfig{
 			"work-agy": {Type: config.ProviderTypeAgyBin, ProxyBinding: "https://unregistered.example.test/work-agy"},
 		}}

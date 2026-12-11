@@ -317,6 +317,30 @@ func TestAgent_Validate(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "output tool schema must declare a supported draft",
+			agent: Agent{
+				Name: "test",
+				OutputTool: OutputToolConfig{
+					Name:   "submit_result",
+					Schema: map[string]interface{}{"$schema": "http://json-schema.org/draft-04/schema#", "type": "object"},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "output tool schema patterns must compile locally",
+			agent: Agent{
+				Name: "test",
+				OutputTool: OutputToolConfig{
+					Name: "submit_result",
+					Schema: map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+						"id": map[string]interface{}{"type": "string", "pattern": "^(?!tmp).*$"},
+					}},
+				},
+			},
+			wantErr: true,
+		},
+		{
 			name: "output tool schema requires name",
 			agent: Agent{
 				Name: "test",

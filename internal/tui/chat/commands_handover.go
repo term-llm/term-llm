@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/term-llm/term-llm/internal/sessiondelete"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -598,7 +599,7 @@ func (m *Model) executeHandover() (tea.Model, tea.Cmd) {
 		reconcileTUIProjectInBackground(m.store, *assignedProject)
 	}
 	cleanupNewSession := func() {
-		_ = m.store.Delete(context.Background(), newSess.ID)
+		_ = sessiondelete.Delete(context.Background(), m.store, newSess.ID)
 	}
 
 	// Carry the source conversation's immutable time anchor through reconstructed

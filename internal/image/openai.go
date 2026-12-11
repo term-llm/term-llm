@@ -101,7 +101,6 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req GenerateRequest) (*Im
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	p.endpoint.Apply(httpReq.Header)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 
@@ -159,7 +158,6 @@ func (p *OpenAIProvider) Edit(ctx context.Context, req EditRequest) (*ImageResul
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	p.endpoint.Apply(httpReq.Header)
 	httpReq.Header.Set("Content-Type", writer.FormDataContentType())
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 
@@ -167,7 +165,8 @@ func (p *OpenAIProvider) Edit(ctx context.Context, req EditRequest) (*ImageResul
 }
 
 func (p *OpenAIProvider) doRequest(httpReq *http.Request) (*ImageResult, error) {
-	return doOpenAIImageRequest(openaiHTTPClient, httpReq)
+	root := strings.TrimSuffix(p.endpoint.URL(""), "/")
+	return doOpenAIImageRequest(providerhttp.WithHeaders(openaiHTTPClient, root, false, p.endpoint.Headers), httpReq)
 }
 
 func doOpenAIImageRequest(client *http.Client, httpReq *http.Request) (*ImageResult, error) {

@@ -20,13 +20,14 @@ var (
 )
 
 type geminiDiagnostics struct {
-	enabled bool
-	raw     bool
-	started time.Time
-	last    time.Time
-	logf    func(string, ...any)
-	liveID  string
-	apiKey  string // excluded even if an upstream error echoes it without a label
+	enabled       bool
+	raw           bool
+	started       time.Time
+	last          time.Time
+	logf          func(string, ...any)
+	liveID        string
+	apiKey        string // excluded even if an upstream error echoes it without a label
+	redactHeaders func(string) string
 
 	mu                    sync.Mutex
 	incoming              int
@@ -69,6 +70,9 @@ func (d *geminiDiagnostics) metadata(format string, args ...any) {
 		for _, secret := range []string{d.apiKey, url.QueryEscape(d.apiKey), url.PathEscape(d.apiKey)} {
 			line = strings.ReplaceAll(line, secret, "[REDACTED]")
 		}
+	}
+	if d.redactHeaders != nil {
+		line = d.redactHeaders(line)
 	}
 	d.logf("%s", line)
 }

@@ -20,7 +20,7 @@ function state(secrets: string[] = []): ProxyState {
   return {
     defaults: null,
     providers: [],
-    auth: 'token',
+    auth: 'bearer',
     mode: 'ui',
     revision: 1,
     routes: [base],

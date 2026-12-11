@@ -56,7 +56,7 @@ type ModelCatalog struct {
 }
 
 func (s *Search) ModelOptions(host Host, provider string, live bool, now time.Time) ([]mentions.ModelOption, bool) {
-	catalog := host.ResolveMentionCatalog(provider, now)
+	catalog := host.ResolveMentionCatalog(provider, live, now)
 	if catalog.Refresh == nil {
 		return catalog.Options, false
 	}

@@ -658,6 +658,96 @@ func TestLaneReplaysRatherThanBranchingAwayFromPriorSideHistory(t *testing.T) {
 	}
 }
 
+type byteBudgetedProvider struct {
+	*mockprovider.MockProvider
+	budget int
+}
+
+func (p *byteBudgetedProvider) HelperPromptByteBudget() int { return p.budget }
+
+func TestLanePrepareReplayAnchorSkipsForkAndRespectsProviderByteBudget(t *testing.T) {
+	live := newForkableProvider("live")
+	replay := &byteBudgetedProvider{
+		MockProvider: mockprovider.NewMockProvider("replay").AddTextResponse("replayed"),
+		budget:       8_000,
+	}
+	lane := &Lane{}
+
+	req := laneTurnRequest(live, replay, "question")
+	req.PrepareReplayAnchor = func(msgs []core.Message) []core.Message {
+		return append([]core.Message{{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: "REPLAY_ONLY_CWD"}}}}, msgs...)
+	}
+
+	// Fork path must NOT invoke PrepareReplayAnchor so boundary offsets stay aligned.
+	forkTurn, err := lane.PrepareTurn(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forkTurn.Mode() != TurnFork {
+		t.Fatalf("mode = %v, want fork", forkTurn.Mode())
+	}
+	if strings.Contains(messageText(forkTurn.Request().Messages), "REPLAY_ONLY_CWD") {
+		t.Fatal("PrepareReplayAnchor mutated TurnFork messages")
+	}
+	forkTurn.Abandon()
+
+	// Replay path MUST invoke PrepareReplayAnchor and enforce HelperPromptByteBudget.
+	req.AllowFork = false
+	req.Anchor.Messages = append(req.Anchor.Messages,
+		core.UserText("huge turn"),
+		core.AssistantText(strings.Repeat("x", 30_000)),
+	)
+	replayTurn, err := lane.PrepareTurn(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayTurn.Mode() != TurnReplay {
+		t.Fatalf("mode = %v, want replay", replayTurn.Mode())
+	}
+	if !strings.Contains(messageText(replayTurn.Request().Messages), "REPLAY_ONLY_CWD") {
+		t.Fatal("replay path did not apply PrepareReplayAnchor")
+	}
+	if bytes := estimateFlattenedPromptBytes(replayTurn.Request().Messages); bytes > replay.budget {
+		t.Fatalf("replay flattened bytes = %d, exceeds provider byte budget %d", bytes, replay.budget)
+	}
+	replayTurn.Abandon()
+}
+
+func TestLaneFallsBackToReplayOnHelperForkUnavailable(t *testing.T) {
+	live := newForkableProvider("live")
+	live.branchErr = core.ErrHelperForkUnavailable
+	replay := mockprovider.NewMockProvider("replay").AddTextResponse("fallback replay answer")
+	lane := &Lane{}
+
+	req := laneTurnRequest(live, replay, "does fallback work?")
+	req.PrepareReplayAnchor = func(msgs []core.Message) []core.Message {
+		return append([]core.Message{{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: "FALLBACK_CWD"}}}}, msgs...)
+	}
+	turn, err := lane.PrepareTurn(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turn.Mode() != TurnFork {
+		t.Fatalf("initial mode = %v, want fork", turn.Mode())
+	}
+	res, err := turn.Run(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("expected replay fallback to succeed, got %v", err)
+	}
+	if res.Response != "fallback replay answer" {
+		t.Fatalf("response = %q, want fallback replay answer", res.Response)
+	}
+	if turn.Mode() != TurnReplay {
+		t.Fatalf("final mode = %v, want replay", turn.Mode())
+	}
+	if live.branch.cleanupCalls != 1 {
+		t.Fatalf("failed fork branch cleanup calls = %d, want 1", live.branch.cleanupCalls)
+	}
+	if reqs := replay.RecordedRequests(); len(reqs) != 1 || !strings.Contains(messageText(reqs[0].Messages), "FALLBACK_CWD") {
+		t.Fatalf("replay fallback missing PrepareReplayAnchor context: %#v", reqs)
+	}
+}
+
 // Promotion writes the lane's own conversation into a child session created at
 // its anchor. Including the main transcript it branched from would duplicate
 // what the child already inherits.

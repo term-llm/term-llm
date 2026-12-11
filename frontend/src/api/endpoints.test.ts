@@ -480,6 +480,8 @@ describe('file change endpoints', () => {
     const get = vi.fn(async () => ({}));
     const routes = endpoints({ get } as unknown as APIClient);
 
+    const controller = new AbortController();
+    await routes.sessionFile('session/one', '/work/Plan File.md', controller.signal);
     await routes.fileChanges('session/one', 'uncommitted');
     await routes.fileDiff('session/one', '/work/Plan File.md', 'uncommitted', 12, 42);
     await routes.diffComments('session/one');
@@ -487,18 +489,24 @@ describe('file change endpoints', () => {
     const controls = { auth: 'session', versionCheck: false };
     expect(get).toHaveBeenNthCalledWith(
       1,
+      '/v1/sessions/session%2Fone/file?path=%2Fwork%2FPlan%20File.md',
+      controller.signal,
+      controls,
+    );
+    expect(get).toHaveBeenNthCalledWith(
+      2,
       '/v1/sessions/session%2Fone/file-changes?scope=uncommitted',
       undefined,
       controls,
     );
     expect(get).toHaveBeenNthCalledWith(
-      2,
+      3,
       '/v1/sessions/session%2Fone/file-changes/diff?path=%2Fwork%2FPlan%20File.md&scope=uncommitted&context=12&snapshot_seq=42',
       undefined,
       controls,
     );
     expect(get).toHaveBeenNthCalledWith(
-      3,
+      4,
       '/v1/sessions/session%2Fone/diff-comments',
       undefined,
       controls,

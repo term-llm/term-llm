@@ -52,7 +52,7 @@ const sharedAccount: ProxyAccount = {
 function snapshot(overrides: Partial<ProxyState> = {}): ProxyState {
   return {
     defaults: null,
-    auth: 'token',
+    auth: 'bearer',
     mode: 'ui',
     revision: 7,
     routes: [route('chatgpt'), route('chatgpt-backend'), route('venice')],

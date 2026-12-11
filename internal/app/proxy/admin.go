@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/proxy/adminauth"
 	"github.com/term-llm/term-llm/internal/serveui"
 	"gopkg.in/yaml.v3"
 )
@@ -79,7 +80,12 @@ func (s *Service) admin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "Cross-origin administration is not allowed")
 		return
 	}
-	if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Origin") != origin {
+	mutation := r.Method != "GET" && r.Method != "HEAD"
+	// A non-browser caller presenting the operator header defers its Origin
+	// check until the header is authenticated (and throttled) below.
+	apiPath, isAPI := strings.CutPrefix(r.URL.Path, "/_proxy/api/")
+	originless := mutation && isAPI && adminauth.NonBrowserCandidate(apiPath, r.Header) && adminauth.Bearer(r.Header, s.adminHash, adminKeyPrefix) != adminauth.Absent
+	if mutation && !originless && r.Header.Get("Origin") != origin {
 		fail(w, 403, "A matching Origin is required")
 		return
 	}
@@ -138,12 +144,28 @@ func (s *Service) admin(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, ok := s.getSession(r)
 	if !ok {
+		var handled bool
+		if sess, ok, handled = s.bearerSession(w, r, true); handled {
+			return
+		}
+	}
+	if !ok {
 		fail(w, 401, "Sign in to administer this proxy")
 		return
 	}
-	if r.Method != "GET" && r.Method != "HEAD" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(sess.csrf)) != 1 {
-		fail(w, 403, "Session changed; refresh and try again")
+	if originless && !sess.bearer {
+		fail(w, 403, "A matching Origin is required")
 		return
+	}
+	if mutation {
+		allowed := subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(sess.csrf)) == 1
+		if sess.bearer {
+			allowed = adminauth.MutationAllowed(r.Header, sess.csrf)
+		}
+		if !allowed {
+			fail(w, 403, "Session changed; refresh and try again")
+			return
+		}
 	}
 	s.adminAPI(w, r, path, sess)
 }
@@ -182,32 +204,16 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	// A strong, valid admin credential is never locked out by a bad-attempt
 	// bucket shared by clients behind a reverse proxy. Hash/compare is bounded
 	// and constant-time; throttling limits only invalid guesses and map growth.
-	valid := subtle.ConstantTimeCompare([]byte(hashToken(in.Token)), []byte(s.adminHash)) == 1
-	s.authMu.Lock()
-	for key, a := range s.attempts {
-		if now.Sub(a.since) > time.Minute {
-			delete(s.attempts, key)
-		}
-	}
-	if !valid {
-		a := s.attempts[peer]
-		if a.count >= 8 || (a.count == 0 && len(s.attempts) >= 1024) {
-			s.authMu.Unlock()
+	if subtle.ConstantTimeCompare([]byte(hashToken(in.Token)), []byte(s.adminHash)) != 1 {
+		if s.badSecrets.Fail(peer, now) {
 			w.Header().Set("Retry-After", "60")
 			fail(w, 429, "Too many invalid sign-in attempts; wait one minute")
-			return
+		} else {
+			fail(w, 401, "Admin credential not recognized")
 		}
-		if a.count == 0 {
-			a.since = now
-		}
-		a.count++
-		s.attempts[peer] = a
-		s.authMu.Unlock()
-		fail(w, 401, "Admin credential not recognized")
 		return
 	}
-	delete(s.attempts, peer)
-	s.authMu.Unlock()
+	s.badSecrets.Clear(peer)
 	token := randomToken("admin_")
 	sess := session{csrf: randomToken("csrf_"), expires: now.Add(8 * time.Hour)}
 	s.authMu.Lock()
@@ -230,11 +236,11 @@ func (s *Service) adminAPI(w http.ResponseWriter, r *http.Request, path string, 
 	if s.payloadDebugAPI(w, r, path) {
 		return
 	}
-	if s.moneyAPI(w, r, path) || s.nativeUsageAPI(w, r, path) {
+	if s.moneyAPI(w, r, path) || s.nativeUsageAPI(w, r, path) || s.relayPreviewAPI(w, r, path) {
 		return
 	}
 	switch {
-	case (path == "chatgpt/setup" || path == "grok/setup") && (r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodDelete):
+	case (path == "chatgpt/setup" || path == "grok/setup" || path == "copilot/setup") && (r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodDelete):
 		s.deviceSetupAPI(w, r, sess, strings.TrimSuffix(path, "/setup"))
 	case path == "claude/setup" && (r.Method == http.MethodPost || r.Method == http.MethodDelete):
 		s.nativeSetupAPI(w, r, claudeSetup)
@@ -254,6 +260,8 @@ func (s *Service) adminAPI(w http.ResponseWriter, r *http.Request, path string, 
 		s.state(w, sess)
 	case path == "providers" && r.Method == http.MethodPost:
 		s.createProvider(w, r)
+	case strings.HasPrefix(path, "providers/") && strings.HasSuffix(path, "/test") && r.Method == http.MethodPost:
+		s.providerCheckAPI(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "providers/"), "/test"))
 	case strings.HasPrefix(path, "providers/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		s.changeProvider(w, r, strings.TrimPrefix(path, "providers/"))
 	case path == "defaults" && r.Method == http.MethodPut:
@@ -324,6 +332,10 @@ func (s *Service) adminAPI(w http.ResponseWriter, r *http.Request, path string, 
 	case (path == "requests" || path == "requests/export") && r.Method == "GET":
 		s.requests(w, r, path == "requests/export")
 	case path == "logout" && r.Method == "POST":
+		if sess.bearer { // the gateway or caller owns the header; nothing to end here
+			jsonReply(w, 200, map[string]bool{"ok": true})
+			return
+		}
 		if s.passkey != nil {
 			s.passkeyLogout(w, r, sess)
 			return
@@ -347,7 +359,7 @@ func (s *Service) state(w http.ResponseWriter, sess session) {
 		fail(w, 503, "Could not read request completion state")
 		return
 	}
-	callers, err := s.store.callers()
+	callers, err := listCallers(context.Background(), s.store.db, s.snap, "")
 	if err != nil {
 		fail(w, 503, "Could not read client state")
 		return
@@ -392,7 +404,7 @@ func (s *Service) state(w http.ResponseWriter, sess session) {
 		return
 	}
 	providers, routes := s.snap.adminProviders(accounts)
-	jsonReply(w, 200, map[string]any{"has_requests": hasRequests, "has_native_usage": s.nativeUsage.HasSources(), "accounts": accounts, "money": money, "mode": mode, "auth": s.opts.Auth, "revision": s.snap.revision, "routes": routes, "providers": providers, "defaults": s.snap.config.Defaults, "secrets": secrets, "callers": callers, "admin_keys": adminKeys, "csrf": sess.csrf, "retention_days": s.opts.RetentionDays, "presets": routePresets})
+	jsonReply(w, 200, map[string]any{"has_requests": hasRequests, "has_native_usage": s.nativeUsage.HasSources(), "accounts": accounts, "money": money, "mode": mode, "auth": s.opts.Auth, "bearer": sess.bearer, "revision": s.snap.revision, "routes": routes, "providers": providers, "defaults": s.snap.config.Defaults, "secrets": secrets, "callers": callers, "admin_keys": adminKeys, "csrf": sess.csrf, "retention_days": s.opts.RetentionDays, "presets": routePresets})
 }
 func (s *Service) updateConfig(w http.ResponseWriter, c Config, revision int64) {
 	s.commitConfig(w, c, revision, nil)

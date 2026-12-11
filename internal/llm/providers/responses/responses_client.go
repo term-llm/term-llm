@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/providerhttp"
 )
 
 func applyResponsesHeaders(header http.Header, base, request map[string]string) {
@@ -114,6 +115,7 @@ func cloneResponsesClient(c *ResponsesClient) *ResponsesClient {
 		BaseURL:                    c.BaseURL,
 		GetAuthHeader:              c.GetAuthHeader,
 		ExtraHeaders:               extraHeaders,
+		configuredHeaders:          c.configuredHeaders,
 		HTTPClient:                 c.HTTPClient,
 		DisableServerState:         c.DisableServerState,
 		UseWebSocket:               c.UseWebSocket,
@@ -312,14 +314,10 @@ func (c *ResponsesClient) streamHTTPPrepared(ctx context.Context, httpPayload Re
 		httpReq.Header.Set("Authorization", c.GetAuthHeader())
 	}
 	httpPayload.setSessionIDHeader(httpReq.Header)
-	applyResponsesHeaders(httpReq.Header, c.ExtraHeaders, httpPayload.ExtraHeaders)
+	c.applyHTTPHeaders(httpReq.Header, httpPayload.ExtraHeaders)
 
-	httpClient := c.HTTPClient
-	if httpClient == nil {
-		httpClient = defaultHTTPClient()
-	}
-
-	resp, err := proxyclient.Do(httpClient, httpReq)
+	httpClient := c.configuredHTTPClient()
+	resp, err := c.doConfiguredRequest(httpClient, httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("Responses API request failed: %w", err)
 	}
@@ -332,7 +330,7 @@ func (c *ResponsesClient) streamHTTPPrepared(ctx context.Context, httpPayload Re
 
 		// Provider-specific error handling (e.g., ChatGPT rate limits)
 		if c.HandleError != nil {
-			if err := c.HandleError(resp.StatusCode, respBody, resp.Header); err != nil {
+			if err := c.HandleError(resp, respBody); err != nil {
 				return nil, err
 			}
 		}
@@ -359,8 +357,8 @@ func (c *ResponsesClient) streamHTTPPrepared(ctx context.Context, httpPayload Re
 				httpReq.Header.Set("Authorization", c.GetAuthHeader())
 			}
 			retryPayload.setSessionIDHeader(httpReq.Header)
-			applyResponsesHeaders(httpReq.Header, c.ExtraHeaders, retryPayload.ExtraHeaders)
-			resp, err = proxyclient.Do(httpClient, httpReq)
+			c.applyHTTPHeaders(httpReq.Header, retryPayload.ExtraHeaders)
+			resp, err = c.doConfiguredRequest(httpClient, httpReq)
 			if err != nil {
 				return nil, fmt.Errorf("Responses API retry request failed: %w", err)
 			}
@@ -384,8 +382,8 @@ func (c *ResponsesClient) streamHTTPPrepared(ctx context.Context, httpPayload Re
 					httpReq.Header.Set("Authorization", c.GetAuthHeader())
 				}
 				httpPayload.setSessionIDHeader(httpReq.Header)
-				applyResponsesHeaders(httpReq.Header, c.ExtraHeaders, httpPayload.ExtraHeaders)
-				resp, err = proxyclient.Do(httpClient, httpReq)
+				c.applyHTTPHeaders(httpReq.Header, httpPayload.ExtraHeaders)
+				resp, err = c.doConfiguredRequest(httpClient, httpReq)
 				if err != nil {
 					return nil, fmt.Errorf("Responses API auth retry request failed: %w", err)
 				}
@@ -416,6 +414,7 @@ func (c *ResponsesClient) streamHTTPPrepared(ctx context.Context, httpPayload Re
 		var lastEventType string
 		var eventData []byte
 		handler := newResponsesStreamEventHandler(client, responseStateGeneration, debugRaw, "Responses API SSE", !client.DisableServerState, httpPayload.SessionID, httpPayload.suppressReasoningSummaryDeltas())
+		handler.diagnosticText = providerhttp.NewDiagnosticRedactor(client.directConfiguredHeaders())
 		sawTerminal := false
 
 		flushEvent := func() (bool, error) {

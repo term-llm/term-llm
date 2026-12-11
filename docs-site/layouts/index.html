@@ -3,13 +3,12 @@
     {{ with .Params.eyebrow }}<p class="eyebrow">{{ . }}</p>{{ end }}
     <h1>{{ .Params.headline }}<br><span>{{ .Params.headline_second }}</span></h1>
     <p class="hero-intro">{{ .Params.intro }}</p>
-    <div class="actions"><a class="button primary" href="#install">Install <span aria-hidden="true">↓</span></a><a class="button secondary" href="/getting-started/quickstart/">Quickstart <span aria-hidden="true">→</span></a></div>
-    <p class="hero-note">MIT licensed <span aria-hidden="true">·</span> Self-hosted <span aria-hidden="true">·</span> Local and hosted models</p>
+    <div class="actions"><a class="button primary" href="#install">Install <span aria-hidden="true">↓</span></a><a class="button secondary" href="/getting-started/quickstart/">Quickstart <span aria-hidden="true">→</span></a>{{ with .Params.mobile }}<a class="button secondary" href="#iphone-ipad">iPhone &amp; iPad <span aria-hidden="true">↓</span></a>{{ end }}</div>
   </section>
 
   {{ with .Params.web }}
-  <section id="web-workspace" class="web-section container" aria-labelledby="web-title">
-    <div class="workspace-launch"><span class="status-dot" aria-hidden="true"></span><span>One command. A complete workspace.</span>{{ partial "command.html" (dict "command" .command "label" "Start the web interface") }}</div>
+  <section id="web-workspace" class="container" aria-labelledby="web-title">
+    <div class="workspace-launch">{{ partial "command.html" (dict "command" .command "label" "Start the web interface") }}</div>
     <div class="product-tour" data-product-tour role="region" aria-label="Product tour">
       <div class="tour-controls" hidden>
         <div class="tour-tabs" role="tablist" aria-label="Explore term-llm">
@@ -47,7 +46,24 @@
       <div class="tour-lightbox-header"><h2 id="tour-lightbox-title">Product screenshot</h2><a class="tour-original" data-tour-original href="/images/tour/review-light.webp" target="_blank" rel="noopener">Open original ↗</a><button type="button" class="quiet-button" data-tour-close aria-label="Close screenshot">Close <kbd>Esc</kbd></button></div>
       <picture><source data-tour-large-dark data-theme-image="dark" media="not all"><img data-tour-large-image alt=""></picture>
     </dialog>
-    <div class="section-heading web-heading"><p class="eyebrow">{{ .eyebrow }}</p><h2 id="web-title">{{ .title }}</h2><p>{{ .description }}</p></div>
+    <div class="section-heading web-heading"><h2 id="web-title">{{ .title }}</h2><p>{{ .description }}</p></div>
+  </section>
+  {{ end }}
+
+  {{ with .Params.mobile }}
+  <section id="iphone-ipad" class="container mobile-section" aria-labelledby="mobile-title">
+    <div class="section-heading">
+      <p class="eyebrow">iPhone &amp; iPad companion app</p>
+      <h2 id="mobile-title">{{ .title }}</h2>
+      <p>{{ .description }}</p>
+      <div class="actions mobile-actions">
+        <a class="app-store-link" href="{{ .app_store }}"><img src="/images/app-store-badge.svg" alt="Download on the App Store" width="120" height="40"></a>
+        <a class="text-link" href="/guides/linked-devices/#pair-a-device">Pair a device <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+    <a class="mobile-screenshot" href="/images/ios-agent.webp" aria-label="View full-size term-llm iPhone screenshot">
+      <img src="/images/ios-agent.webp" alt="term-llm on iPhone showing a demo agent with two conversations and a New conversation button." width="600" height="1304" loading="lazy">
+    </a>
   </section>
   {{ end }}
 
@@ -84,7 +100,7 @@
   {{ with .Params.workflows }}
   <section class="home-section container" aria-labelledby="workflows-title">
     <div class="section-heading"><p class="eyebrow">Everyday workflows</p><h2 id="workflows-title">{{ .title }}</h2></div>
-    <div class="workflow-grid">{{ range .items }}<div class="workflow"><h3><a href="{{ .url }}">{{ .title }} <span aria-hidden="true">↗</span></a></h3><p>{{ .text }}</p>{{ partial "command.html" (dict "command" .command "label" .title) }}</div>{{ end }}</div>
+    <div class="workflow-grid">{{ range .items }}<div class="workflow"><h3><a href="{{ .url }}">{{ .title }} <span aria-hidden="true">↗</span></a></h3>{{ partial "command.html" (dict "command" .command "label" .title) }}</div>{{ end }}</div>
   </section>
   {{ end }}
 

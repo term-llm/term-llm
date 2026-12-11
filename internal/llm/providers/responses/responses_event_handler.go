@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/term-llm/term-llm/internal/providerhttp"
 )
 
 type responsesStreamEventHandler struct {
@@ -13,6 +15,7 @@ type responsesStreamEventHandler struct {
 	responseStateGeneration        uint64
 	debugRaw                       bool
 	debugPrefix                    string
+	diagnosticText                 func(string) string
 	toolState                      *responsesToolState
 	reasoningState                 *responsesReasoningState
 	lastUsage                      *Usage
@@ -57,6 +60,13 @@ func newResponsesStreamEventHandler(client *ResponsesClient, responseStateGenera
 		doneMessageIDByIndex:           make(map[int]string),
 		webSearchStarted:               make(map[string]struct{}),
 	}
+}
+
+func (h *responsesStreamEventHandler) display(text string) string {
+	if h.diagnosticText != nil {
+		return h.diagnosticText(text)
+	}
+	return text
 }
 
 func (h *responsesStreamEventHandler) Emitted() bool { return h.emitted }
@@ -221,7 +231,7 @@ func (h *responsesStreamEventHandler) HandleJSONEvent(data []byte, eventType str
 		eventLabel = "unknown"
 	}
 	if h.debugRaw {
-		debugRawSection(h.debugRaw, h.debugPrefix+" Event (event="+eventLabel+")", string(data))
+		debugRawSection(h.debugRaw, h.debugPrefix+" Event (event="+h.display(eventLabel)+")", h.display(string(data)))
 	}
 	ctx := responsesEventContext{data: data, label: eventLabel, send: send}
 
@@ -713,7 +723,7 @@ func (h *responsesStreamEventHandler) handleResponseTerminal(ctx responsesEventC
 	if err := h.FinishIncomplete(ctx.send); err != nil {
 		return false, err
 	}
-	return false, &ResponsesIncompleteError{Reason: strings.TrimSpace(event.Response.IncompleteDetails.Reason)}
+	return false, providerhttp.ScrubDiagnosticError(&ResponsesIncompleteError{Reason: strings.TrimSpace(event.Response.IncompleteDetails.Reason)}, h.diagnosticText)
 }
 
 func (h *responsesStreamEventHandler) recordUsage(usage *responsesUsage) {
@@ -755,7 +765,7 @@ func (h *responsesStreamEventHandler) handleResponseError(ctx responsesEventCont
 	if apiErr == nil {
 		return fmt.Errorf("Responses API error: unknown error")
 	}
-	return &responsesAPIEventError{Status: event.Status, APIError: apiErr}
+	return &responsesAPIEventError{Status: event.Status, APIError: apiErr, diagnosticText: h.diagnosticText}
 }
 
 func responsesWebSearchCallID(itemID string, outputIndex int) string {

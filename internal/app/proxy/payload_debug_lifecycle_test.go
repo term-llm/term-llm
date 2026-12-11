@@ -65,8 +65,8 @@ func TestPayloadDebugTogglePreservesQuotaAndCLIOptions(t *testing.T) {
 	}
 	defer restarted.Close()
 	status, err = restarted.payloadDebugStatus()
-	if err != nil || status.Enabled || status.RecordCount != 1 || restarted.opts.DebugPayloadDir != "" {
-		t.Fatal("runtime enable persisted", status, err)
+	if err != nil || !status.Enabled || status.RecordCount != 1 || restarted.opts.DebugPayloadDir != "" {
+		t.Fatal("runtime enable not restored with its archive and CLI options", status, err)
 	}
 }
 

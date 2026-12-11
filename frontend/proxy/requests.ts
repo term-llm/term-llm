@@ -49,6 +49,8 @@ import {
 const outcomes: [string, string][] = [
   ['complete', 'Complete'],
   ['http_error', 'Upstream HTTP error'],
+  ['denied', 'Denied'],
+  ['rate_limited', 'Rate limited'],
   ['transport_error', 'Connection error · result uncertain'],
   ['canceled_or_timeout', 'Canceled / timed out · result uncertain'],
   ['incomplete', 'Incomplete stream · result uncertain'],
@@ -61,6 +63,25 @@ export function outcomeLabel(value: string): string {
 }
 export function localPath(request: Pick<ProxyRequest, 'local_prefix' | 'path'>): string {
   return (request.local_prefix ?? '').replace(/\/+$/, '') + '/' + request.path.replace(/^\/+/, '');
+}
+function requestEndpoint(request: ProxyRequest): string {
+  return request.relay && !request.path
+    ? `${request.method} · Path not recorded`
+    : `${request.method} ${localPath(request)}`;
+}
+function localRelayRule(request: ProxyRequest): string | undefined {
+  if (request.rule === '(denied)') return 'No matching rule';
+  // History stores the allow entry relative to the relay mount, like its path.
+  // Show both in proxy-local coordinates, retaining the exact-match marker.
+  const match = /^(\S+) (=?)(\/.*)$/.exec(request.rule ?? '');
+  if (!match) return request.rule;
+  const [, method, exact, path] = match;
+  return `${method} ${exact}${localPath({ local_prefix: request.local_prefix, path })}`;
+}
+function relayClientHeaders(request: ProxyRequest): string[] {
+  return Object.entries(request.client_values ?? {}).map(
+    ([name, value]) => `${name}: ${value || '(empty)'}`,
+  );
 }
 function timing(value: number): string {
   if (!Number.isFinite(value) || value < 0) return 'Not reported';
@@ -90,22 +111,80 @@ function tokenCount(value = -1, partial = false): string {
     ? `${partial ? '≥' : ''}${value.toLocaleString()}${partial ? ' · partial' : ''}`
     : 'Not reported';
 }
+function requestFields(values: [string, unknown][]) {
+  const list = el('dl');
+  for (const [label, value] of values)
+    list.append(
+      el('dt', label),
+      el('dd', value instanceof HTMLElement ? value : String(value ?? '—')),
+    );
+  return list;
+}
+function copyRequestID(request: ProxyRequest, context: Pick<UIContext, 'toast'>): HTMLElement {
+  return el(
+    'span',
+    request.id,
+    ' ',
+    clipboardButton('Copy request ID', context, {
+      read: () => request.id,
+      copied: 'Request ID copied.',
+      unavailable: 'Select and copy the request ID manually.',
+    }),
+  );
+}
+function relayDetail(
+  request: ProxyRequest,
+  context: Pick<UIContext, 'toast'>,
+  capture?: HTMLElement,
+) {
+  const [sent, received] = transferValues(request);
+  const applied = relayClientHeaders(request);
+  const finished =
+    Boolean(request.ended) && request.outcome !== 'active' && request.outcome !== 'unknown';
+  const responded =
+    finished && !['denied', 'rate_limited', 'transport_error'].includes(request.outcome);
+  const grid = el(
+    'div',
+    requestFields([
+      ['Request', requestEndpoint(request)],
+      ['Matched rule', localRelayRule(request)],
+      ['Applied headers', applied.length ? applied.join(' · ') : undefined],
+      ['Upstream', request.upstream],
+      ['Status', request.status || undefined],
+      ['Outcome', outcomeLabel(request.outcome)],
+      ['Client', clientLabel(request)],
+      ['Relay', request.route],
+    ]),
+    requestFields([
+      ['Started', timestamp(request.started)?.toString()],
+      ['Duration', finished ? timing(request.total_ms) : undefined],
+      ['First byte', responded && request.received > 0 ? timing(request.first_byte_ms) : undefined],
+      ['Headers', responded ? timing(request.header_ms) : undefined],
+      ['Sent upstream', finished ? titledValue(sent) : undefined],
+      ['Received upstream', finished ? titledValue(received) : undefined],
+      ...(request.upstream_id
+        ? [['Upstream request ID', request.upstream_id] satisfies [string, string]]
+        : []),
+      ['Request ID', copyRequestID(request, context)],
+      ['Client ID', request.caller_id],
+      ['Peer', request.peer],
+      ['Config revision', request.revision],
+    ]),
+  );
+  grid.className = 'request-insights-grid';
+  const result = card('Request details', grid, ...(capture ? [capture] : []));
+  result.className = 'request-detail';
+  return result;
+}
+
 export function requestDetail(
   request: ProxyRequest,
   context: Pick<UIContext, 'toast'>,
   capture?: HTMLElement,
 ): HTMLElement {
-  function fields(values: [string, unknown][]) {
-    const list = el('dl');
-    for (const [label, value] of values)
-      list.append(
-        el('dt', label),
-        el('dd', value instanceof HTMLElement ? value : String(value ?? '—')),
-      );
-    return list;
-  }
+  if (request.relay) return relayDetail(request, context, capture);
   function group(title: string, values: [string, unknown][]) {
-    return el('div', el('h3', title), fields(values));
+    return el('div', el('h3', title), requestFields(values));
   }
   const meta = request.request_meta;
   const response = request.response_meta;
@@ -199,11 +278,6 @@ export function requestDetail(
   ] as const)
     if (knownCount(value))
       responseRows.push([label, tokenCount(value, response?.state === 'partial')]);
-  const copy = clipboardButton('Copy request ID', context, {
-    read: () => request.id,
-    copied: 'Request ID copied.',
-    unavailable: 'Select and copy the request ID manually.',
-  });
   const thinkingIncluded = ['responses', 'chat_completions', 'messages', 'bedrock'].includes(
     protocol || '',
   );
@@ -276,8 +350,8 @@ export function requestDetail(
     : undefined;
   const metadata = el(
     'div',
-    fields([
-      ['Request ID', el('span', request.id, ' ', copy)],
+    requestFields([
+      ['Request ID', copyRequestID(request, context)],
       ...(connectionId
         ? [['WebSocket connection ID', connectionId] satisfies [string, unknown]]
         : []),
@@ -542,9 +616,9 @@ export function requestsView(state: ProxyState, api: ProxyClient, context: UICon
       details.className = 'request-details';
       const row = el('article');
       row.className = 'request-row';
-      const endpoint = `${request.method} ${localPath(request)}`;
+      const endpoint = requestEndpoint(request);
       const servedModel = request.usage?.usage?.ambiguous ? undefined : request.usage?.usage?.model;
-      const model = servedModel || request.request_meta?.model;
+      const model = request.relay ? undefined : servedModel || request.request_meta?.model;
       const requestedModel = Boolean(model && !servedModel);
       const open = button('', () => {
         const closing = selected?.button === open;
@@ -604,10 +678,16 @@ export function requestsView(state: ProxyState, api: ProxyClient, context: UICon
       });
       const identity = el('div', open);
       identity.className = 'request-model';
-      const summary = [effortValue(request), finishValue(request)].filter(Boolean);
+      const rule = request.relay ? localRelayRule(request) : undefined;
+      const summary = request.relay
+        ? [
+            request.rule === '(denied)' ? rule : rule && `rule ${rule}`,
+            ...relayClientHeaders(request),
+          ].filter(Boolean)
+        : [effortValue(request), finishValue(request)].filter(Boolean);
       if (summary.length) {
         const meta = el('div', summary.join(' · '));
-        meta.className = 'request-summary';
+        meta.className = request.relay ? 'request-summary wrap-anywhere' : 'request-summary';
         identity.append(meta);
       }
       const status = statusValue(request);
@@ -644,8 +724,13 @@ export function requestsView(state: ProxyState, api: ProxyClient, context: UICon
       const tokenOutput = unavailable
         ? { text: '—', title: 'Output tokens: unknown · usage evidence unavailable' }
         : countValue(usage?.output, 'Output tokens', partial);
-      const fallback = tokenInput.text === '—' && tokenOutput.text === '—';
-      const [input, output] = fallback ? transferValues(request) : [tokenInput, tokenOutput];
+      const fallback = !request.relay && tokenInput.text === '—' && tokenOutput.text === '—';
+      const notApplicable = { text: '—', title: 'Not applicable to relays' };
+      const [input, output] = request.relay
+        ? [notApplicable, notApplicable]
+        : fallback
+          ? transferValues(request)
+          : [tokenInput, tokenOutput];
       const latest = ' · Latest request, not aggregate';
       if (fallback && group.length > 1) {
         input.title += latest;
@@ -664,7 +749,7 @@ export function requestsView(state: ProxyState, api: ProxyClient, context: UICon
         duration.setAttribute('aria-label', duration.title);
       }
       const outputCell = cell('output', output);
-      const thinking = thinkingValue(request);
+      const thinking = request.relay ? undefined : thinkingValue(request);
       if (thinking && !fallback) {
         const subline = titledValue(thinking);
         subline.className = 'request-thinking';
@@ -710,9 +795,9 @@ export function requestsView(state: ProxyState, api: ProxyClient, context: UICon
         client,
         cell('input', input),
         outputCell,
-        cell('cache', cacheValue(request)),
+        cell('cache', request.relay ? notApplicable : cacheValue(request)),
         duration,
-        cell('price', priceValue(request)),
+        cell('price', request.relay ? notApplicable : priceValue(request)),
         stamp,
         compactFacts,
         details,

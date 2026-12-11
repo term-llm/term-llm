@@ -52,7 +52,7 @@ func (c nativeSetupCaller) write(ctx context.Context, tx *sql.Tx, grants []strin
 	} else if _, err := tx.ExecContext(ctx, "INSERT INTO callers(id,name,hash,created) VALUES(?,?,?,?)", c.id, c.name, hash, time.Now().UnixMilli()); err != nil {
 		return err
 	}
-	return writeGrants(tx, c.id, grants, next)
+	return writeGrants(tx, c.id, grants, next, nil)
 }
 
 // Only config changes here. The canonical money singleton and all secret bytes

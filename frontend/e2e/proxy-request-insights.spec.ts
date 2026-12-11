@@ -356,3 +356,39 @@ for (const width of [1440, 1024, 833, 832, 641, 640, 390, 320]) {
     );
   });
 }
+
+test('relay history shows the real endpoint and expands only HTTP metadata', async ({ page }) => {
+  const request: ProxyRequest = {
+    ...rows()[0],
+    relay: true,
+    method: 'GET',
+    path: '/t/123.json',
+    local_prefix: '/dev/',
+    route: 'forum',
+    rule: 'GET /t/*',
+    client_values: { 'Api-Username': 'alice' },
+    upstream: 'https://forum.example.test:443',
+    upstream_id: 'forum-123',
+  };
+  await page.route('http://proxy.test/_proxy/api/requests?*', (route) =>
+    route.fulfill({ json: { requests: [request], total: 1, page: 1, page_size: 25, next: 0 } }),
+  );
+  await page.goto('http://proxy.test/_proxy/?tab=requests');
+  const row = page.locator('.request-row');
+  const endpoint = row.getByRole('button', { name: 'GET /dev/t/123.json' });
+  await expect(endpoint).toHaveText('GET /dev/t/123.json');
+  await expect(row.locator('.request-summary')).toHaveText(
+    'rule GET /dev/t/* · Api-Username: alice',
+  );
+  await endpoint.click();
+  const detail = row.locator('.request-detail');
+  await expect(detail).toContainText('GET /dev/t/*');
+  await expect(detail).toContainText('Applied headers');
+  await expect(detail).toContainText(request.upstream!);
+  await expect(detail).toContainText(request.upstream_id);
+  await expect(detail).not.toContainText(/Requested|Price|Cache write|Protocol|Not observed/);
+  await expect(detail.getByRole('button', { name: 'Copy request ID' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+});

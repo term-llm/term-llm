@@ -2,7 +2,6 @@ package opencompat
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/term-llm/term-llm/internal/cache"
 	"github.com/term-llm/term-llm/internal/config"
@@ -16,10 +15,10 @@ const (
 // GetVeniceImageModelIDs offers cached/configured media IDs without resolving
 // credentials or fetching catalogs. Explicit models --type refreshes the cache.
 func GetVeniceImageModelIDs(cfg *config.Config, modelType string) []string {
-	baseURL, _, safe := veniceCompletionBaseURL(cfg)
+	key := cachedVeniceMediaKey(cfg)
 	var cached *cache.ModelCache
-	if safe {
-		cached, _ = cache.ReadModelCache(venice.MediaCacheKey(baseURL))
+	if key != "" {
+		cached, _ = cache.ReadModelCache(key)
 	}
 	var ids []string
 	if cached != nil {
@@ -49,24 +48,37 @@ func GetVeniceImageModelIDs(cfg *config.Config, modelType string) []string {
 	return ids
 }
 
-// Completion never evaluates deferred endpoint references or falls back to the
-// public cache when an explicit endpoint has been configured.
-func veniceCompletionBaseURL(cfg *config.Config) (base string, custom, safe bool) {
-	raw := ""
-	if cfg != nil {
-		raw = strings.TrimSpace(cfg.Image.Venice.BaseURL)
-		if raw == "" {
-			if pc := cfg.GetProviderConfig("venice"); pc != nil && config.InferProviderType("venice", pc.Type) == config.ProviderTypeVenice {
-				raw = strings.TrimSpace(pc.BaseURL)
-			}
+// Completion must know the entire connection without evaluating a deferred
+// credential, endpoint or header. Otherwise only configured IDs are shown.
+func cachedVeniceMediaKey(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	feature := cfg.Image.Venice
+	ref := cfg.Image.VeniceKey()
+	if ref.IsDeferred() || config.Cred(feature.BaseURL).IsDeferred() || hasDeferredVeniceHeaders(feature.Headers) {
+		return ""
+	}
+	if pc := cfg.GetProviderConfig("venice"); pc != nil && config.InferProviderType("venice", pc.Type) == config.ProviderTypeVenice &&
+		(config.Cred(pc.BaseURL).IsDeferred() || hasDeferredVeniceHeaders(pc.Headers)) {
+		return ""
+	}
+	key, err := ref.Resolve()
+	if err != nil || key == "" {
+		return ""
+	}
+	endpoint, err := cfg.ResolveFeatureEndpoint("venice", "image.venice.base_url", feature.BaseURL, venice.BaseURL, feature.Headers)
+	if err != nil {
+		return ""
+	}
+	return venice.MediaCacheKey(venice.CatalogScope(endpoint, key))
+}
+
+func hasDeferredVeniceHeaders(headers map[string]string) bool {
+	for _, value := range headers {
+		if config.Cred(value).IsDeferred() {
+			return true
 		}
 	}
-	if raw == "" {
-		return venice.BaseURL, false, true
-	}
-	if config.Cred(raw).IsDeferred() {
-		return "", true, false
-	}
-	base, err := config.ResolveBaseURL("image.venice.base_url", raw, "")
-	return base, true, err == nil && base != ""
+	return false
 }

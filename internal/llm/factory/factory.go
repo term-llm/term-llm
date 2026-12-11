@@ -63,12 +63,20 @@ func Types() []config.ProviderType {
 
 // Create resolves lazy config values and creates the provider cfg describes.
 func Create(name string, cfg *config.ProviderConfig, opts Options) (Provider, error) {
+	if err := config.ValidateProviderCompatibility(name, cfg); err != nil {
+		return nil, err
+	}
+	providerType := config.InferProviderType(name, cfg.Type)
+	// Keep inferred type available to protocol-specific header resolution
+	// without changing the caller's choice of explicit vs implicit type.
+	resolved := *cfg
+	resolved.Type = providerType
+	cfg = &resolved
 	// Resolve lazy config values (op://, srv://, $()) before creating provider
 	if err := cfg.ResolveForInference(); err != nil {
 		return nil, fmt.Errorf("provider %q: %w", name, err)
 	}
 
-	providerType := config.InferProviderType(name, cfg.Type)
 	if _, isBin := binProviderConstructors[providerType]; !isBin && strings.TrimSpace(cfg.BaseURL) != "" {
 		base, err := config.ResolveBaseURL("providers."+name+".base_url", cfg.BaseURL, "")
 		if err != nil {
@@ -76,15 +84,18 @@ func Create(name string, cfg *config.ProviderConfig, opts Options) (Provider, er
 		}
 		cfg.BaseURL = base
 	}
-	if err := config.ValidateProviderCompatibility(name, cfg); err != nil {
-		return nil, err
-	}
-
 	constructor, ok := constructors[providerType]
 	if !ok {
 		return nil, fmt.Errorf("unknown provider type: %s", providerType)
 	}
-	return constructor(name, providerType, cfg, opts)
+	p, err := constructor(name, providerType, cfg, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := ConfigureHeaders(p, cfg.Headers); err != nil {
+		return nil, fmt.Errorf("provider %q: %w", name, err)
+	}
+	return p, nil
 }
 
 var binProviderConstructors = map[config.ProviderType]func(*config.ProviderConfig) (Provider, error){
@@ -118,10 +129,7 @@ var binProviderConstructors = map[config.ProviderType]func(*config.ProviderConfi
 		return clibin.NewVibeBinProvider(cfg.Model, cfg.Env), nil
 	},
 	config.ProviderTypeAgyBin: func(cfg *config.ProviderConfig) (Provider, error) {
-		if err := clibin.ValidateAgyBinModel(cfg.Model); err != nil {
-			return nil, err
-		}
-		return clibin.NewAgyBinProvider(cfg.Model, cfg.Env), nil
+		return NewAgyProvider(cfg)
 	},
 }
 
@@ -204,6 +212,24 @@ func NewAPIKeyProvider(name string, providerType config.ProviderType, cfg *confi
 	return constructor(name, key, cfg, opts)
 }
 
+// ConfigureHeaders connects adapters with a shared header policy to an already
+// resolved provider configuration. Providers that sign requests or implement
+// their own endpoint object receive their headers through the constructor.
+func ConfigureHeaders(provider any, headers map[string]string) error {
+	if len(headers) == 0 {
+		return nil
+	}
+	switch p := provider.(type) {
+	case interface{ SetConfiguredHeaders(map[string]string) error }:
+		return p.SetConfiguredHeaders(headers)
+	case *anthropic.AnthropicProvider, *bedrock.Provider, *ollama.Provider, *rp.OpenAIProvider:
+		// These adapters receive the resolved extras in their constructor.
+		return nil
+	default:
+		return fmt.Errorf("adapter %T does not implement configured HTTP headers", provider)
+	}
+}
+
 // OpenAICompatReasoningParserOptions extracts reasoning-parser settings.
 func OpenAICompatReasoningParserOptions(cfg *config.ProviderConfig) (parseReasoning, includeReasoning *bool, thinkingParam string) {
 	if cfg == nil {
@@ -261,6 +287,8 @@ func buildConstructors() map[config.ProviderType]Constructor {
 		}
 		return ollama.New(cfg.BaseURL, cfg.Model, ollama.Options{
 			Think:           cfg.Think,
+			Headers:         cfg.Headers,
+			APIKey:          cfg.ResolvedAPIKey,
 			ThinkLevel:      thinkLevel,
 			TopK:            cfg.TopK,
 			MinP:            cfg.MinP,
@@ -285,7 +313,7 @@ func buildConstructors() map[config.ProviderType]Constructor {
 		// Use provider name as display name, with first letter capitalized
 		displayName := strings.ToUpper(name[:1]) + name[1:]
 		if providerType == config.ProviderTypeVLLM {
-			p := opencompat.NewVLLMProviderFull(baseURL, chatURL, cfg.ResolvedAPIKey, cfg.Model, displayName)
+			p := opencompat.NewVLLMProviderFull(baseURL, chatURL, cfg.ResolvedAPIKey, cfg.Model, displayName, nil)
 			p.SetNoStreamOptions(cfg.NoStreamOptions)
 			p.SetVLLMThinkingParam(cfg.VLLMThinkingParam)
 			p.SetModelConfigs(cfg.ModelConfigs)

@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +25,12 @@ func stubCopilotSessionRefresh(t *testing.T, apiBaseURL string) *int {
 	copilotHTTPClient = &http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			requests++
+			if r.URL.String() != copilotTokenURL {
+				t.Fatalf("unexpected route: %s", r.URL)
+			}
+			if got := r.Header.Get("X-Gateway"); got != "" {
+				t.Fatal("token exchange received configured inference headers")
+			}
 			if got := r.Header.Get("Authorization"); got != "token oauth-token" {
 				t.Fatalf("Authorization header = %q, want GitHub OAuth token", got)
 			}
@@ -152,5 +157,107 @@ func TestCopilotCustomBaseURLSurvivesTokenRefresh(t *testing.T) {
 	}
 	if provider.apiBaseURL != "https://gateway.example/proxy/v1" {
 		t.Fatalf("API root = %q", provider.apiBaseURL)
+	}
+}
+
+func TestCopilotRechecksInferenceHeadersAfterSessionRootChange(t *testing.T) {
+	const untrusted = "https://untrusted.example"
+	original := copilotHTTPClient
+	t.Cleanup(func() { copilotHTTPClient = original })
+	var initial, exchange, next int
+	copilotHTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		response := func(code int, contentType, body string) *http.Response {
+			return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {contentType}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}
+		}
+		switch req.URL.String() {
+		case copilotDefaultAPIURL + "/responses":
+			initial++
+			if req.Header.Get("X-Github-Api-Version") != "2026-08-01" {
+				t.Error("Copilot API request used the wrong API version")
+			}
+			if req.Header.Get("X-Gateway") != "private" || req.Header.Get("Authorization") != "Bearer old-token" {
+				t.Error("initial request lost extras or reused refreshed auth")
+			}
+			return response(http.StatusUnauthorized, "application/json", `{}`), nil
+		case copilotTokenURL:
+			exchange++
+			// api.github.com rejects the Copilot API host's versions.
+			if req.Header.Get("X-Github-Api-Version") != "2025-04-01" {
+				t.Error("session exchange used the wrong API version")
+			}
+			if req.Header.Get("X-Gateway") != "" {
+				t.Error("OAuth exchange received private extras")
+			}
+			body := fmt.Sprintf(`{"token":"new-token","expires_at":%d,"endpoints":{"api":%q}}`, time.Now().Add(time.Hour).Unix(), untrusted)
+			return response(http.StatusOK, "application/json", body), nil
+		case untrusted + "/responses":
+			next++
+			if req.Header.Get("X-Gateway") != "private" || req.Header.Get("Authorization") != "Bearer new-token" {
+				t.Error("explicit API root did not receive configured extras and refreshed auth")
+			}
+			return response(http.StatusOK, "text/event-stream", "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"done\"}}\n\n"), nil
+		default:
+			return nil, fmt.Errorf("unexpected route: %s", req.URL)
+		}
+	})}
+	p := NewCopilotProviderWithCreds(&credentials.CopilotCredentials{AccessToken: "oauth-token"}, "gpt-5.2")
+	p.apiBaseURL, p.sessionToken, p.sessionTokenExpiry = copilotDefaultAPIURL, "old-token", time.Now().Add(time.Hour)
+	if err := p.SetConfiguredHeaders(map[string]string{"X-Gateway": "private"}); err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Messages: []Message{UserText("hello")}}
+	_, err := p.Stream(context.Background(), req)
+	assertCopilotInferenceScopeError(t, err)
+	// The session is now valid but still bound to an untrusted root.
+	_, err = p.Stream(context.Background(), req)
+	assertCopilotInferenceScopeError(t, err)
+	p.SetBaseURL(untrusted)
+	s, err := p.Stream(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainStreamToDone(t, s)
+	if initial != 1 || exchange != 1 || next != 1 {
+		t.Fatalf("route calls = %d, %d, %d; want one each", initial, exchange, next)
+	}
+}
+
+func TestCopilotRejectsConfiguredHeadersOnUnlistedSessionRoot(t *testing.T) {
+	requests := stubCopilotSessionRefresh(t, "https://session-selected.example.test")
+	p := NewCopilotProviderWithCreds(&credentials.CopilotCredentials{AccessToken: "oauth-token"}, "gpt-4.1")
+	if err := p.SetConfiguredHeaders(map[string]string{"X-Gateway": "private"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	// The first listing obtains a session; both the listing and a later Chat
+	// Completions request must fail before contacting the unlisted root.
+	_, err := p.ListModels(ctx)
+	assertCopilotInferenceScopeError(t, err)
+	_, err = p.Stream(ctx, Request{Messages: []Message{UserText("hello")}})
+	assertCopilotInferenceScopeError(t, err)
+	if *requests != 1 {
+		t.Fatalf("requests = %d, want only the token exchange", *requests)
+	}
+}
+
+func TestCopilotResponsesRefreshDoesNotReplayAcrossTrustedRoots(t *testing.T) {
+	requests := stubCopilotSessionRefresh(t, "https://api.business.githubcopilot.com")
+	p := NewCopilotProviderWithCreds(&credentials.CopilotCredentials{AccessToken: "oauth-token"}, "gpt-5.2")
+	if err := p.SetConfiguredHeaders(map[string]string{"X-Gateway": "private"}); err != nil {
+		t.Fatal(err)
+	}
+	err := p.refreshResponsesSession(context.Background(), copilotDefaultAPIURL+"/responses")
+	if err == nil || !strings.Contains(err.Error(), "API endpoint changed") {
+		t.Fatalf("refresh across trusted roots error = %v", err)
+	}
+	if *requests != 1 {
+		t.Fatalf("requests = %d, want only the token exchange", *requests)
+	}
+}
+
+func assertCopilotInferenceScopeError(t *testing.T, err error) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "providers.<name>.base_url") || strings.Contains(err.Error(), "private") {
+		t.Fatalf("expected actionable scope error without the header value, got %v", err)
 	}
 }

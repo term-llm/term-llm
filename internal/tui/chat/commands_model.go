@@ -100,10 +100,11 @@ func (m *Model) cachedOllamaModelEffort(provider, model string) (base, effort st
 	if !exists || config.InferProviderType(provider, pc.Type) != config.ProviderTypeOllama {
 		return "", "", nil, false
 	}
-	if err := pc.ResolveForInference(); err != nil {
+	resolved, err := llm.ResolveModelDiscoveryConfig(provider, pc)
+	if err != nil {
 		return "", "", nil, false
 	}
-	return ollama.CachedOllamaModelEffort(pc.BaseURL, model)
+	return ollama.CachedOllamaModelEffort(resolved.BaseURL, model, llm.OllamaDiscoveryOptions(resolved))
 }
 
 func (m *Model) baseModelAndEffort(provider, model string) (string, string) {

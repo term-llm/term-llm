@@ -45,7 +45,7 @@ func DoJSONRequest(ctx context.Context, opts JSONRequestOptions) ([]byte, string
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if opts.Debug && opts.Debugf != nil {
-		opts.Debugf(opts.ResponseLabel, "status=%d content-type=%s body_len=%d", resp.StatusCode, contentType, len(body))
+		opts.Debugf(opts.ResponseLabel, "status=%d content-type=%s body_len=%d", resp.StatusCode, DiagnosticText(resp, contentType), len(body))
 	}
 	if opts.OnResponse != nil {
 		opts.OnResponse(resp.StatusCode, contentType, body)

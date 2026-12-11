@@ -19,6 +19,7 @@ type VeniceProvider struct {
 	apiKey  string
 	model   string
 	baseURL string
+	headers map[string]string
 	client  *http.Client
 }
 
@@ -52,6 +53,7 @@ func (p *VeniceProvider) Embed(ctx context.Context, req EmbedRequest) (*Embeddin
 		client:  p.client,
 		baseURL: p.baseURL,
 		apiKey:  p.apiKey,
+		headers: p.headers,
 		texts:   req.Texts,
 		payload: openAICompatibleEmbedRequest{
 			Model:          model,

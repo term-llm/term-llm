@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 const (
@@ -228,7 +230,10 @@ func (s *openAISideband) redial(endpoint string, backoff *time.Duration, failure
 
 func (s *openAISideband) dial(ctx context.Context, endpoint string) (*websocket.Conn, error) {
 	header := http.Header{}
-	openAIAuth{APIKey: s.cfg.APIKey, Headers: s.cfg.Headers}.apply(header)
+	openAIAuth{APIKey: s.cfg.APIKey}.apply(header)
+	if _, delegated := proxyclient.Lookup(endpoint); !delegated {
+		providerhttp.ApplyHeaders(header, s.cfg.Headers)
+	}
 	dialer := s.cfg.Dialer
 	if dialer == nil {
 		dialer = websocket.DefaultDialer

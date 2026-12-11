@@ -42,7 +42,7 @@ func TestClaudeSharedStreamsAndRevocationCancels(t *testing.T) {
 		t.Fatal("native stream did not start", err)
 	}
 	f.service.mu.Lock()
-	err = f.service.store.updateGrants(scope.caller, nil, f.service.snap)
+	err = f.service.store.updateGrants(scope.caller, nil, f.service.snap, nil)
 	f.service.cancelCallerSockets(scope.caller)
 	f.service.mu.Unlock()
 	if err != nil {

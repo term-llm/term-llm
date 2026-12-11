@@ -94,9 +94,9 @@ That means each LLM run gets a stable `session_id`, and long-running progressive
 
 Practical effects:
 
-- `GET /v2/runs/:id` returns `session_id` for LLM runs
-- progressive LLM jobs update `response` during execution with the latest progressive envelope
-- you can inspect the full message and tool history in the sessions DB using that `session_id`
+- `GET /v2/runs/:id` and `term-llm jobs run get <run-id>` report the top-level `session_id` only after it is recorded at run finalization
+- while a progressive LLM job is running, decode the `response` string as JSON once a progress update has been saved; the latest envelope contains `session_id`
+- if session persistence is enabled, you can use that ID to inspect the message and tool history in the sessions DB
 
 Default behavior is persistence **on**. If you explicitly do not want that, set:
 
@@ -133,7 +133,9 @@ For progressive LLM jobs, the latest `update_progress` / `finalize_progress` env
 That gives you two inspection paths:
 
 - `term-llm jobs run get <run-id>` for the latest envelope and run metadata
-- `term-llm sessions show <session>` or direct SQLite inspection for the full persisted transcript
+- `term-llm sessions show --json <session-id>` or direct SQLite inspection for the full persisted transcript, if session persistence is enabled (use the `session_id` from the decoded `response` envelope while the run is active)
+
+Without `--json`, `sessions show` displays a text preview that truncates long messages and omits structured message parts.
 
 ### Retention
 

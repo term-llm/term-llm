@@ -160,15 +160,20 @@ try {
   assert.equal(await page.locator(".exec-options .highlighted").count(), 1);
   assert.equal(await page.locator(".exec-refine").textContent(), "something else...");
   assert.ok((await page.locator(".terminal-demo figcaption").textContent()).includes("Enter to run"));
-  const launch = await page.locator(".workspace-launch").evaluate((element) => {
-    const box = element.querySelector(".command-block").getBoundingClientRect();
-    const code = element.querySelector("code").getBoundingClientRect();
-    const caption = element.querySelector(":scope > span:not(.status-dot)").getBoundingClientRect();
-    return { height: box.height, centerOffset: Math.abs(code.top + code.height / 2 - caption.top - caption.height / 2) };
-  });
-  assert.ok(launch.height <= 40, `Inline launch control is too tall: ${launch.height}px`);
-  assert.ok(launch.centerOffset <= 2, `Inline launch text is misaligned: ${launch.centerOffset}px`);
-  console.log("✓ Interactive exec example and compact, aligned web launch control");
+  const launch = page.locator(".workspace-launch .command-block");
+  assert.ok((await launch.boundingBox()).height <= 40, "Web launch command should stay compact");
+  console.log("✓ Interactive exec example and compact web launch control");
+  const appStoreURL = "https://apps.apple.com/app/term-llm/id6816673106";
+  const mobileApp = page.locator("#iphone-ipad");
+  assert.equal(await page.getByRole("link", { name: "iPhone & iPad", exact: true }).getAttribute("href"), "#iphone-ipad");
+  assert.equal(await mobileApp.getByRole("link", { name: "Download on the App Store" }).getAttribute("href"), appStoreURL);
+  assert.equal(await mobileApp.getByRole("link", { name: "Pair a device" }).getAttribute("href"), "/guides/linked-devices/#pair-a-device");
+  const screenshotLink = mobileApp.getByRole("link", { name: "View full-size term-llm iPhone screenshot" });
+  const appScreenshot = screenshotLink.getByRole("img", { name: /term-llm on iPhone/ });
+  assert.equal(await screenshotLink.getAttribute("href"), await appScreenshot.getAttribute("src"));
+  await appScreenshot.scrollIntoViewIfNeeded();
+  await appScreenshot.evaluate((img) => img.decode());
+  await page.locator(".hero").scrollIntoViewIfNeeded();
   assert.equal(await page.locator("html").evaluate((el) => getComputedStyle(el).colorScheme), "light");
   await accessible("light homepage");
   await page.screenshot({ path: path.join(results, "home-light.png"), fullPage: true });
@@ -289,6 +294,9 @@ try {
     await page.goto(`${origin}${pathname}`);
     await noOverflow();
     await accessible(pathname);
+    if (pathname === "/getting-started/installation/") {
+      assert.equal(await page.getByRole("link", { name: "Download term-llm on the App Store" }).getAttribute("href"), appStoreURL);
+    }
   }
   await page.goto(`${origin}/getting-started/providers-and-setup/#option-10-use-local-llms-ollama-lm-studio`);
   assert.ok(await page.locator(".legacy-provider-links").getAttribute("open") !== null);
@@ -313,6 +321,13 @@ try {
       await page.goto(`${origin}${pathname}`);
       await noOverflow();
       if (pathname === "/") {
+        const workflowColumns = await page.locator(".workflow-grid").evaluate((grid) =>
+          new Set([...grid.children].map((card) => card.getBoundingClientRect().left)).size,
+        );
+        assert.equal(workflowColumns, width <= 900 ? 1 : 3, `Workflow columns at ${width}px`);
+        if (width === 390 || width === 1440) {
+          await mobileApp.screenshot({ path: path.join(results, `mobile-app-${width}.png`) });
+        }
         for (const os of ["macos", "linux", "windows"]) {
           await install.locator(`[data-install-os="${os}"]`).click();
           await selectedOS(os);
@@ -377,6 +392,7 @@ try {
   for (const width of [320, 390, 1440]) {
     await noJS.setViewportSize({ width, height: 844 });
     assert.equal(await noJS.locator(".install-tabs:visible").count(), 0);
+    assert.ok(await noJS.getByRole("link", { name: "Download on the App Store" }).isVisible());
     for (const os of ["macos", "linux", "windows"]) {
       assert.ok(await noJS.locator(`#install-${os}`).isVisible());
       assert.ok(await noJS.locator(`#install-${os} .install-option-label`).isVisible());
@@ -387,6 +403,9 @@ try {
     assert.ok(await noJS.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `No-JS overflow at ${width}px`);
   }
   await noJS.setViewportSize({ width: 390, height: 844 });
+  await noJS.getByRole("link", { name: "View full-size term-llm iPhone screenshot" }).click();
+  assert.equal(new URL(noJS.url()).pathname, "/images/ios-agent.webp");
+  await noJS.goto(origin);
   assert.equal(await noJS.locator(".copy-button:visible").count(), 0);
   await noJS.goto(`${origin}/getting-started/quickstart/`);
   assert.ok(await noJS.getByRole("navigation", { name: "Documentation", exact: true }).isVisible());

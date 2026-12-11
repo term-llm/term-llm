@@ -33,6 +33,7 @@ var (
 type FluxProvider struct {
 	apiKey     string
 	model      string // model override (empty = use defaults)
+	headers    map[string]string
 	baseURL    string
 	pinPolling bool // An explicit factory root pins API polling, even if equal to the default.
 }
@@ -130,7 +131,7 @@ func (p *FluxProvider) submitRequest(ctx context.Context, endpoint string, reqBo
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("x-key", p.apiKey)
 
-	resp, err := proxyclient.Do(fluxAuthenticatedClient(), httpReq)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(fluxAuthenticatedClient(), p.baseURL, false, p.headers), httpReq)
 	if err != nil {
 		return "", fmt.Errorf("request failed: %w", err)
 	}
@@ -214,7 +215,9 @@ func (p *FluxProvider) pollAndDownload(ctx context.Context, pollingURL string) (
 		}
 		httpReq.Header.Set("x-key", p.apiKey)
 
-		resp, err := proxyclient.Do(fluxAuthenticatedClient(), httpReq)
+		// Regional BFL polls retain the existing vendor key binding, but gateway
+		// headers are sent only inside the configured API root.
+		resp, err := proxyclient.Do(providerhttp.WithHeaders(fluxAuthenticatedClient(), p.baseURL, false, p.headers), httpReq)
 		if err != nil {
 			return nil, fmt.Errorf("poll request failed: %w", err)
 		}
@@ -246,7 +249,8 @@ func (p *FluxProvider) pollAndDownload(ctx context.Context, pollingURL string) (
 				backoff = maxBackoff
 			}
 		default:
-			return nil, fmt.Errorf("unexpected status: %s (body: %s)", pollResp.Status, string(body))
+			return nil, fmt.Errorf("unexpected status: %s (body: %s)",
+				providerhttp.DiagnosticText(resp, pollResp.Status), providerhttp.DiagnosticText(resp, string(body)))
 		}
 	}
 }
@@ -257,7 +261,7 @@ func (p *FluxProvider) downloadImage(ctx context.Context, url string) (*ImageRes
 		return nil, fmt.Errorf("failed to create download request: %w", err)
 	}
 
-	resp, err := proxyclient.Do(fluxHTTPClient, httpReq)
+	resp, err := fluxHTTPClient.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download image: %w", err)
 	}

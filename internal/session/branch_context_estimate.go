@@ -3,14 +3,22 @@ package session
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/term-llm/term-llm/internal/runtimeoutput"
 	"github.com/term-llm/term-llm/internal/session/branchtree"
 	"github.com/term-llm/term-llm/internal/session/cacherouting"
 	"github.com/term-llm/term-llm/internal/session/modelevidence"
 )
 
-func (s *SQLiteStore) finalizeBranchTranscript(ctx context.Context, q sqliteQueryExecer, sourceID, childID string, anchorSequence, parentCompactionSeq int, preserveCompactionTail bool) error {
-	// A fork before the latest boundary starts from a different context generation.
+func (s *SQLiteStore) IsBranchParentAtForkTip(ctx context.Context, childSessionID string) (bool, error) {
+	if s == nil || !s.hasSessionBranches || strings.TrimSpace(childSessionID) == "" {
+		return false, nil
+	}
+	return branchtree.IsBranchParentAtForkTip(ctx, s.queryDB(), strings.TrimSpace(childSessionID), s.hasMessageCompactionTail)
+}
+
+func (s *SQLiteStore) finalizeBranchTranscript(ctx context.Context, q branchtree.QueryExecer, sourceID, childID string, anchorSequence, parentCompactionSeq int, preserveCompactionTail bool) error {
 	if s.hasCacheRoutingID && (parentCompactionSeq < 0 || preserveCompactionTail) {
 		if _, err := q.ExecContext(ctx, cacherouting.InheritSQL, sourceID, childID); err != nil {
 			return fmt.Errorf("inherit branch cache routing ID: %w", err)
@@ -19,22 +27,11 @@ func (s *SQLiteStore) finalizeBranchTranscript(ctx context.Context, q sqliteQuer
 	if err := s.recomputeTranscriptMetadata(ctx, q, childID, true); err != nil {
 		return err
 	}
-	if anchorSequence < 0 || !s.hasLastTotalTokens {
-		return nil
+	var cols []string
+	if s.hasLastTotalTokens {
+		cols = modelevidence.ContextEstimateColumns(s.hasLastTotalTokens, s.hasLastMessageCount, s.hasLastContextWindow)
 	}
-
-	nonTail := ""
-	if s.hasMessageCompactionTail {
-		nonTail = " AND COALESCE(compaction_tail, FALSE) = FALSE"
-	}
-
-	// Usage is written separately from messages, so this is an approximate
-	// checkpoint. Only a tip fork can reuse the parent's reading through the
-	// last assistant; an earlier fork can omit context already counted, including
-	// a newer compaction summary. The engine estimates any suffix (e.g. path notes).
-	_, err := q.ExecContext(ctx, branchtree.InheritContextEstimateSQL(modelevidence.ContextEstimateColumns(s.hasLastTotalTokens, s.hasLastMessageCount, s.hasLastContextWindow), nonTail), childID, sourceID, anchorSequence)
-	if err != nil {
-		return fmt.Errorf("inherit branch context estimate: %w", err)
-	}
-	return nil
+	return branchtree.InheritTipState(ctx, q, sourceID, childID, anchorSequence, parentCompactionSeq, preserveCompactionTail, s.hasMessageCompactionTail, cols, func(err error) {
+		runtimeoutput.Warn("branch provider state inheritance skipped", "source", sourceID, "child", childID, "error", err)
+	})
 }

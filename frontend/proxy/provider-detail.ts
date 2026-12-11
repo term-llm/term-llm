@@ -23,9 +23,12 @@ import {
 import { approvalCounts, providerDot } from './provider-list';
 import { providerRouteAction } from './provider-onboarding';
 import { providerAccess } from './provider-access';
+import { providerCheck } from './provider-check';
 import { providerConfigSection } from './provider-config';
 import { providerTabs, type ProviderTab } from './provider-tabs';
 import { routeForm } from './route-form';
+import { relayForm } from './relay-form';
+import { relayPreview } from './relay-preview';
 import { missingCompanions } from './route-companions';
 import { matchRoutePreset } from './route-presets';
 import { routeSummary } from './route-summary';
@@ -130,10 +133,11 @@ function section(title: string, ...children: (Node | string)[]): HTMLElement {
 /** The detail pane for one provider: header, then Access/Connection/Config/Settings tabs. */
 export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): HTMLElement {
   const { state, api, context, readonly, componentContext, blocked, editor } = deps;
+  const relay = group.family === 'relay';
   const routes = group.routes.map((route) => ({
     route,
     preset: matchRoutePreset(route, state),
-    display: routeSummary(route, state),
+    display: relay ? undefined : routeSummary(route, state),
   }));
 
   // ------------------------------------------------------------- header
@@ -165,6 +169,10 @@ export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): 
     prefixes.append(code);
   }
   meta.append(prefixes);
+  if (relay) meta.append(el('span', group.routes[0].upstream));
+  // Read-only: it never changes configuration, so file-managed proxies get it too.
+  const check =
+    !relay && group.testable ? providerCheck(group.id, api, componentContext()) : undefined;
 
   // ------------------------------------------------------------- access
   const access = el('div', providerAccess(group, state, api, componentContext()));
@@ -227,18 +235,14 @@ export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): 
         return;
       }
       editor.close();
-      const form = routeForm(
-        state,
-        api,
-        rowContext,
-        () => {
-          if (blocked()) return;
-          editor.close();
-          editButton.focus();
-        },
-        route,
-        preset,
-      );
+      const close = () => {
+        if (blocked()) return;
+        editor.close();
+        editButton.focus();
+      };
+      const form = relay
+        ? relayForm(state, api, rowContext, close, route)
+        : routeForm(state, api, rowContext, close, route, preset);
       panel.append(form);
       editor.current = { owner: panel, form };
       const target = focusAccount ? form.querySelector<HTMLSelectElement>('select') : undefined;
@@ -268,7 +272,10 @@ export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): 
     });
     toggle.setAttribute('aria-label', `${route.enabled ? 'Disable' : 'Enable'} ${route.name}`);
     const controls = actions(editButton, toggle);
-    if ((route.account && !routeNativeProvider(route, state)) || routeNeedsSecret(route)) {
+    if (
+      !relay &&
+      ((route.account && !routeNativeProvider(route, state)) || routeNeedsSecret(route))
+    ) {
       controls.append(
         button(route.account ? 'Change linked account' : 'Configure API key', () =>
           edit(!!route.account),
@@ -290,11 +297,34 @@ export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): 
       routeHeader.append(badge('Disabled', 'muted'));
     }
     if (!readonly) routeHeader.append(routeAdminActions(route, panel, preset));
-    panel.append(routeHeader, display.advanced);
+    panel.append(routeHeader);
+    if (display) panel.append(display.advanced);
+    else {
+      panel.append(
+        el(
+          'p',
+          'Client token: ',
+          el('code', `${route.caller_auth.header}: ${route.caller_auth.prefix}<token>`),
+        ),
+        el(
+          'p',
+          `Rate limit: ${route.rate_limit_per_minute ? `${route.rate_limit_per_minute} requests per client per minute` : 'None'}. Redirects are refused.`,
+        ),
+        el('p', 'Allowed requests'),
+        el('ul', ...(route.allow ?? []).map((entry) => el('li', el('code', entry)))),
+      );
+      if (route.client_values?.length)
+        panel.append(el('p', `Per-client headers: ${route.client_values.join(', ')}`));
+      if (Object.keys(route.set_headers).length)
+        panel.append(
+          el('p', `Fixed or key-backed headers: ${Object.keys(route.set_headers).join(', ')}`),
+        );
+    }
     routesSection.append(panel);
   }
   connection.append(routesSection);
-  if (!readonly) {
+  if (relay) connection.append(relayPreview(group.id, state, api, componentContext()));
+  if (!readonly && !relay) {
     const additions = missingCompanions(group, state).map((preset) => {
       const addRoute = button(`Add ${preset.label} route`, () => {
         if (blocked()) return;
@@ -408,6 +438,7 @@ export function providerDetail(group: ProviderGroup, deps: ProviderDetailDeps): 
   if (!readonly) tabs.push({ id: 'settings', label: 'Settings', panel: settingsPanel() });
 
   const head = el('div', title, meta);
+  if (check) head.append(check);
   head.className = 'provider-detail-head';
   const view = el(
     'section',

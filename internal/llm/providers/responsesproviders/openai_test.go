@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/openaiapi"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 func TestParseModelEffort(t *testing.T) {
@@ -511,5 +512,66 @@ func TestOpenAIProviderWebSocketUsesEndpointHeaders(t *testing.T) {
 	got := <-handshakes
 	if got != (handshake{"/v1/responses", "org-ws", "proj-ws", composeBetaHeader("custom=v1", responsesWebSocketBetaHeader)}) {
 		t.Fatalf("handshake = %#v", got)
+	}
+}
+
+func TestOpenAIProviderDelegatedEndpointIgnoresOpenAIEnvHeaders(t *testing.T) {
+	t.Setenv(openaiapi.EnvOrganization, "local-org")
+	t.Setenv(openaiapi.EnvProject, "local-project")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("OpenAI-Organization") != "" || r.Header.Get("OpenAI-Project") != "" || r.Header.Get("X-Extra") != "" || r.Header.Get("OpenAI-Beta") != "" {
+			t.Error("delegated endpoint received direct-only headers")
+		}
+		if r.Header.Get("Authorization") != "Bearer proxy-token" || r.Header.Get("X-Term-LLM-Proxy-App") != "term-llm" {
+			t.Error("delegated endpoint lost proxy auth or attribution")
+		}
+		if r.URL.Path == "/delegated/models" {
+			_, _ = io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\"}}\n\n")
+	}))
+	defer server.Close()
+	root := server.URL + "/delegated"
+	if err := proxyclient.Register([]proxyclient.Binding{{Root: root, Kind: "openai", Token: "proxy-token"}}); err != nil {
+		t.Fatal(err)
+	}
+	provider := NewOpenAIProviderWithOptions("proxy-token", "gpt-5.2", OpenAIProviderOptions{Endpoint: openaiapi.Endpoint{BaseURL: root, Headers: map[string]string{"X-Extra": "local-only", "OpenAI-Beta": "local-only"}}})
+	if _, err := provider.ListModels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s, err := provider.Stream(context.Background(), Request{Messages: []Message{UserText("hi")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainOpenCodeGoStream(t, s)
+}
+
+func TestOpenAIProviderDoesNotFollowRedirectsOutsideEndpoint(t *testing.T) {
+	clearOpenAIEndpointEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/outside" {
+			t.Error("followed a redirect outside the explicitly configured endpoint")
+			return
+		}
+		if r.Header.Get("OpenAI-Beta") != "custom=v1" {
+			t.Error("configured beta did not arrive at the initial endpoint")
+		}
+		http.Redirect(w, r, "/outside", http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	p := NewOpenAIProviderWithOptions("native", "gpt-5.2", OpenAIProviderOptions{Endpoint: openaiapi.Endpoint{BaseURL: server.URL + "/chosen", Headers: map[string]string{"openai-beta": "custom=v1"}}})
+	_, err := p.ListModels(context.Background())
+	var statusErr *HTTPStatusError
+	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("ListModels error = %v, want HTTP 307", err)
+	}
+	s, err := p.Stream(context.Background(), Request{Messages: []Message{UserText("hi")}})
+	if s != nil {
+		s.Close()
+	}
+	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("Stream error = %v, want HTTP 307", err)
 	}
 }

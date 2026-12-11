@@ -681,55 +681,12 @@ func (e CompactionEnv) Handover(ctx context.Context, provider core.Provider, mod
 	// A settled assistant response is the exact provider boundary from which a
 	// handover can branch. Reuse that server-side state when the provider supports
 	// an isolated native fork; otherwise preserve the established full-history path.
-	var handoverProvider core.Provider
-	forked := options.AllowProviderFork && settledBoundary
-	if forked {
-		handoverProvider, forked = e.forkProvider(provider)
-	}
-
-	var reqMessages []core.Message
-	if forked {
-		// Claude CLI consumes this out-of-band as --system-prompt. Responses
-		// continuation deliberately filters it and sends only policy + trigger.
-		if currentSystemPrompt != "" {
-			reqMessages = append(reqMessages, core.SystemText(currentSystemPrompt))
-		}
-		reqMessages = append(reqMessages, policy, trigger)
-	} else {
-		handoverProvider = e.isolatedProvider(provider)
-		inputLimit := config.InputLimit
-		if inputLimit <= 0 {
-			inputLimit = e.inputLimitForModel(model)
-		}
-		reqMessages = buildHelperRequestMessages(
-			currentSystemPrompt,
-			messages,
-			inputLimit,
-			"I'll now prepare the handover briefing.",
-			policy,
-			trigger,
-		)
-	}
-
-	budget := 12_000 // Slightly larger budget than compaction for handover precision
-	budget = e.clampOutputTokens(budget, model)
-
-	stream, err := handoverProvider.Stream(ctx, core.Request{
-		Model:                          model,
-		Messages:                       reqMessages,
-		MaxOutputTokens:                budget,
-		MaxTurns:                       1,
-		Ephemeral:                      !forked,
-		IncludeDeveloperInContinuation: forked,
-	})
+	collected, err := e.runHandoverWithFallback(
+		ctx, provider, config, model, currentSystemPrompt, messages, policy, trigger,
+		options.AllowProviderFork && settledBoundary,
+	)
 	if err != nil {
-		return nil, fmt.Errorf("handover stream failed: %w", err)
-	}
-	defer stream.Close()
-
-	collected, err := core.CollectTextStream(stream, nil)
-	if err != nil {
-		return nil, fmt.Errorf("handover recv failed: %w", err)
+		return nil, err
 	}
 	if strings.TrimSpace(collected.Text) == "" {
 		return nil, fmt.Errorf("handover produced empty document")

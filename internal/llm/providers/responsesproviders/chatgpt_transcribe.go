@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -17,6 +16,8 @@ import (
 	"github.com/term-llm/term-llm/internal/credentials"
 	"github.com/term-llm/term-llm/internal/llm/providers/transcription"
 	"github.com/term-llm/term-llm/internal/oauth"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 // chatGPTTranscribeURL is the ChatGPT backend speech-to-text endpoint used by
@@ -49,6 +50,17 @@ func TranscribeChatGPT(ctx context.Context, filePath, language string) (string, 
 
 // TranscribeChatGPTWithBaseURL uses a custom API root while keeping OAuth refresh unchanged.
 func TranscribeChatGPTWithBaseURL(ctx context.Context, filePath, language, baseURL string) (string, error) {
+	return TranscribeChatGPTWithEndpoint(ctx, filePath, language, providerhttp.Endpoint{BaseURL: baseURL})
+}
+
+// TranscribeChatGPTWithEndpoint applies extras only to the transcription upload
+// endpoint and its auth retry, never to OAuth or a redirect destination.
+func TranscribeChatGPTWithEndpoint(ctx context.Context, filePath, language string, endpoint providerhttp.Endpoint) (string, error) {
+	headerExtras, err := providerhttp.NormalizeHeaders(endpoint.Headers, "ChatGPT-Account-ID", "originator", "User-Agent")
+	if err != nil {
+		return "", err
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(endpoint.BaseURL), "/")
 	contentType, err := chatGPTAudioContentType(filePath)
 	if err != nil {
 		return "", err
@@ -79,13 +91,13 @@ func TranscribeChatGPTWithBaseURL(ctx context.Context, filePath, language, baseU
 		}
 	}
 
-	upload := chatGPTTranscriptionUpload{filePath: filePath, contentType: contentType, language: language, baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/")}
-	resp, err := upload.send(ctx, creds)
+	upload := chatGPTTranscriptionUpload{filePath: filePath, contentType: contentType, language: language, baseURL: baseURL, headers: headerExtras}
+	resp, closeUpload, err := upload.send(ctx, creds)
 	if err != nil {
 		return "", err
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		resp.Body.Close()
+		closeUpload()
 		rejected := creds.AccessToken
 		if err := refreshRejectedChatGPTTranscribeCreds(creds, rejected); err != nil {
 			return "", chatGPTTranscribeRefreshError(creds, err)
@@ -93,12 +105,12 @@ func TranscribeChatGPTWithBaseURL(ctx context.Context, filePath, language, baseU
 		if creds.AccessToken == rejected && !creds.Delegated() {
 			return "", fmt.Errorf("chatgpt transcription: ChatGPT rejected the session (HTTP 401); %s again", chatGPTTranscribeLoginHint)
 		}
-		resp, err = upload.send(ctx, creds)
+		resp, closeUpload, err = upload.send(ctx, creds)
 		if err != nil {
 			return "", err
 		}
 	}
-	defer resp.Body.Close()
+	defer closeUpload()
 	return decodeChatGPTTranscription(resp)
 }
 
@@ -117,12 +129,13 @@ func chatGPTTranscribeRefreshError(creds *credentials.ChatGPTCredentials, err er
 
 type chatGPTTranscriptionUpload struct {
 	filePath, contentType, language, baseURL string
+	headers                                  map[string]string
 }
 
-func (u chatGPTTranscriptionUpload) send(ctx context.Context, creds *credentials.ChatGPTCredentials) (*http.Response, error) {
+func (u chatGPTTranscriptionUpload) send(ctx context.Context, creds *credentials.ChatGPTCredentials) (*http.Response, func(), error) {
 	f, err := os.Open(u.filePath)
 	if err != nil {
-		return nil, fmt.Errorf("open audio file: %w", err)
+		return nil, nil, fmt.Errorf("open audio file: %w", err)
 	}
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
@@ -138,7 +151,7 @@ func (u chatGPTTranscriptionUpload) send(ctx context.Context, creds *credentials
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, pr)
 	if err != nil {
 		_ = pr.CloseWithError(err)
-		return nil, fmt.Errorf("build chatgpt transcription request: %w", err)
+		return nil, nil, fmt.Errorf("build chatgpt transcription request: %w", err)
 	}
 	for name, value := range ChatGPTRequestHeaders(creds) {
 		req.Header.Set(name, value)
@@ -147,26 +160,19 @@ func (u chatGPTTranscriptionUpload) send(ctx context.Context, creds *credentials
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := proxyclient.Do(chatGPTHTTPClient, req)
+	resp, err := proxyclient.Do(directEndpointClient(chatGPTHTTPClient, endpoint, true, u.headers), req)
 	if err != nil {
 		_ = pr.CloseWithError(err)
-		return nil, fmt.Errorf("chatgpt transcription request: %w", err)
+		return nil, nil, fmt.Errorf("chatgpt transcription request: %w", err)
 	}
 	// The server may answer (401, 403, 429) before reading the whole upload;
 	// closing the pipe with the response guarantees the writer goroutine and
-	// audio file are released.
-	resp.Body = pipeClosingBody{ReadCloser: resp.Body, pipe: pr}
-	return resp, nil
-}
-
-type pipeClosingBody struct {
-	io.ReadCloser
-	pipe *io.PipeReader
-}
-
-func (b pipeClosingBody) Close() error {
-	_ = b.pipe.Close()
-	return b.ReadCloser.Close()
+	// audio file are released. Keep the response body unwrapped so its scoped
+	// diagnostic metadata is available when decoding the response.
+	return resp, func() {
+		_ = pr.Close()
+		_ = resp.Body.Close()
+	}, nil
 }
 
 func writeChatGPTTranscriptionBody(mw *multipart.Writer, filename, contentType string, file io.Reader, language string) (err error) {
@@ -219,7 +225,7 @@ func decodeChatGPTTranscription(resp *http.Response) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		body := transcription.ReadLimitedBody(resp.Body, transcription.ErrorBodyLimit)
 		if resp.StatusCode == http.StatusTooManyRequests {
-			if err := parseChatGPTRateLimitError([]byte(body), resp.Header); err != nil {
+			if err := parseChatGPTRateLimitResponse(resp, []byte(body)); err != nil {
 				return "", err
 			}
 		}
@@ -230,7 +236,7 @@ func decodeChatGPTTranscription(resp *http.Response) (string, error) {
 		if resp.StatusCode == http.StatusForbidden && isCloudflareChallenge(resp.Header, body) {
 			message = fmt.Sprintf("chatgpt transcription error %d: blocked by a Cloudflare challenge on %s; this endpoint is undocumented and may be unavailable from this network — use another transcription provider", resp.StatusCode, chatGPTTranscribeURL)
 		}
-		return "", newHTTPStatusErrorMessageString(message, resp.StatusCode, resp.Status, resp.Header, body)
+		return "", newHTTPStatusErrorMessage(message, resp, []byte(body))
 	}
 
 	var result transcription.Response

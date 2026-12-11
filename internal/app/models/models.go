@@ -13,12 +13,9 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
-	"github.com/term-llm/term-llm/internal/llm/providers/anthropic"
+	"github.com/term-llm/term-llm/internal/llm/factory"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
 	"github.com/term-llm/term-llm/internal/llm/providers/gemini"
-	"github.com/term-llm/term-llm/internal/llm/providers/ollama"
-	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
-	"github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
 	"github.com/term-llm/term-llm/internal/providerspec"
 )
 
@@ -33,9 +30,7 @@ type Options struct {
 }
 
 // ModelLister is an interface for providers that can list available models
-type ModelLister interface {
-	ListModels(ctx context.Context) ([]core.ModelInfo, error)
-}
+type ModelLister = llm.ModelLister
 
 // supportsModelListing reports whether providerType can list models upstream:
 // built-ins per the provider registry, plus generic OpenAI-compatible servers.
@@ -83,11 +78,13 @@ func (o *Options) Run(cmd *cobra.Command, args []string) error {
 
 	// Get provider config - handle built-in providers that may not be explicitly configured
 	providerCfg, configured := cfg.Providers[providerName]
+	if llm.CatalogRequiresBaseURL(providerName, providerCfg) {
+		return fmt.Errorf("provider %q requires base_url to list models", providerName)
+	}
 	if configured && !o.Stale {
-		if err := cfg.ResolveProviderCredentials(providerName); err != nil {
+		if err := providerCfg.ResolveCredentials(providerName); err != nil {
 			return fmt.Errorf("provider %q: %w", providerName, err)
 		}
-		providerCfg = cfg.Providers[providerName]
 		if err := providerCfg.ResolveForInference(); err != nil {
 			return fmt.Errorf("provider %q: %w", providerName, err)
 		}
@@ -132,7 +129,7 @@ func (o *Options) Run(cmd *cobra.Command, args []string) error {
 		models, err = lister.ListModels(ctx)
 	}
 	if err == nil {
-		refreshModelListCaches(providerName, providerCfg, models)
+		refreshModelListCaches(providerType, models)
 	}
 	if err != nil {
 		// Provide helpful error messages for common issues
@@ -200,18 +197,15 @@ type modelListerConstructor func(providerName string, providerType config.Provid
 
 // modelListerConstructors binds model listing behavior to registry listing kinds.
 var modelListerConstructors = map[providerspec.ModelListing]modelListerConstructor{
-	providerspec.ModelListingAnthropic: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		return newAnthropicModelLister(providerCfg)
+	providerspec.ModelListingAnthropic: endpointModelLister,
+	providerspec.ModelListingAPIKey: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, _ bool) (ModelLister, error) {
+		if providerType == config.ProviderTypeGemini {
+			return newGeminiModelLister(providerCfg)
+		}
+		return llm.NewEndpointModelLister(providerName, providerCfg)
 	},
-	providerspec.ModelListingAPIKey: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		return newAPIKeyModelLister(providerType, providerCfg)
-	},
-	providerspec.ModelListingChatGPT: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		return newChatGPTModelLister(providerCfg.Model, providerCfg.BaseURL)
-	},
-	providerspec.ModelListingCopilot: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		return newCopilotModelLister(providerCfg.Model, configured, providerCfg.BaseURL)
-	},
+	providerspec.ModelListingChatGPT: endpointModelLister,
+	providerspec.ModelListingCopilot: endpointModelLister,
 	providerspec.ModelListingCursorBin: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
 		return clibin.NewCursorBinProvider(providerCfg.Model, providerCfg.Env), nil
 	},
@@ -219,7 +213,7 @@ var modelListerConstructors = map[providerspec.ModelListing]modelListerConstruct
 		return clibin.NewGrokBinProvider(providerCfg.Model, providerCfg.Env), nil
 	},
 	providerspec.ModelListingAgyBin: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		return clibin.NewAgyBinProvider(providerCfg.Model, providerCfg.Env), nil
+		return factory.NewAgyProviderFor(providerName, &providerCfg)
 	},
 	providerspec.ModelListingClaudeBin: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
 		lister := liveCLIBinModelLister{list: clibin.NewClaudeBinProvider(providerCfg.Model, providerCfg.Env).ListModels, providerName: providerName}
@@ -234,32 +228,16 @@ var modelListerConstructors = map[providerspec.ModelListing]modelListerConstruct
 	providerspec.ModelListingVibeBin: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
 		return liveCLIBinModelLister{list: clibin.NewVibeBinProvider(providerCfg.Model, providerCfg.Env).ListModels, providerName: providerName}, nil
 	},
-	providerspec.ModelListingCompatible: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		return newOpenAICompatibleModelLister(providerName, providerCfg)
-	},
-	providerspec.ModelListingOllama: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		return ollama.New(providerCfg.BaseURL, providerCfg.Model, ollama.Options{}), nil
-	},
-	providerspec.ModelListingZen: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		p := responsesproviders.NewZenProvider(providerCfg.ResolvedAPIKey, "")
-		p.SetBaseURL(providerCfg.BaseURL)
-		return p, nil
-	},
-	providerspec.ModelListingOpenCodeGo: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		apiKey := modelListAPIKey(providerCfg.ResolvedAPIKey, "OPENCODE_API_KEY")
-		// The Go model and metadata endpoints are public; a key is required only
-		// when the returned provider is used for inference.
-		return responsesproviders.NewOpenCodeGoProviderWithBaseURL(apiKey, providerCfg.Model, providerCfg.BaseURL), nil
-	},
-	providerspec.ModelListingGrok: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		return newGrokModelLister(providerCfg.Model, providerCfg.BaseURL)
-	},
-	providerspec.ModelListingNearAI: func(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
-		apiKey := modelListAPIKey(providerCfg.ResolvedAPIKey, "NEARAI_API_KEY")
-		p := opencompat.NewNearAIProvider(apiKey, providerCfg.Model)
-		p.SetBaseURL(providerCfg.BaseURL)
-		return p, nil
-	},
+	providerspec.ModelListingCompatible: endpointModelLister,
+	providerspec.ModelListingOllama:     endpointModelLister,
+	providerspec.ModelListingZen:        endpointModelLister,
+	providerspec.ModelListingOpenCodeGo: endpointModelLister,
+	providerspec.ModelListingGrok:       endpointModelLister,
+	providerspec.ModelListingNearAI:     endpointModelLister,
+}
+
+func endpointModelLister(providerName string, _ config.ProviderType, pc config.ProviderConfig, _ bool) (ModelLister, error) {
+	return llm.NewEndpointModelLister(providerName, pc)
 }
 
 func newModelLister(providerName string, providerType config.ProviderType, providerCfg config.ProviderConfig, configured bool) (ModelLister, error) {
@@ -278,15 +256,8 @@ func newModelLister(providerName string, providerType config.ProviderType, provi
 	if !ok {
 		return nil, nil
 	}
+	providerCfg.Type = providerType
 	return constructor(providerName, providerType, providerCfg, configured)
-}
-
-func newAnthropicModelLister(providerCfg config.ProviderConfig) (ModelLister, error) {
-	provider, err := anthropic.NewAnthropicProviderWithOptions(providerCfg.ResolvedAPIKey, providerCfg.Model, providerCfg.Credentials, anthropic.AnthropicProviderOptions{BaseURL: providerCfg.BaseURL, Headers: providerCfg.Headers})
-	if err != nil {
-		return nil, fmt.Errorf("anthropic: %w", err)
-	}
-	return provider, nil
 }
 
 // liveCLIBinModelLister asks a companion CLI (claude-bin, vibe-bin) for its
@@ -322,126 +293,6 @@ func (l liveCLIBinModelLister) ListModels(ctx context.Context) ([]core.ModelInfo
 	return fallback, nil
 }
 
-func newChatGPTModelLister(model, baseURL string) (ModelLister, error) {
-	provider, err := responsesproviders.NewChatGPTProviderWithOptions(model, responsesproviders.ChatGPTProviderOptions{BaseURL: baseURL})
-	if err != nil {
-		return nil, fmt.Errorf("chatgpt provider: %w", err)
-	}
-	return provider, nil
-}
-
-func newCopilotModelLister(configuredModel string, configured bool, baseURL string) (ModelLister, error) {
-	// Copilot uses OAuth - create provider which will prompt for auth if needed
-	model := ""
-	if configured {
-		model = configuredModel
-	}
-	provider, err := responsesproviders.NewCopilotProviderWithBaseURL(model, baseURL)
-	if err != nil {
-		return nil, fmt.Errorf("copilot provider: %w", err)
-	}
-	provider.SetBaseURL(baseURL)
-	return provider, nil
-}
-
-func newOpenAICompatibleModelLister(providerName string, providerCfg config.ProviderConfig) (ModelLister, error) {
-	if providerCfg.BaseURL == "" {
-		return nil, fmt.Errorf("provider '%s' requires base_url to be configured", providerName)
-	}
-	return opencompat.NewOpenAICompatProvider(providerCfg.BaseURL, providerCfg.ResolvedAPIKey, "", providerName), nil
-}
-
-func newGrokModelLister(model, baseURL string) (ModelLister, error) {
-	provider, err := responsesproviders.NewGrokProviderWithOptions(model, responsesproviders.GrokProviderOptions{BaseURL: baseURL})
-	if err != nil {
-		return nil, fmt.Errorf("grok provider: %w", err)
-	}
-	return provider, nil
-}
-
-// apiKeyModelListers retain provider-specific endpoint and error semantics.
-var apiKeyModelListers = map[config.ProviderType]func(config.ProviderConfig) (ModelLister, error){
-	config.ProviderTypeGemini: newGeminiModelLister,
-	config.ProviderTypeOpenAI: func(providerCfg config.ProviderConfig) (ModelLister, error) {
-		apiKey, err := requiredModelListAPIKey(providerCfg.ResolvedAPIKey, "OPENAI_API_KEY", "openai")
-		if err != nil {
-			return nil, err
-		}
-		return responsesproviders.NewOpenAIProviderWithOptions(apiKey, providerCfg.Model, responsesproviders.OpenAIProviderOptions{Endpoint: providerCfg.OpenAIEndpoint()}), nil
-	},
-	config.ProviderTypeOpenRouter: func(providerCfg config.ProviderConfig) (ModelLister, error) {
-		apiKey, err := requiredModelListAPIKey(providerCfg.ResolvedAPIKey, "OPENROUTER_API_KEY", "openrouter")
-		if err != nil {
-			return nil, err
-		}
-		p := opencompat.NewOpenRouterProvider(apiKey, "", providerCfg.AppURL, providerCfg.AppTitle)
-		p.SetBaseURL(providerCfg.BaseURL)
-		return p, nil
-	},
-	config.ProviderTypeXAI: func(providerCfg config.ProviderConfig) (ModelLister, error) {
-		apiKey, err := requiredModelListAPIKey(providerCfg.ResolvedAPIKey, "XAI_API_KEY", "xAI")
-		if err != nil {
-			return nil, err
-		}
-		p := opencompat.NewXAIProvider(apiKey, providerCfg.Model)
-		p.SetBaseURL(providerCfg.BaseURL)
-		return p, nil
-	},
-	config.ProviderTypeVenice: func(providerCfg config.ProviderConfig) (ModelLister, error) {
-		apiKey, err := requiredModelListAPIKey(providerCfg.ResolvedAPIKey, "VENICE_API_KEY", "Venice")
-		if err != nil {
-			return nil, err
-		}
-		p := opencompat.NewVeniceProvider(apiKey, providerCfg.Model)
-		p.SetBaseURL(providerCfg.BaseURL)
-		return p, nil
-	},
-	config.ProviderTypeSambaNova: func(providerCfg config.ProviderConfig) (ModelLister, error) {
-		apiKey, err := requiredModelListAPIKey(providerCfg.ResolvedAPIKey, "SAMBANOVA_API_KEY", "SambaNova")
-		if err != nil {
-			return nil, err
-		}
-		p := opencompat.NewSambaNovaProvider(apiKey, providerCfg.Model)
-		p.SetBaseURL(providerCfg.BaseURL)
-		return p, nil
-	},
-	providerspec.TypeObscurify: func(providerCfg config.ProviderConfig) (ModelLister, error) {
-		apiKey := modelListAPIKey(providerCfg.ResolvedAPIKey, "OBSCURIFY_API_KEY")
-		p := opencompat.NewObscurifyProvider(apiKey, providerCfg.Model)
-		p.SetBaseURL(providerCfg.BaseURL)
-		return p, nil
-	},
-	config.ProviderTypeTrustedRouter: func(providerCfg config.ProviderConfig) (ModelLister, error) {
-		apiKey := modelListAPIKey(providerCfg.ResolvedAPIKey, "TRUSTEDROUTER_API_KEY")
-		p := opencompat.NewTrustedRouterProvider(apiKey, providerCfg.Model)
-		p.SetBaseURL(providerCfg.BaseURL)
-		return p, nil
-	},
-}
-
-func newAPIKeyModelLister(providerType config.ProviderType, providerCfg config.ProviderConfig) (ModelLister, error) {
-	constructor := apiKeyModelListers[providerType]
-	if constructor == nil {
-		return nil, nil
-	}
-	return constructor(providerCfg)
-}
-
-func modelListAPIKey(configuredKey, envVar string) string {
-	if configuredKey != "" {
-		return configuredKey
-	}
-	return os.Getenv(envVar)
-}
-
-func requiredModelListAPIKey(configuredKey, envVar, label string) (string, error) {
-	apiKey := modelListAPIKey(configuredKey, envVar)
-	if apiKey == "" {
-		return "", fmt.Errorf("%s API key not configured. Set %s or configure api_key", label, envVar)
-	}
-	return apiKey, nil
-}
-
 func modelListTimeout(providerType config.ProviderType) time.Duration {
 	if spec, ok := providerspec.ByType(providerType); ok && spec.ModelListTimeoutSeconds > 0 {
 		return time.Duration(spec.ModelListTimeoutSeconds) * time.Second
@@ -449,43 +300,12 @@ func modelListTimeout(providerType config.ProviderType) time.Duration {
 	return 10 * time.Second
 }
 
-func refreshModelListCaches(providerName string, providerCfg config.ProviderConfig, models []core.ModelInfo) {
-	providerType := config.InferProviderType(providerName, providerCfg.Type)
+func refreshModelListCaches(providerType config.ProviderType, models []core.ModelInfo) {
 	switch providerType {
-	case config.ProviderTypeOpenRouter:
-		if providerCfg.BaseURL == "" {
-			opencompat.RefreshOpenRouterCacheSync(providerCfg.ResolvedAPIKey, models)
-		} else {
-			llm.RefreshEndpointCacheSync(providerCfg, models)
-		}
-	case config.ProviderTypeTrustedRouter:
-		if providerCfg.BaseURL == "" {
-			opencompat.RefreshTrustedRouterCacheSync(models)
-		} else {
-			llm.RefreshEndpointCacheSync(providerCfg, models)
-		}
 	case config.ProviderTypeCursorBin:
 		clibin.RefreshCursorBinCacheSync(models)
 	case config.ProviderTypeGrokBin:
 		clibin.RefreshGrokBinCacheSync(models)
-	case config.ProviderTypeAgyBin:
-		clibin.RefreshAgyBinCacheSync(models)
-	default:
-		// Endpoint-defined catalogs (custom OpenAI base URLs, generic
-		// OpenAI-compatible servers) are cached per endpoint+credential
-		// so shell completion can offer the same list offline.
-		if llm.UsesEndpointModelCatalog(providerName, providerCfg) {
-			llm.RefreshEndpointCacheSync(providerCfg, models)
-		}
-	}
-}
-
-func providerHasModelPricing(providerType config.ProviderType) bool {
-	switch providerType {
-	case config.ProviderTypeOpenRouter, config.ProviderTypeZen, config.ProviderTypeNearAI, config.ProviderTypeSambaNova, providerspec.TypeObscurify, config.ProviderTypeTrustedRouter:
-		return true
-	default:
-		return false
 	}
 }
 
@@ -494,7 +314,7 @@ func printModelList(providerName string, providerType config.ProviderType, model
 	fmt.Printf("Available models from %s:\n\n", providerName)
 
 	// Only these providers return or have known pricing info
-	providerHasPricing := providerHasModelPricing(providerType)
+	providerHasPricing := providerType == config.ProviderTypeOpenRouter || providerType == config.ProviderTypeCopilot || providerType == config.ProviderTypeZen || providerType == config.ProviderTypeNearAI || providerType == config.ProviderTypeSambaNova || providerType == providerspec.TypeObscurify || providerType == config.ProviderTypeTrustedRouter
 
 	for _, m := range models {
 		printModelRow(providerType, m, providerHasPricing)
@@ -517,7 +337,11 @@ func printModelRow(providerType config.ProviderType, m core.ModelInfo, providerH
 	if providerType == config.ProviderTypeChatGPT {
 		fmt.Print(" " + chatGPTContextSummary(m))
 	} else if ctxStr := llm.FormatTokenCount(m.InputLimit); ctxStr != "" {
-		fmt.Printf(" [%s input]", ctxStr)
+		if out := llm.FormatTokenCount(m.OutputLimit); out != "" {
+			fmt.Printf(" [%s input, %s output]", ctxStr, out)
+		} else {
+			fmt.Printf(" [%s input]", ctxStr)
+		}
 	}
 	if len(m.ReasoningEfforts) > 0 {
 		fmt.Printf(" (effort: %s)", strings.Join(m.ReasoningEfforts, ", "))

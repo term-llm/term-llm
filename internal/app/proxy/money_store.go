@@ -470,7 +470,7 @@ func (s *Service) moneyAPI(w http.ResponseWriter, r *http.Request, path string) 
 func (s *Service) finalizeMoney(rec *Record, route Route) {
 	rec.Provider = route.Name
 	rec.SpeedTierBasis = requestSpeedTierBasis(rec.Usage, route)
-	input := MoneyInput{Billing: route.Billing, Provider: route.Name, UsageState: "unknown", RefusedBeforeDispatch: rec.Outcome == "denied"}
+	input := MoneyInput{Billing: route.Billing, Provider: route.Name, UsageState: "unknown", RefusedBeforeDispatch: rec.Outcome == "denied" || rec.Outcome == "rate_limited"}
 	if money := reportedVeniceMoney(rec, input); money != nil {
 		rec.Money = money
 		return
@@ -485,6 +485,12 @@ func (s *Service) finalizeMoney(rec *Record, route Route) {
 	}
 	if rec.Usage != nil {
 		input = pricing.InputFromUsage(input, *rec.Usage)
+		if rec.Outcome == "complete" && rec.Status >= 200 && rec.Status < 300 {
+			if money := pricing.ReportedCopilot(input, rec.Usage.Usage.CopilotNanoAIU, rec.Ended); money != nil {
+				rec.Money = money
+				return
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

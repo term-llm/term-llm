@@ -82,7 +82,7 @@ func TestAdminPurgeAllRevokedCallers(t *testing.T) {
 	want := map[string]bool{}
 	for _, key := range []string{"", "ak_test"} {
 		for _, revoked := range []bool{false, true} {
-			c, _, err := s.store.insertCaller(ctx, "Client", nil, s.snap, key, "")
+			c, _, err := s.store.insertCaller(ctx, "Client", nil, s.snap, key, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

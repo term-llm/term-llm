@@ -13,6 +13,7 @@ import (
 	"github.com/term-llm/term-llm/internal/classify/openai"
 	"github.com/term-llm/term-llm/internal/classify/typesafe"
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/providerhttp"
 )
 
 // Connection holds the resolved settings used to construct a backend.
@@ -26,7 +27,7 @@ type Connection struct {
 	AccountID string
 	Timeout   time.Duration
 	// Headers are the resolved extra request headers. For the openai type,
-	// OpenAI-Organization/OpenAI-Project fall back to OPENAI_ORG_ID/OPENAI_PROJECT_ID.
+	// at the default Platform root OpenAI-Organization/OpenAI-Project fall back to OPENAI_ORG_ID/OPENAI_PROJECT_ID.
 	Headers map[string]string
 	// Images is the typesafe image format (classify.providers.<name>.images);
 	// empty disables images for that type.
@@ -85,15 +86,36 @@ func resolveDirect(provider config.ClassifyProviderConfig, baseOverride string, 
 			return conn, fmt.Errorf("resolve classify provider account ID: %w", err)
 		}
 	}
-	if provider.Type == config.ClassifyProviderOpenAI {
-		conn.Headers, err = config.ResolveOpenAIHeaders(provider.Headers)
+	headerSource := provider.Headers
+	if strings.TrimSpace(baseOverride) != "" && !sameConfiguredRoot(provider, conn.BaseURL) {
+		headerSource = nil
+	}
+	if provider.Type == config.ClassifyProviderOpenAI && providerhttp.SameRoot(conn.BaseURL, provider.DefaultBaseURL()) {
+		conn.Headers, err = config.ResolveOpenAIHeaders(headerSource)
 	} else {
-		conn.Headers, err = config.ResolveHeaderValues(provider.Headers)
+		conn.Headers, err = config.ResolveHeaderValues(headerSource)
 	}
 	if err != nil {
 		return conn, fmt.Errorf("resolve classify provider %w", err)
 	}
 	return conn, nil
+}
+
+// Compare the effective configured root, but do not unlock a deferred
+// endpoint merely to see whether it matches an independent override.
+func sameConfiguredRoot(provider config.ClassifyProviderConfig, effective string) bool {
+	configured := provider.BaseURLRef()
+	if configured.IsDeferred() {
+		return false
+	}
+	base, err := configured.Resolve()
+	if err != nil {
+		return false
+	}
+	if base == "" {
+		base = provider.DefaultBaseURL()
+	}
+	return providerhttp.SameRoot(base, effective)
 }
 
 // ProviderTimeout converts the provider's timeout_seconds, rejecting values

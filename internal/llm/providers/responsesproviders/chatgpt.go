@@ -34,6 +34,7 @@ var chatGPTHTTPClient = defaultHTTPClient
 
 // ChatGPTProvider implements Provider using the ChatGPT backend API with native OAuth.
 type ChatGPTProvider struct {
+	configuredHeaders   map[string]string
 	baseURL             string
 	creds               *credentials.ChatGPTCredentials
 	model               string // Raw selection; the catalog distinguishes IDs from suffixes.
@@ -111,15 +112,19 @@ func NewChatGPTProviderWithCredsAndOptions(creds *credentials.ChatGPTCredentials
 		fileUploadPolicy: cloneFileUploadPolicy(opts.FileUploadPolicy),
 		responsesOptions: opts.Responses,
 	}
-	base, effort := model, ""
+	p.updateDisplayName()
+	return p
+}
+
+func (p *ChatGPTProvider) updateDisplayName() {
+	base, effort := p.model, ""
 	if !p.delegated() {
-		base, effort, _ = directChatGPTSelection(p.cachedDirectModelFacts, model)
+		base, effort, _ = directChatGPTSelection(p.cachedDirectModelFacts, p.model)
 	}
 	p.displayName = fmt.Sprintf("ChatGPT (%s)", base)
 	if effort != "" {
 		p.displayName = fmt.Sprintf("ChatGPT (%s, effort=%s)", base, effort)
 	}
-	return p
 }
 
 // PromptForChatGPTAuth prompts the user to authenticate with ChatGPT.
@@ -286,6 +291,10 @@ func (p *ChatGPTProvider) Stream(ctx context.Context, req Request) (Stream, erro
 		if p.baseURL != "" {
 			p.responsesClient.BaseURL = p.baseURL + "/responses"
 			p.responsesClient.WebSocketPoolKey = "chatgpt:" + p.creds.AccountID + ":" + p.responsesClient.BaseURL
+		}
+		if err := p.responsesClient.SetConfiguredHeaders(p.configuredHeaders); err != nil {
+			p.responsesClient = nil
+			return nil, err
 		}
 		p.responsesClient.UseWebSocket = p.useWebSocket
 		if p.useWebSocket {
@@ -455,9 +464,9 @@ func NewChatGPTResponsesClient(creds *credentials.ChatGPTCredentials) *Responses
 		},
 		HTTPClient:         chatGPTHTTPClient,
 		DisableServerState: true,
-		HandleError: func(statusCode int, body []byte, headers http.Header) error {
-			if statusCode == http.StatusTooManyRequests {
-				return parseChatGPTRateLimitError(body, headers)
+		HandleError: func(resp *http.Response, body []byte) error {
+			if resp.StatusCode == http.StatusTooManyRequests {
+				return parseChatGPTRateLimitResponse(resp, body)
 			}
 			return nil
 		},
@@ -606,12 +615,16 @@ type chatGPTRateLimitResponse struct {
 // The retry loop uses RetryAfter with its configured elapsed-time budget to
 // decide whether to wait and retry.
 func parseChatGPTRateLimitError(body []byte, headers http.Header) error {
+	return parseChatGPTRateLimitResponse(&http.Response{StatusCode: http.StatusTooManyRequests, Header: headers}, body)
+}
+
+func parseChatGPTRateLimitResponse(httpResp *http.Response, body []byte) error {
 	var resp chatGPTRateLimitResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
-		msg := fmt.Sprintf("rate limit exceeded (429): %s", string(body))
-		return newHTTPStatusErrorMessageString(msg, http.StatusTooManyRequests, "", headers, string(body))
+		return providerhttp.NewStatusErrorMessagef(httpResp, body, "rate limit exceeded (429): %s", body)
 	}
 
+	headers := httpResp.Header
 	resetsIn := resp.Error.ResetsInSecs
 
 	// Also check headers for reset time (more reliable)
@@ -666,7 +679,7 @@ func parseChatGPTRateLimitError(body []byte, headers http.Header) error {
 	}
 
 	return &RateLimitError{
-		Message:       msg.String(),
+		Message:       providerhttp.DiagnosticText(httpResp, msg.String()),
 		RetryAfter:    retryAfter,
 		PlanType:      resp.Error.PlanType,
 		PrimaryUsed:   primaryUsed,

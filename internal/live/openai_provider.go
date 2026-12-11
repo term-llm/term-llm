@@ -13,6 +13,9 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/providerspec"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 const (
@@ -67,15 +70,41 @@ func (p *OpenAIProvider) Start(ctx context.Context, offerSDP string, opts Sessio
 	if err != nil {
 		return nil, err
 	}
-	headers, err := config.ResolveOpenAIHeaders(p.cfg.OpenAI.Headers)
-	if err != nil {
-		return nil, fmt.Errorf("live.openai.%w", err)
+	realtime := p.cfg.OpenAI.UsesRealtime()
+	var headers map[string]string
+	if !openAILiveOperationsDelegated(base, realtime) {
+		// Neither public live transport owns OpenAI-Beta; direct endpoints may
+		// require a configured opt-in. The HTTP and WS senders scope it like
+		// other extras and omit it on delegated operations.
+		reserved := append(providerspec.ManagedHeaders(config.ProviderTypeOpenAI), "Origin")
+		raw, err := providerhttp.NormalizeHeaders(p.cfg.OpenAI.Headers, reserved...)
+		if err != nil {
+			return nil, fmt.Errorf("live.openai.%w", err)
+		}
+		headers, err = config.ResolveOpenAIHeaders(raw)
+		if err != nil {
+			return nil, fmt.Errorf("live.openai.%w", err)
+		}
 	}
 	auth := openAIAuth{APIKey: apiKey, Headers: headers}
-	if p.cfg.OpenAI.UsesRealtime() {
+	if realtime {
 		return p.startRealtime(ctx, auth, offerSDP, opts)
 	}
 	return p.startLive(ctx, auth, offerSDP, opts)
+}
+
+// A binding can select a whole endpoint or just the HTTP/WS operation paths.
+// Avoid resolving local extras entirely if both operations are delegated.
+func openAILiveOperationsDelegated(base string, realtime bool) bool {
+	callPath, sidePath := "/live/sessions", "/live/sessions"
+	if realtime {
+		callPath, sidePath = "/realtime/calls", "/realtime"
+	}
+	call, _ := openAIURL(base, callPath)
+	side, _ := openAIWebSocketURL(base, sidePath)
+	_, callDelegated := proxyclient.Lookup(call)
+	_, sideDelegated := proxyclient.Lookup(side)
+	return callDelegated && sideDelegated
 }
 
 func (p *OpenAIProvider) startRealtime(ctx context.Context, auth openAIAuth, offerSDP string, opts SessionOptions) (Session, error) {

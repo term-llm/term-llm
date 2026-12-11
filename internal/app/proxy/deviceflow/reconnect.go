@@ -11,7 +11,7 @@ const (
 
 func ReconnectEligibility(kind string, customSettings, pinned bool) Reconnect {
 	switch {
-	case kind != "chatgpt" && kind != "grok":
+	case kind != "chatgpt" && kind != "grok" && kind != "copilot":
 		return ""
 	case customSettings:
 		return CustomSettings

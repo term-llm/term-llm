@@ -28,6 +28,7 @@ type JinaProvider struct {
 	apiKey  string
 	model   string
 	baseURL string
+	headers map[string]string
 }
 
 func NewJinaProvider(apiKey string) *JinaProvider {
@@ -80,7 +81,7 @@ func (p *JinaProvider) Embed(ctx context.Context, req EmbedRequest) (*EmbeddingR
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 
 	client := &http.Client{Timeout: jinaEmbedTimeout}
-	resp, err := proxyclient.Do(client, httpReq)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(client, p.baseURL, false, p.headers), httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("Jina request failed: %w", err)
 	}

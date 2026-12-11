@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/proxyclient"
 	"io"
 	"math"
 	"net/http"
@@ -17,6 +16,8 @@ import (
 	"github.com/term-llm/term-llm/internal/grokprotocol"
 	rp "github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
 	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/providerspec"
+	"github.com/term-llm/term-llm/internal/proxyclient"
 )
 
 const (
@@ -163,17 +164,28 @@ func FetchWithAPIKey(ctx context.Context, provider, apiKey string) (*Report, err
 // FetchWithBaseURL uses the inference API root for Grok and OpenCode Go usage.
 // ChatGPT usage is a separate wham account service, not the Codex API.
 func FetchWithBaseURL(ctx context.Context, provider, apiKey, baseURL string) (*Report, error) {
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	switch strings.ToLower(strings.TrimSpace(provider)) {
+	return FetchWithEndpoint(ctx, provider, apiKey, providerhttp.Endpoint{BaseURL: baseURL})
+}
+
+// FetchWithEndpoint carries endpoint-scoped extras to same-root usage calls.
+// The separately authenticated ChatGPT account service never gets those extras.
+func FetchWithEndpoint(ctx context.Context, provider, apiKey string, endpoint providerhttp.Endpoint) (*Report, error) {
+	baseURL := strings.TrimRight(strings.TrimSpace(endpoint.BaseURL), "/")
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	headers, err := providerhttp.NormalizeHeaders(endpoint.Headers, providerspec.ManagedHeaders(providerspec.Type(provider))...)
+	if err != nil {
+		return nil, err
+	}
+	switch provider {
 	case "chatgpt":
 		return fetchChatGPTProviderUsageWithRoot(ctx, baseURL)
 	case "grok":
-		return fetchGrokProviderUsage(ctx, baseURL)
+		return fetchGrokProviderUsage(ctx, baseURL, headers)
 	case "opencode-go":
 		if strings.TrimSpace(apiKey) == "" {
 			apiKey = os.Getenv("OPENCODE_API_KEY")
 		}
-		return fetchOpenCodeGoProviderUsage(ctx, apiKey, baseURL)
+		return fetchOpenCodeGoProviderUsage(ctx, apiKey, baseURL, headers)
 	default:
 		return nil, fmt.Errorf("live usage is not supported for provider %q", provider)
 	}
@@ -246,7 +258,7 @@ func fetchChatGPTProviderUsageWithRoot(ctx context.Context, apiRoot string) (*Re
 	return normalizeChatGPTProviderUsage(decoded), nil
 }
 
-func fetchGrokProviderUsage(ctx context.Context, baseURL string) (*Report, error) {
+func fetchGrokProviderUsage(ctx context.Context, baseURL string, headers map[string]string) (*Report, error) {
 	creds, err := credentials.GetGrokCredentialsForEndpoint(baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("load Grok credentials: %w (run 'term-llm auth login grok')", err)
@@ -257,7 +269,7 @@ func fetchGrokProviderUsage(ctx context.Context, baseURL string) (*Report, error
 		}
 	}
 
-	resp, err := requestGrokProviderUsage(ctx, creds, baseURL)
+	resp, err := requestGrokProviderUsage(ctx, creds, baseURL, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +281,7 @@ func fetchGrokProviderUsage(ctx context.Context, baseURL string) (*Report, error
 		return nil, fmt.Errorf("refresh rejected Grok credentials: %w", err)
 	}
 
-	resp, err = requestGrokProviderUsage(ctx, creds, baseURL)
+	resp, err = requestGrokProviderUsage(ctx, creds, baseURL, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +300,7 @@ func closeGrokUsageResponse(resp *http.Response) {
 	_ = resp.Body.Close()
 }
 
-func requestGrokProviderUsage(ctx context.Context, creds *credentials.GrokCredentials, baseURL string) (*http.Response, error) {
+func requestGrokProviderUsage(ctx context.Context, creds *credentials.GrokCredentials, baseURL string, headers map[string]string) (*http.Response, error) {
 	endpoint := grokUsageURL
 	if baseURL != "" {
 		endpoint = baseURL + "/billing?format=credits"
@@ -311,7 +323,7 @@ func requestGrokProviderUsage(ctx context.Context, creds *credentials.GrokCreden
 	if client == nil {
 		client = http.DefaultClient
 	}
-	resp, err := proxyclient.Do(client, req)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(client, endpoint, true, headers), req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch Grok usage: %w", err)
 	}
@@ -473,7 +485,7 @@ func formatGrokUsageDollars(cents int64) string {
 	return "$" + formatGrokUsageDollarAmount(cents)
 }
 
-func fetchOpenCodeGoProviderUsage(ctx context.Context, apiKey, baseURL string) (*Report, error) {
+func fetchOpenCodeGoProviderUsage(ctx context.Context, apiKey, baseURL string, headers map[string]string) (*Report, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		return nil, fmt.Errorf("OpenCode Go usage requires an API key (configure providers.opencode-go.api_key or set OPENCODE_API_KEY)")
@@ -493,7 +505,7 @@ func fetchOpenCodeGoProviderUsage(ctx context.Context, apiKey, baseURL string) (
 	if client == nil {
 		client = http.DefaultClient
 	}
-	resp, err := proxyclient.Do(client, req)
+	resp, err := proxyclient.Do(providerhttp.WithHeaders(client, endpoint, true, headers), req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch OpenCode Go usage: %w", err)
 	}

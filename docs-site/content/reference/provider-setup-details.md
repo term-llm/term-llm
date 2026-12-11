@@ -38,7 +38,7 @@ Defaults and setup hints below come from the provider registry; credentials, pro
 | `claude-bin` | install Claude Code (claude on PATH) | `sonnet` | `haiku` |
 | `grok-bin` | install the Grok Build CLI and log in | `grok-4.6` | `grok-composer-2.5-fast` |
 | `cursor-bin` | run cursor-agent login or set CURSOR_API_KEY | `auto-smart` | `composer-2.5` |
-| `agy-bin` | install agy and complete its login | `gemini-3.6-flash-high` | `gemini-3.6-flash-low` |
+| `agy-bin` | install agy; use term-llm agy-login or a shared-login proxy | `gemini-3.6-flash-high` | `gemini-3.6-flash-low` |
 | `vibe-bin` | install Mistral Vibe and sign in with vibe | `mistral-large-4-0` | `zai-glm-5-3-flash` |
 | `ollama` | set OLLAMA_HOST or add providers.ollama to config.yaml | `qwen2.5-coder:7b` | `qwen2.5-coder:7b` |
 | `vllm` | add providers.vllm (base_url) to config.yaml | — | `Qwen/Qwen3.5-122B-A10B` |
@@ -124,6 +124,9 @@ export YDC_API_KEY=your-key
 
 # For Sofya search (used by search.provider: sofya)
 export SOFYA_API_KEY=your-key
+
+# For SpecStream search (used by search.provider: specstream)
+export SPECSTREAM_API_KEY=your-key
 ```
 
 OpenAI API-key installs default to `gpt-6.1-sol`, with `gpt-6-luna` as the lightweight control-plane model:
@@ -638,9 +641,14 @@ term-llm ask --provider cursor-bin "Explain this code"
 
 Authenticate with the companion CLI first. See the [provider inventory](/reference/providers-and-models/#credentials) for credential sources and the [CLI wire debugging guide](/guides/debugging/#audit-cli-provider-wire-traffic) for diagnosing subprocess behavior. A locally installed CLI still sends inference to its service; it is not local model hosting.
 
-`agy-bin` sends prompts over streaming JSON stdin, not command-line arguments, so large text is not subject to the operating system's per-argument limit. It also preserves oversized prompts in its private session home and restores their exact text through the compatibility proxy before model generation, avoiding agy's own user-text truncation. These private prompt artifacts remain available for native resumes and expire with the session home. Model context limits still apply; a missing or corrupt required artifact causes an error rather than silently losing text.
-
-Each persisted session, including a subagent continued with `continue_agent`, resumes its own explicit agy conversation ID when the saved history and native conversation database are available. Temporary script-cell context does not invalidate that history. Missing/incompatible state or edited history starts a new native conversation with the saved transcript instead; `--debug` reports the continuation mode, reason, message counts, and prompt size without logging prompt content. Sessions saved before the stable-history boundary format upgrade require a one-time transcript fallback.
+For personal `agy-bin`, use `term-llm agy-login` if agy asks for authentication.
+The ACP harness receives prompts over stdin. Large text or tool results can
+be spilled into session-scoped storage for `read_spill`; term-llm does not
+rewrite generation requests. Compatible history resumes through ACP; edited,
+legacy or foreign-profile history starts a fresh conversation with transcript
+replay. See [Antigravity (ACP)](/reference/providers-and-models/#antigravity-acp)
+for limits and the separate shared-login proxy configuration. Use `--debug`,
+not CLI wire audit, for agy lifecycle diagnostics.
 
 ### Mistral Vibe CLI
 

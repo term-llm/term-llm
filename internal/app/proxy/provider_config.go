@@ -35,6 +35,9 @@ func mergeProviderConfigUpdates(providers map[string]Provider, updates map[strin
 		if !ok {
 			return fmt.Errorf("unknown provider %s", id)
 		}
+		if p.Family == relayFamily && strings.TrimSpace(raw) != "" {
+			return fmt.Errorf("relay providers cannot have client configuration")
+		}
 		p.Client = nil
 		if strings.TrimSpace(raw) != "" {
 			cfg, err := proxyprofile.ParseClientProviderYAML([]byte(raw))
@@ -77,7 +80,7 @@ func (s *Service) clientProviders(w http.ResponseWriter, caller Caller, classifi
 	granted := make(map[string]string)
 	byProvider := make(map[string][]clientProviderRoute)
 	for _, ar := range s.snap.routes {
-		if !ar.Enabled {
+		if !ar.Enabled || ar.relay {
 			continue
 		}
 		var authority string
@@ -94,7 +97,7 @@ func (s *Service) clientProviders(w http.ResponseWriter, caller Caller, classifi
 			continue
 		}
 		routes := byProvider[id]
-		providers = append(providers, clientProviderInfo{id, family, routes, p.Client})
+		providers = append(providers, clientProviderInfo{id, family, routes, p.Client.Advertised()})
 		for _, r := range routes {
 			granted[r.Name] = id
 		}

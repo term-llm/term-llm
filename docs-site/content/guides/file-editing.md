@@ -13,7 +13,7 @@ Edit files using natural language instructions:
 ```bash
 term-llm edit "add error handling" --file main.go
 term-llm edit "refactor to use interfaces" --file "*.go"
-term-llm edit "fix the bug" --file utils.go:45-60     # only lines 45-60
+term-llm edit "fix the bug" --file utils.go:45-60     # target lines 45-60
 term-llm edit "use the API" -f main.go -c api/client.go  # with context files
 ```
 
@@ -57,6 +57,8 @@ term-llm edit "fix this" --file main.go:-22      # start to line 22
 # Ask about specific lines
 term-llm ask -f main.go:50-100 "explain this function"
 ```
+
+With `replace`, term-llm checks that the search match is within the specified range. With `udiff` (selected by `--diff-format udiff` or `edit.diff_format: udiff`), the range is an instruction to the model, not an enforced limit. Review the full diff preview before approving, including any changes outside the requested range.
 
 ### Diff Format
 

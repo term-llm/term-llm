@@ -11,6 +11,8 @@ import (
 
 	"github.com/term-llm/term-llm/internal/cache"
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/providerhttp"
+	"github.com/term-llm/term-llm/internal/venice"
 	"gopkg.in/yaml.v3"
 )
 
@@ -221,8 +223,9 @@ func TestVeniceImageConfigModelCompletions(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("VENICE_API_KEY", "")
-	if err := cache.WriteModelInfoCache("venice-image", []cache.CachedModel{
+	t.Setenv("VENICE_API_KEY", "test-venice")
+	key := venice.MediaCacheKey(venice.CatalogScope(providerhttp.Endpoint{BaseURL: venice.BaseURL}, "test-venice"))
+	if err := cache.WriteModelInfoCache(key, []cache.CachedModel{
 		{ID: "discovered-image", Type: "image"},
 		{ID: "discovered-edit", Type: "inpaint"},
 	}); err != nil {
@@ -405,6 +408,8 @@ func TestConfigShowRedactsSensitiveRawValues(t *testing.T) {
   openai:
     api_key: sk-secret-test
     model: gpt-5.2
+    headers:
+      X-Site: provider-site-secret
   openrouter:
     management_key: sk-management-secret-test
   claude-bin:
@@ -414,6 +419,10 @@ func TestConfigShowRedactsSensitiveRawValues(t *testing.T) {
   bedrock:
     secret_access_key: aws-secret-test
     session_token: aws-session-test
+image:
+  openai:
+    headers:
+      X-Site: feature-site-secret
 `)
 	var root yaml.Node
 	if err := yaml.Unmarshal(raw, &root); err != nil {
@@ -425,12 +434,12 @@ func TestConfigShowRedactsSensitiveRawValues(t *testing.T) {
 	var buf strings.Builder
 	printAnnotatedConfig(&buf, config.GetDefaults(), rawKeys, unknownKeys, &root, true, nil)
 	out := buf.String()
-	for _, secret := range []string{"sk-secret-test", "sk-management-secret-test", "sk-ant-oat01-original", "aws-secret-test", "aws-session-test"} {
+	for _, secret := range []string{"sk-secret-test", "sk-management-secret-test", "sk-ant-oat01-original", "aws-secret-test", "aws-session-test", "provider-site-secret", "feature-site-secret"} {
 		if strings.Contains(out, secret) {
 			t.Fatalf("config output leaked sensitive value %q:\n%s", secret, out)
 		}
 	}
-	if count := strings.Count(out, "<redacted>"); count < 4 {
+	if count := strings.Count(out, "<redacted>"); count < 7 {
 		t.Fatalf("config output should redact sensitive values, got %d redactions:\n%s", count, out)
 	}
 	if !strings.Contains(out, "IS_SANDBOX: 1") {

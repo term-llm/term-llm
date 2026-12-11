@@ -99,6 +99,14 @@ Set preferences for an agent
 
 Display agent configuration
 
+### `term-llm agy-login`
+
+Sign in to a personal Antigravity profile using agy's own login flow
+
+| Flag | Type | Description |
+|---|---|---|
+| `--purge-legacy-copies` | bool | Remove legacy cached token copies and keychain links before logging in (never touches the original login) |
+
 ### `term-llm ask`
 
 Ask a question and stream the answer
@@ -510,13 +518,13 @@ Edit files using AI assistance
 | `--diff-format` | string | Force diff format: 'udiff' or 'replace' (default: auto) |
 | `--dry-run` | bool | Show what would change without applying |
 | `--file, -f` | stringArray | File(s) to edit (required, supports line ranges like file.go:10-20) |
-| `--mcp` | string | Enable MCP server(s), comma-separated (e.g., playwright,filesystem) |
+| `--mcp` | string | Starts MCP server(s) but does not expose them to the editing model; use 'ask' or 'chat' for tool-assisted edits |
 | `--provider, -p` | string | Override provider, optionally with model (e.g., openai:gpt-4o) |
 | `--read-dir` | stringArray | Directories for read_file/grep/glob/view_image tools (repeatable) |
 | `--shell-allow` | stringArray | Shell command patterns to allow (repeatable, glob syntax) |
 | `--skills` | string | Skill instructions: comma-separated names to preload, or 'none' (no skill discovery or declared capabilities) |
 | `--system-message, -m` | string | System message/instructions for the LLM (overrides config) |
-| `--tools` | string | Enable local tools (comma-separated, or 'all'): spawn_script (includes wait_script,cancel_script),read_file,write_file,edit_file,shell,grep,glob,view_image,show_media,image_generate,ask_user,spawn_agent (includes wait_agent,continue_agent,cancel_agent,list_agents),queue_agent,wait_for_jobs |
+| `--tools` | string | Not available to the editing model; use 'ask' or 'chat' for tool-assisted edits |
 | `--write-dir` | stringArray | Directories for write_file/edit_file tools (repeatable) |
 | `--yolo` | bool | Auto-approve all tool operations (for CI/container use, bypasses all prompts) |
 
@@ -562,6 +570,59 @@ Translate natural language to CLI commands
 | `--tools` | string | Enable local tools (comma-separated, or 'all'): spawn_script (includes wait_script,cancel_script),read_file,write_file,edit_file,shell,grep,glob,view_image,show_media,image_generate,ask_user,spawn_agent (includes wait_agent,continue_agent,cancel_agent,list_agents),queue_agent,wait_for_jobs |
 | `--write-dir` | stringArray | Directories for write_file/edit_file tools (repeatable) |
 | `--yolo` | bool | Auto-approve all tool operations (for CI/container use, bypasses all prompts) |
+
+### `term-llm extensions`
+
+Install and manage web extensions
+
+| Flag | Type | Description |
+|---|---|---|
+| `--dir` | string | Extensions directory (default: serve.extensions_dir or &lt;config dir&gt;/extensions) |
+
+### `term-llm extensions install`
+
+Install an extension from GitHub
+
+| Flag | Type | Description |
+|---|---|---|
+| `--accept-risk` | bool | With --yes, proceed even when the checks flag high-severity issues |
+| `--name` | string | Extension ID to install as (default: derived from the source) |
+| `--no-scan` | bool | Skip the AI review (the static check still runs) |
+| `--provider` | string | Provider and model for the AI review (provider:model); implies --scan |
+| `--scan` | bool | Always run the AI review, even for official or CSS-only extensions |
+| `--yes, -y` | bool | Install without asking for confirmation |
+
+### `term-llm extensions list`
+
+List extensions and where they came from
+
+### `term-llm extensions remove`
+
+Remove an installed extension
+
+| Flag | Type | Description |
+|---|---|---|
+| `--yes, -y` | bool | Remove without asking for confirmation |
+
+### `term-llm extensions rollback`
+
+Restore the version an extension's last update replaced
+
+### `term-llm extensions update`
+
+Review and apply updates to installed extensions
+
+| Flag | Type | Description |
+|---|---|---|
+| `--accept-risk` | bool | With --yes, proceed even when the checks flag high-severity issues |
+| `--all` | bool | Update every installed extension |
+| `--allow-js` | bool | Approve updates that add JavaScript to a CSS-only extension |
+| `--no-scan` | bool | Skip the AI review (the static check still runs) |
+| `--overwrite-local` | bool | Approve updates that replace files edited since install |
+| `--provider` | string | Provider and model for the AI review (provider:model); implies --scan |
+| `--ref` | string | Switch the tracked branch, tag or commit |
+| `--scan` | bool | Always run the AI review, even for official or CSS-only extensions |
+| `--yes, -y` | bool | Apply updates without asking for confirmation |
 
 ### `term-llm image`
 
@@ -1365,8 +1426,8 @@ Run a standalone configuration-driven credential proxy
 
 | Flag | Type | Description |
 |---|---|---|
-| `--admin-token-file` | string | Private administrator token file (only with --auth token) |
-| `--auth` | string | Browser admin authentication: passkey or token (explicit legacy/local mode) |
+| `--admin-token-file` | string | Private administrator secret file: sign-in token and Authorization: Bearer / X-Api-Key header (required with --auth bearer; optional with passkey) |
+| `--auth` | string | Admin authentication: passkey or bearer (operator secret; token is an alias) |
 | `--config` | string | Operator-owned route YAML; omit for editable UI-managed routes |
 | `--debug-payload-dir` | string | Start raw payload capture in this private directory (also controllable in the Debug UI) |
 | `--debug-payload-max-bytes` | int64 | Maximum bytes per captured body or WebSocket direction |

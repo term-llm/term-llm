@@ -327,6 +327,11 @@ func (c SearchConfig) SofyaKey() CredentialRef {
 	return Cred(c.Sofya.APIKey, "SOFYA_API_KEY")
 }
 
+// SpecStreamKey returns the SpecStream search credential.
+func (c SearchConfig) SpecStreamKey() CredentialRef {
+	return Cred(c.SpecStream.APIKey, "SPECSTREAM_API_KEY")
+}
+
 // TavilyKey returns the Tavily search credential.
 func (c SearchConfig) TavilyKey() CredentialRef {
 	return Cred(c.Tavily.APIKey, "TAVILY_API_KEY")
