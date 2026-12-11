@@ -24,7 +24,7 @@ export function NewChatControls() {
   // showing an unrelated agent as selected.
   const agentValue = effective
     ? agentChoiceValue(effective)
-    : projectActive
+    : projectActive && store.agentAutomatic.value
       ? AGENT_AUTO_VALUE
       : AGENT_CHAT_VALUE;
   const menu = pinned

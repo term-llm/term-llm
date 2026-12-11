@@ -124,7 +124,7 @@ describe('new-chat agent picker', () => {
     expect(container.querySelectorAll('.chip-popover-separator')).toHaveLength(1);
   });
 
-  it('switches to the project default when a project is selected and back to Chat', async () => {
+  it('offers No agent alongside the project default and keeps the project selected', async () => {
     const store = draftStore();
     render(
       <StoreContext.Provider value={store}>
@@ -142,8 +142,14 @@ describe('new-chat agent picker', () => {
     expect(store.effectiveAgent.value).toBe('developer');
 
     await userEvent.click(screen.getByRole('button', { name: 'Choose agent for new chat' }));
-    expect(screen.queryByRole('option', { name: 'Chat' })).toBeNull();
-    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('option', { name: 'No agent' }));
+    expect(screen.getByRole('button', { name: 'Choose agent for new chat' })).toHaveTextContent(
+      'AgentNo agent',
+    );
+    expect(screen.getByRole('button', { name: 'Choose chat or project' })).toHaveTextContent(
+      'ProjectAlpha',
+    );
+    expect(store.effectiveAgent.value).toBe('');
 
     await userEvent.click(screen.getByRole('button', { name: 'Choose chat or project' }));
     await userEvent.click(screen.getByRole('option', { name: 'No project' }));

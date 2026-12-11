@@ -291,6 +291,8 @@ Shell control uses authenticated HTTP mutations plus a resumable SSE response ra
 
 The built-in Web UI fetches `GET /ui/v1/capabilities` before rendering project controls and uses the bounded grouped `GET /ui/v1/sidebar` projection. Project creation supports `POST /ui/v1/projects?dry_run=1` to preview canonical server-path and Git-root normalization before writing. Project records can be renamed, archived, and restored, but not hard-deleted or moved in place.
 
+To start a chat in a project without loading an agent profile, select the project, then choose **Agent → No agent**. The chat stays in the project.
+
 A fresh project-aware Responses request includes:
 
 ```json
