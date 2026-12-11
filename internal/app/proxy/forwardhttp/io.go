@@ -102,7 +102,11 @@ func StripHeaders(h http.Header, auth string) {
 	h.Del(auth)
 	for key := range h {
 		lower := strings.ToLower(key)
-		if proxyprofile.ForbiddenUpstreamHeader(key) || lower == "authorization" || lower == "proxy-authorization" {
+		// This metadata describes the inbound Cloudflare hop, not the
+		// provider request. Preserve CDN-Loop for loop detection. The caller
+		// can still apply explicitly configured upstream headers afterward.
+		if proxyprofile.ForbiddenUpstreamHeader(key) || lower == "authorization" || lower == "proxy-authorization" ||
+			lower == "true-client-ip" || strings.HasPrefix(lower, "cf-") || strings.HasPrefix(lower, "x-cf-") {
 			h.Del(key)
 		}
 	}
