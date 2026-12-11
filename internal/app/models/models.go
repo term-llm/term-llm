@@ -314,7 +314,7 @@ func printModelList(providerName string, providerType config.ProviderType, model
 	fmt.Printf("Available models from %s:\n\n", providerName)
 
 	// Only these providers return or have known pricing info
-	providerHasPricing := providerType == config.ProviderTypeOpenRouter || providerType == config.ProviderTypeCopilot || providerType == config.ProviderTypeZen || providerType == config.ProviderTypeNearAI || providerType == config.ProviderTypeSambaNova || providerType == providerspec.TypeObscurify || providerType == config.ProviderTypeTrustedRouter
+	providerHasPricing := providerType == config.ProviderTypeOpenRouter || providerType == config.ProviderTypeCopilot || providerType == config.ProviderTypeZen || providerType == config.ProviderTypeNearAI || providerType == config.ProviderTypeSambaNova || providerType == providerspec.TypeObscurify
 
 	for _, m := range models {
 		printModelRow(providerType, m, providerHasPricing)

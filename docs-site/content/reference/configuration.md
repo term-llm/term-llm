@@ -522,8 +522,8 @@ providers:
     fast_model: deepseek/deepseek-v4-flash
 
   trustedrouter:
-    model: trustedrouter/auto
-    fast_model: trustedrouter/fast
+    model: z-ai/glm-5.3
+    fast_model: deepseek/deepseek-v4-flash
 
   claude-bin:
     model: opus

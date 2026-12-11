@@ -151,8 +151,7 @@ func UsesEndpointModelCatalog(provider string, pc config.ProviderConfig) bool {
 	case config.ProviderTypeOpenRouter:
 		return pc.ProxyBinding != "" || len(pc.Headers) != 0 || !usesPublicCatalogRoot(pc.BaseURL, "", "https://openrouter.ai/api/v1")
 	case config.ProviderTypeVenice, config.ProviderTypeZen,
-		config.ProviderTypeXAI, config.ProviderTypeNearAI, config.ProviderTypeSambaNova, providerspec.TypeObscurify,
-		config.ProviderTypeTrustedRouter:
+		config.ProviderTypeXAI, config.ProviderTypeNearAI, config.ProviderTypeSambaNova, providerspec.TypeObscurify, providerspec.TypeTrustedRouter:
 		return custom
 	case config.ProviderTypeOpenCodeGo:
 		// The headerless native OpenCode Go path has its own endpoint/key

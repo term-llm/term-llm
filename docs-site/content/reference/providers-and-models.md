@@ -655,18 +655,18 @@ TrustedRouter is available as a built-in OpenAI-compatible provider (check the s
 
 ```bash
 export TRUSTEDROUTER_API_KEY=your-key
-term-llm ask --provider trustedrouter:trustedrouter/zdr "quick question"
+term-llm ask --provider trustedrouter:z-ai/glm-5.3 "quick question"
 term-llm models --provider trustedrouter
 ```
 
 ```yaml
 providers:
   trustedrouter:
-    model: trustedrouter/auto
-    fast_model: trustedrouter/fast
+    model: z-ai/glm-5.3
+    fast_model: deepseek/deepseek-v4-flash
 ```
 
-The provider uses `https://api.trustedrouter.com/v1` and supports tool calls. `term-llm models --provider trustedrouter` queries the public `/v1/models` endpoint (no key needed), filters out internal, hidden, synthetic-monitor, and non-chat rows, and caches the live chat catalog (hundreds of upstream models plus `trustedrouter/*` presets such as `trustedrouter/auto`, `trustedrouter/zdr`, `trustedrouter/e2e`, `trustedrouter/fast`, `trustedrouter/cheap`, `trustedrouter/free`, and `nyte/*` aliases) with context windows and per-token prices.
+The provider uses `https://api.trustedrouter.com/v1` and supports tool calls. `term-llm models --provider trustedrouter` queries the public `/models` endpoint (no key needed), which reports context windows. Routing presets (`trustedrouter/*`) choose a model per request and list the largest window they can reach; set `context_window` for the provider when using one.
 
 ## Ollama
 

@@ -103,7 +103,7 @@ func TestModelListSupportedTypesIncludesObscurify(t *testing.T) {
 
 func TestModelListSupportedTypesIncludesTrustedRouter(t *testing.T) {
 	t.Parallel()
-	if !supportsModelListing(config.ProviderTypeTrustedRouter) {
+	if !supportsModelListing(providerspec.TypeTrustedRouter) {
 		t.Fatal("TrustedRouter should be wired for dynamic model listing")
 	}
 }

@@ -181,7 +181,7 @@ var apiKeyProviderConstructors = map[config.ProviderType]func(string, string, *c
 		p.SetBaseURL(cfg.BaseURL)
 		return p, nil
 	},
-	config.ProviderTypeTrustedRouter: func(name, key string, cfg *config.ProviderConfig, _ Options) (Provider, error) {
+	providerspec.TypeTrustedRouter: func(name, key string, cfg *config.ProviderConfig, _ Options) (Provider, error) {
 		p := opencompat.NewTrustedRouterProvider(key, cfg.Model)
 		p.SetBaseURL(cfg.BaseURL)
 		return p, nil
