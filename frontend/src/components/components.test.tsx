@@ -8794,7 +8794,7 @@ describe('Preact-owned chat surfaces', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
-  it('restores manual rename saving without submitting an ancestor form', async () => {
+  it('saves manual renames by button and Enter without submitting an ancestor form', async () => {
     const store = createStore();
     store.renameTarget.value = { ...store.sessions.value[0], name: 'Custom label' };
     store.modal.value = 'rename';
@@ -8820,9 +8820,18 @@ describe('Preact-owned chat surfaces', () => {
     expect(store.renameSession).toHaveBeenCalledWith({ name: 'New label' });
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not rename this session');
     expect(screen.getByRole('dialog', { name: 'Rename session' })).toBeInTheDocument();
+
+    await userEvent.type(input, ' revised');
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    fireEvent.keyDown(input, { key: 'Enter', repeat: true });
+    expect(store.renameSession).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard('{Enter}');
+    expect(store.renameSession).toHaveBeenLastCalledWith({ name: 'New label revised' });
+    expect(submit).not.toHaveBeenCalled();
   });
 
-  it('restores editable AI title previews in the rename dialog', async () => {
+  it('saves an edited AI title with Enter while allowing newlines in its detail', async () => {
     const store = createStore();
     store.renameTarget.value = store.sessions.value[0];
     store.modal.value = 'rename';
@@ -8845,11 +8854,12 @@ describe('Preact-owned chat surfaces', () => {
     expect(detail).toHaveValue('Suggested detail');
     expect(screen.getByRole('button', { name: 'Try again with AI' })).toBeInTheDocument();
     await userEvent.clear(title);
-    await userEvent.type(title, 'Edited suggestion');
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.type(detail, '{End}{Enter}More detail');
+    expect(store.renameSession).not.toHaveBeenCalled();
+    await userEvent.type(title, 'Edited suggestion{Enter}');
     expect(store.renameSession).toHaveBeenCalledWith({
       generatedShortTitle: 'Edited suggestion',
-      generatedLongTitle: 'Suggested detail',
+      generatedLongTitle: 'Suggested detail\nMore detail',
     });
   });
 
