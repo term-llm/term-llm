@@ -13,7 +13,25 @@ export interface WebExtension {
   /** An SVG sprite whose symbols replace UI icons by name. */
   icons?: string;
   icon_symbols?: string[];
+  /** External origins added to the page Content-Security-Policy while enabled. */
+  permissions?: ExtensionPermissions;
   error?: string;
+}
+export interface ExtensionPermissions {
+  connect?: string[];
+  img?: string[];
+  font?: string[];
+  style?: string[];
+}
+/** A distinct request the page policy blocked or would block (report-only). */
+export interface CSPViolation {
+  directive: string;
+  blocked: string;
+  source_path?: string;
+  extension?: string;
+  disposition?: string;
+  count: number;
+  last_seen: string;
 }
 export interface ExtensionStatus {
   directory: string;
@@ -26,6 +44,7 @@ export interface ExtensionStatus {
   disabled: boolean;
   config_revision: string;
   config_path: string;
+  csp?: { mode: 'report-only' | 'enforce' | 'off'; violations: CSPViolation[] };
 }
 
 // Only the recovery override is browser-local. Enabled extensions belong to the server.

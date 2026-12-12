@@ -7,8 +7,45 @@ import {
   exitExtensionRecovery,
   recoveryURL,
   type ExtensionStatus,
+  type WebExtension,
 } from '../stores/extension-runtime';
 import { errorMessage } from '../domain/text';
+
+const permissionLabels = {
+  connect: 'Connects to',
+  img: 'Images from',
+  font: 'Fonts from',
+  style: 'Stylesheets from',
+} as const;
+
+/** Declared hosts and recent policy violations attributed to one extension. */
+function ExtensionNetwork({ entry, status }: { entry: WebExtension; status: ExtensionStatus }) {
+  const declared = (Object.keys(permissionLabels) as (keyof typeof permissionLabels)[]).filter(
+    (kind) => entry.permissions?.[kind]?.length,
+  );
+  const violations = (status.csp?.violations || [])
+    .filter((violation) => violation.extension === entry.id)
+    .slice(0, 3);
+  const verb = status.csp?.mode === 'enforce' ? 'Blocked' : 'Would be blocked';
+  return (
+    <>
+      {declared.map((kind) => (
+        <small class="extension-permissions" key={kind}>
+          {permissionLabels[kind]} {entry.permissions?.[kind]?.join(', ')}
+        </small>
+      ))}
+      {violations.map((violation) => (
+        <small
+          class="extension-csp-warning"
+          key={`${violation.directive} ${violation.blocked} ${violation.source_path || ''} ${violation.disposition || ''}`}
+        >
+          {verb}: {violation.blocked} ({violation.directive}
+          {violation.count > 1 ? `, ${violation.count}×` : ''})
+        </small>
+      ))}
+    </>
+  );
+}
 
 export function ExtensionSettings() {
   const store = useStore();
@@ -140,6 +177,7 @@ export function ExtensionSettings() {
                       <strong>{entry.title || entry.id}</strong>
                       {entry.description && <small>{entry.description}</small>}
                       {entry.error && <small class="extension-error">{entry.error}</small>}
+                      <ExtensionNetwork entry={entry} status={status} />
                     </span>
                   </label>
                   {enabled.includes(entry.id) && (
@@ -182,6 +220,11 @@ export function ExtensionSettings() {
                   Open safe mode
                 </a>{' '}
                 · Extensions run trusted code.
+              </p>
+              <p>
+                Extensions declare the hosts they contact. The page security policy reports requests
+                to other hosts, or blocks them when enforced. Declared hosts apply to the whole
+                page, so every enabled extension can reach them.
               </p>
             </details>
           </>

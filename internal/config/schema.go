@@ -585,6 +585,7 @@ var keySpecs = []KeySpec{
 	optional("serve.extensions_dir"),
 	optional("serve.extensions"),
 	def("serve.response_timeout", DefaultServeResponseTimeout),
+	def("serve.csp", "report-only", described("Web UI Content-Security-Policy mode: report-only (send Content-Security-Policy-Report-Only and collect violations), enforce, or off. Overridden by --csp.")),
 	optional("serve.telegram.token", sensitive()),
 	optional("serve.telegram.allowed_user_ids", withPlaceholder([]int64{})),
 	optional("serve.telegram.allowed_usernames", withPlaceholder([]string{})),

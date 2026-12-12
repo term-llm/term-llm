@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/term-llm/term-llm/internal/app/serve/csp"
 )
 
 func NewWebHandler(runtime *Runtime) *Handler {
@@ -12,8 +14,11 @@ func NewWebHandler(runtime *Runtime) *Handler {
 	return &Handler{passkey: runtime, basePath: base, web: true, publicPath: publicPath,
 		writeHubShell: WriteShell,
 		// OAuth callback authorization is its single-use SDK state, not a cookie.
+		// Browsers send CSP violation reports without credentials the passkey
+		// gate can rely on; the report sink is rate limited and write-only.
 		bypass: func(r *http.Request) bool {
-			return r.Method == http.MethodGet && r.URL.Path == "/v1/mcp/oauth/callback"
+			return (r.Method == http.MethodGet && r.URL.Path == "/v1/mcp/oauth/callback") ||
+				(r.Method == http.MethodPost && r.URL.Path == csp.ReportPath)
 		},
 	}
 }

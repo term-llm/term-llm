@@ -31,6 +31,8 @@ func TestWebPasskeyAuthenticationBoundary(t *testing.T) {
 		{name: "security page", path: "/auth/security", cookie: "term_llm_web_session", want: 200},
 		{name: "OAuth GET verifies state", path: "/v1/mcp/oauth/callback", want: 400},
 		{name: "OAuth POST protected", path: "/v1/mcp/oauth/callback", method: "POST", want: 401},
+		{name: "CSP report sink public", path: "/v1/csp-report", method: "POST", want: 204},
+		{name: "CSP report GET protected", path: "/v1/csp-report", want: 401},
 		{name: "widget cookie mutation reaches proxy", path: "/widgets/absent/", method: "POST", cookie: "term_llm_web_session", origin: runtime.Endpoint.Origin, want: 404},
 		{name: "widget cross-origin denied", path: "/widgets/absent/", method: "POST", cookie: "term_llm_web_session", origin: "null", want: 403},
 		{name: "OPTIONS never forwarded", path: "/widgets/example/", method: "OPTIONS", want: 405},

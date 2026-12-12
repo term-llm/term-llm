@@ -68,6 +68,8 @@ type Options struct {
 	PasskeyRecoveryFile    string
 	PrintPasskeyBootstrap  bool
 	PasskeyTrustedProxies  []string
+	// CSP overrides serve.csp when non-empty: report-only, enforce or off.
+	CSP string
 }
 
 // Validate checks the server limits before configuration or listener setup.

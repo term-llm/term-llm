@@ -74,6 +74,10 @@
   margin-top: 0.2rem;
 }
 
+.extension-card .extension-csp-warning {
+  color: var(--accent-amber);
+}
+
 .extension-order {
   display: flex;
   flex-wrap: wrap;

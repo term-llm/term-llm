@@ -399,6 +399,7 @@ The index below follows the canonical config schema. A dash means no default or 
 | `serve.extensions_dir` | string | — | — |
 | `serve.extensions` | string | — | — |
 | `serve.response_timeout` | string | `30m` | — |
+| `serve.csp` | string | `report-only` | Web UI Content-Security-Policy mode: report-only (send Content-Security-Policy-Report-Only and collect violations), enforce, or off. Overridden by --csp. |
 | `serve.telegram.token` | string | — | — |
 | `serve.telegram.allowed_user_ids` | list of integer | — | — |
 | `serve.telegram.allowed_usernames` | list of string | — | — |

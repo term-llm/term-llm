@@ -20,6 +20,7 @@ import (
 	bootstrap "github.com/term-llm/term-llm/internal/app/runtime/bootstrap"
 	"github.com/term-llm/term-llm/internal/app/serve/authorship"
 	"github.com/term-llm/term-llm/internal/app/serve/browserauth"
+	"github.com/term-llm/term-llm/internal/app/serve/csp"
 	"github.com/term-llm/term-llm/internal/app/serve/hubhost"
 	"github.com/term-llm/term-llm/internal/app/serve/hubnode"
 	appserver "github.com/term-llm/term-llm/internal/app/serve/server"
@@ -137,6 +138,10 @@ func runServeWith(parentCtx context.Context, deps serveDeps, opts *Options, args
 	resolvedTitle := strings.TrimSpace(opts.Title)
 	if !deps.Flags.Title {
 		resolvedTitle = strings.TrimSpace(cfg.Serve.Title)
+	}
+	cspHost, err := csp.Configure(opts.CSP, cfg.Serve.CSP, opts.PasskeyTrustedProxies)
+	if err != nil {
+		return err
 	}
 	locationSharingDisabled := opts.DisableLocationSharing
 	if !deps.Flags.DisableLocationSharing {
@@ -350,6 +355,7 @@ func runServeWith(parentCtx context.Context, deps serveDeps, opts *Options, args
 			memoryPaths:         deps.MemoryPaths,
 			serveLiveComponent:  serveLiveComponent{liveClassifier: liveClassifier, liveDecisionStore: liveDecisionStore},
 			mediaPublisher:      mediaPublisher,
+			csp:                 cspHost,
 			approvalDefault:     resolvedApproval.Mode,
 			projectsEnabled:     projectsEnabled,
 			bootstrapProjectID:  bootstrapProjectID,
@@ -377,6 +383,7 @@ func runServeWith(parentCtx context.Context, deps serveDeps, opts *Options, args
 			if err != nil {
 				return fmt.Errorf("extensions: %w", err)
 			}
+			s.extensions.manager.SetCSPStatus(func() any { return s.csp.Status() })
 		}
 		if hasJobs {
 			jobsV2, err = newServeJobsV2Manager(cfg, opts.JobsWorkers, resolvedApproval, s.notifyJobsV2RunDone, deps.SessionStore, deps.MemoryPaths, *opts, deps.DebugRaw)

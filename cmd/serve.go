@@ -104,6 +104,7 @@ func bindServeFlags(cmd *cobra.Command, opts *ServeOptions) {
 	cmd.Flags().StringSliceVar(&opts.ExtensionIDs, "extensions", nil, "Ordered web extension IDs (overrides serve.extensions; empty disables all)")
 	cmd.Flags().StringVar(&opts.ExtensionsDir, "extensions-dir", "", "Directory containing web extension sub-directories")
 	cmd.Flags().BoolVar(&opts.DisableExtensions, "disable-extensions", false, "Disable all web extension code for this process")
+	cmd.Flags().StringVar(&opts.CSP, "csp", "", "Web UI Content-Security-Policy mode: report-only, enforce or off (overrides serve.csp; default report-only)")
 	cmd.Flags().StringVar(&opts.WidgetsDir, "widgets-dir", "", "Directory containing widget sub-directories (default: ~/.config/term-llm/widgets)")
 	cmd.Flags().DurationVar(&opts.ResponseTimeout, "response-timeout", appserve.DefaultServeRequestTimeout, "Maximum inactivity before the first or next completed LLM response (default 30m; pauses for interactive waits)")
 	cmd.Flags().BoolVar(&opts.EnableFileTracking, "enable-file-tracking", false, "Enable session file-change tracking for this serve process")

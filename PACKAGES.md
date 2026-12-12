@@ -67,6 +67,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/serve/branchnotes` — owns conversation branch endpoints, web path-note jobs and branch context preparation helpers.
 - `internal/app/serve/browserauth` — owns shared browser passkey authentication and native-client handoff for Web and Hub hosts.
 - `internal/app/serve/commitops` — owns web Git commit workflows, operations and publish endpoints.
+- `internal/app/serve/csp` — builds the web UI Content-Security-Policy, rewrites it for Hub proxying and records browser violation reports for Settings → Extensions.
 - `internal/app/serve/filechanges` — serves session file-change history and Git diff endpoints.
 - `internal/app/serve/hub` — provides shared Hub configuration, authentication, protocol and dashboard helpers.
 - `internal/app/serve/hubhost` — hosts the Hub HTTP control plane, proxy, and reverse-node transport.

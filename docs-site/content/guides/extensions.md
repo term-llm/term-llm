@@ -100,6 +100,35 @@ At least one of `css`, `js` or `icons` is required. Entries, module imports, fon
 
 Example theme and clock directories are available in the repository under `examples/extensions/`.
 
+## Network permissions
+
+The web UI sends a Content-Security-Policy (see [Content-Security-Policy](#content-security-policy)). By default the page may only load scripts, styles, fonts and images from its own origin and talk to its own server. An extension that fetches from an API, shows remote images, or loads web fonts or remote stylesheets declares those origins in `extension.yaml`:
+
+```yaml
+permissions:
+  connect: [https://api.example.com, wss://stream.example.com]  # fetch, XHR, EventSource, WebSocket
+  img: [https://images.example.com, https://*.cdn.example.com]   # <img>, CSS backgrounds
+  font: [https://fonts.gstatic.com]                              # @font-face
+  style: [https://fonts.googleapis.com]                          # <link rel=stylesheet>, @import
+```
+
+The `font` and `style` pair above is what Google Fonts needs: the stylesheet comes from `fonts.googleapis.com` and the font files from `fonts.gstatic.com`.
+
+Each entry must be a bare origin:
+
+- `https://host` or `https://host:port`. IPv4 literals such as `https://203.0.113.9` are accepted; IPv6 literals are not.
+- `https://*.example.com` covers subdomains of `example.com` (not `example.com` itself). The part after `*.` must be a registrable domain, not a public suffix: `*.co.uk`, `*.workers.dev`, `*.vercel.app` and `*.ngrok.io` are rejected because they would cover every tenant of a shared hosting domain. Name your own subdomain instead, such as `https://*.my-app.workers.dev`.
+- `http://` (and `ws://` for `connect`) only for `localhost` and `127.0.0.1`, for local development.
+- `wss://` origins only under `connect`.
+- No paths, queries, credentials, bare `*`, `data:` or other schemes. At most 16 origins per kind. Unknown kinds such as `image:` are errors.
+
+An invalid `permissions` block makes the extension fail to load with a manifest error, like any other manifest problem. Only **enabled** extensions add origins to the policy, and editing `permissions` produces a new extension generation, so activation reloads open pages with the new policy.
+
+**The policy is page-wide.** A browser applies one policy to the whole document, so an origin declared by one enabled extension is reachable by every extension and by the app itself. Review declared hosts as a property of your whole extension set. Settings → Extensions lists each extension's declared hosts.
+
+Declared hosts are also included in the policy header of pages served before sign-in. A bearer-token page starts extensions as soon as the token is accepted, without reloading, so the policy must already allow their hosts. Anyone who can load the sign-in page can therefore see the list of declared origins (not the extensions' code or settings).
+
+
 ## Speed badge colors
 
 Fast and Ultrafast are black in the light theme and use light text on a near-black background in the dark theme. To give the tiers different colors, set these variables in your extension stylesheet:
@@ -230,7 +259,41 @@ Open the current web URL with **`?safe-mode=1`**, preferably in a fresh tab if J
 
 The stock settings panel remains available for repair or disabling extensions. Saving configuration does not exit safe mode automatically. To disable extensions for the whole process, restart with `--disable-extensions` or remove the enabled list from config.
 
-**Extensions are trusted application code, not sandboxed widgets.** They can read displayed conversations and act with the browser's authenticated access. Safe mode recovers UI breakage; it does not undo network requests, data disclosure or malicious persistent changes. Only enable code you trust.
+**Extensions are trusted application code, not sandboxed widgets.** They can read displayed conversations and act with the browser's authenticated access. Safe mode recovers UI breakage; it does not undo network requests, data disclosure or malicious persistent changes. Only enable code you trust. The [Content-Security-Policy](#content-security-policy) limits which hosts the page can contact; it does not isolate extensions from the app or from each other.
+
+## Content-Security-Policy
+
+`term-llm serve web` attaches a Content-Security-Policy to the web UI page. It limits where page scripts (including extensions and any injected script) can send data or load resources from:
+
+```text
+default-src 'self'; script-src 'self' blob: 'sha256-…'; style-src 'self' 'unsafe-inline' <style origins>;
+img-src 'self' data: blob: <img origins>; font-src 'self' data: <font origins>;
+connect-src 'self' <connect origins>; media-src 'self' data: blob:; worker-src 'self';
+frame-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self';
+form-action 'self'; frame-ancestors 'self'; report-uri <base>/v1/csp-report
+```
+
+Inline bootstrap scripts are allowed by hash, not with `'unsafe-inline'`. `blob:` in `script-src` exists only for the live-voice audio worklet, which the page builds from a `blob:` URL; it lets page script run code it constructed itself, which an attacker who can already run script gains little from. Styles keep `'unsafe-inline'` because the startup screen, math and code highlighting use inline styles. Same-origin WebSockets and server-sent events are covered by `'self'`.
+
+External images and media in model replies (`![](https://…)`) are **not** allowed by default. Loading a remote image is the usual way a prompt-injected reply leaks conversation data, so the policy reports it (and blocks it when enforced). The same applies to remote `image_url` inputs sent by API clients and shown in the transcript. The stock UI loads no other remote images: its icons are bundled and uploads, generated images and media are served by term-llm. To allow a trusted image host, declare it in an extension's `img` permission.
+
+Set the mode with `serve.csp` in `config.yaml` or `--csp`:
+
+| Mode | Behaviour |
+| --- | --- |
+| `report-only` (default) | Sends the policy as `Content-Security-Policy-Report-Only`. Nothing new is blocked; the browser reports what would have been. |
+| `enforce` | Sends the policy as `Content-Security-Policy`. Undeclared requests are blocked. |
+| `off` | Sends no page policy. |
+
+In every mode `frame-src 'self'` stays enforced, so chat HTML previews cannot frame other sites.
+
+Browsers post violation reports to `<base>/v1/csp-report`. Reports carry no custom auth header, so this one endpoint accepts unauthenticated POSTs. It accepts only reports about a page on the request's own host below the base path (a reverse proxy in front of term-llm must preserve the `Host` header), limits bodies to 16 KiB, and rate limits each client address with a small global cap on top. Client addresses honour `X-Forwarded-For` only from `--passkey-trusted-proxy` peers. Only the directive, the blocked origin and the source file path are kept, in a small in-memory list; document URLs, query strings and code samples are discarded, and report bodies are never logged. A request from a script under `extensions/<generation>/<id>/` is attributed to that extension, and Settings → Extensions shows its recent "would be blocked" (or "blocked") requests. Because the endpoint is unauthenticated, treat these warnings as hints: someone who can reach the server could post fake ones.
+
+Through a Hub, the Hub rewrites the node's `report-uri` onto the node mount and adds hashes for the scripts it creates or rewrites. Reports then pass through the Hub's own authentication (browsers that send reports without the Hub session cookie drop them), and the node also accepts reports about the Hub's public host and node mount.
+
+**Upgrade the Hub before switching nodes to `enforce`.** An older Hub rewrites the node's UI-prefix script and injects its own context script without adding their hashes. An enforcing node opened through it then blocks both, and open-via-hub breaks. Report-only nodes keep working through an older Hub, although their reports are not delivered because it does not rebase `report-uri`.
+
+A suggested rollout is to leave the default `report-only` running with your usual extensions, check Settings → Extensions for warnings, add any missing `permissions`, then switch to `serve.csp: enforce`.
 
 ## Source inspection and cache
 

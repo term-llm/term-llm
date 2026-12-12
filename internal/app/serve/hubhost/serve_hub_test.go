@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 
+	"github.com/term-llm/term-llm/internal/app/serve/csp"
 	"github.com/term-llm/term-llm/internal/hub"
 	"github.com/term-llm/term-llm/internal/widgets"
 )
@@ -932,6 +935,57 @@ func TestHubProxyRebasesAndInjectsHubContext(t *testing.T) {
 	}
 	if cl := rec.Header().Get("Content-Length"); cl != fmt.Sprintf("%d", len(got)) {
 		t.Errorf("Content-Length = %q, want %d", cl, len(got))
+	}
+}
+
+func TestHubProxyAdaptsNodeCSP(t *testing.T) {
+	// Length-changing case folds and invalid UTF-8 before and inside scripts
+	// must not shift offsets or produce hashes of raw bytes.
+	const prefixScript, ownScript = `window.TERM_LLM_UI_PREFIX="/chat";`, "window.TERM_LLM_UI_TITLE=\"İK\xffΩ\";"
+	const body = "<html><head><title>İstanbul Kelvin Ωhm \xff</title><base href=\"/chat/\"><script>" + prefixScript + "</script><script>" + ownScript + "</script></head><body></body></html>"
+	nodePolicy := csp.Policy{ScriptHashes: csp.InlineScriptHashes([]byte(body)), ReportURI: "/chat" + csp.ReportPath}
+	s := hubWithBackend(t, "/chat", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		csp.Apply(w.Header(), csp.ModeReportOnly, nodePolicy)
+		io.WriteString(w, body)
+	})
+
+	rec := httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/node/alpha/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got := rec.Header().Get(csp.HeaderEnforce); got != csp.Baseline {
+		t.Fatalf("enforced baseline = %q", got)
+	}
+	policy := rec.Header().Get(csp.HeaderReportOnly)
+	if !strings.Contains(policy, "report-uri /node/alpha"+csp.ReportPath) {
+		t.Errorf("report-uri not rebased onto the node mount: %s", policy)
+	}
+	// Every inline script in the final document, including the rebased prefix
+	// and the injected Hub context, must be allowed; nothing else is added.
+	final := csp.InlineScriptHashes(rec.Body.Bytes())
+	if len(final) != 3 {
+		t.Fatalf("final document scripts = %d: %s", len(final), rec.Body.String())
+	}
+	for _, hash := range final {
+		if !strings.Contains(policy, hash) {
+			t.Errorf("policy lacks %s for the proxied document: %s", hash, policy)
+		}
+	}
+	if strings.Count(policy, "'sha256-") != 4 { // node's two plus the rebased prefix and Hub context
+		t.Errorf("unexpected hash set: %s", policy)
+	}
+	// Independently: sha256 of each script body as the browser decodes it.
+	for _, visible := range []string{
+		`window.TERM_LLM_UI_PREFIX="/node/alpha";`,
+		"window.TERM_LLM_UI_TITLE=\"İK\uFFFDΩ\";",
+		`window.TERM_LLM_HUB={"nodeBasePath":"/chat","nodeId":"alpha","nodeName":"Alpha","url":"/"};`,
+	} {
+		sum := sha256.Sum256([]byte(visible))
+		if hash := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"; !strings.Contains(policy, hash) {
+			t.Errorf("policy lacks browser-visible hash for %q: %s", visible, policy)
+		}
 	}
 }
 

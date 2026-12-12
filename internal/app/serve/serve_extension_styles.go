@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/app/serve/browserauth"
+	"github.com/term-llm/term-llm/internal/app/serve/csp"
 	appserver "github.com/term-llm/term-llm/internal/app/serve/server"
 	"github.com/term-llm/term-llm/internal/app/serve/uiasset"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
@@ -20,21 +21,31 @@ import (
 // until enabled scripts have activated (frontend/src/api/extensions.ts).
 func (s *serveServer) serveIndexHTML(w http.ResponseWriter, r *http.Request) {
 	const contentType, cacheControl = "text/html; charset=utf-8", "no-cache, no-store, must-revalidate"
-	// The parent constrains frame destinations; a preview's own frame-src only
-	// controls its descendants. Keep other shell resources and Hub bootstrap unaffected.
-	w.Header().Set("Content-Security-Policy", "frame-src 'self'")
 	page, links := linkeddevices.PeerIndexHTML(r, s.renderIndexHTML()), ""
 	if s.extensions != nil && r.URL.Query().Get("safe-mode") != "1" && s.requestAuthorized(r) {
 		links = s.extensions.manager.StylesheetLinks() + s.extensions.manager.IconMeta() + s.extensions.manager.ScriptMeta()
 	}
 	if links == "" || !bytes.Contains(page, []byte("</head>")) {
+		s.csp.ApplyShell(w.Header(), page, s.cfg.basePath, s.extensionCSPSources(r))
 		uiasset.ServeBytes(w, r, page, contentType, cacheControl, false)
 		return
 	}
 	// Splice into a copy of the shared cached shell. Variants change with each
 	// extension generation, so they stay out of the process-lifetime uiAssetCache.
+	page = bytes.Replace(page, []byte("</head>"), []byte(links+"</head>"), 1)
+	s.csp.ApplyShell(w.Header(), page, s.cfg.basePath, s.extensionCSPSources(r))
 	w.Header().Set("Cache-Control", cacheControl)
-	wire.WriteGzipBody(w, r, http.StatusOK, contentType, bytes.Replace(page, []byte("</head>"), []byte(links+"</head>"), 1))
+	wire.WriteGzipBody(w, r, http.StatusOK, contentType, page)
+}
+
+// extensionCSPSources returns enabled extensions' declared origins unless
+// extensions are off for this document. Unlike stylesheet links this ignores
+// auth: a bearer-token page starts extensions after sign-in without a reload.
+func (s *serveServer) extensionCSPSources(r *http.Request) csp.Sources {
+	if s.extensions == nil || r.URL.Query().Get("safe-mode") == "1" {
+		return csp.Sources{}
+	}
+	return csp.Sources(s.extensions.manager.EnabledPermissions())
 }
 
 // requestAuthorized reports whether r would pass s.auth.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 
+	"github.com/term-llm/term-llm/internal/app/serve/csp"
 	apphub "github.com/term-llm/term-llm/internal/app/serve/hub"
 	appserver "github.com/term-llm/term-llm/internal/app/serve/server"
 	"github.com/term-llm/term-llm/internal/hub"
@@ -381,6 +382,7 @@ func hubRebaseProxyResponse(resp *http.Response) error {
 		return nil
 	}
 
+	nodeScripts := csp.InlineScriptHashes(body)
 	if t.basePath != "" && t.basePath != t.mount {
 		var baseHits, prefixHits int
 		body, baseHits, prefixHits = RebaseUIPrefix(body, t.basePath, t.mount)
@@ -393,6 +395,11 @@ func hubRebaseProxyResponse(resp *http.Response) error {
 		}
 	}
 	body = hubInjectContext(body, t)
+	// The node allows its inline scripts by hash. Bless only the scripts the
+	// prefix rebase and context injection produced, and route report-uri to
+	// the node through the mount.
+	added := csp.AddedScriptHashes(nodeScripts, csp.InlineScriptHashes(body))
+	csp.RewriteProxied(resp.Header, func(uri string) string { return hubRebaseNodePath(uri, t) }, added)
 
 	return hubSetRebasedHTMLBody(resp, body)
 }
@@ -458,6 +465,21 @@ func RebaseUIPrefix(body []byte, basePath, mount string) (out []byte, baseHits, 
 	body = bytes.ReplaceAll(body, oldPrefixNeedle,
 		[]byte("window.TERM_LLM_UI_PREFIX="+string(newPrefix)))
 	return body, baseHits, prefixHits
+}
+
+// hubRebaseNodePath maps a node root-relative path below its base path onto
+// the Hub mount, leaving other values unchanged.
+func hubRebaseNodePath(p string, t *hubProxyTarget) string {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || t.basePath == t.mount {
+		return p
+	}
+	if t.basePath == "" {
+		return strings.TrimRight(t.mount, "/") + p
+	}
+	if p == t.basePath || strings.HasPrefix(p, t.basePath+"/") {
+		return t.mount + strings.TrimPrefix(p, t.basePath)
+	}
+	return p
 }
 
 // hubInjectContext injects window.TERM_LLM_HUB into the served HTML head so
