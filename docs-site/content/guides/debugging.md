@@ -73,13 +73,15 @@ Reports `git`, `sh`, `rg`, `ffprobe`, and `node`, plus the CLI required by each 
 
 ## Exercise automatic compaction locally
 
-The `debug:compaction` provider is a hermetic, zero-cost TUI scenario with a 20k context window. Its deterministic first-turn usage crosses the default compaction threshold; the next turn emits a short internal brief and continues from the compacted context. Start it, send any seed message, then send a second message:
+The `debug:compaction` provider is a hermetic, zero-cost TUI scenario with a 20k context window. It needs no provider credentials or local model, but `chat` still runs first-time setup if `config.yaml` is missing. If you don't have a config yet, use the temporary-config smoke test below.
+
+The scenario's deterministic first-turn usage crosses the default compaction threshold; the next turn emits a short internal brief and continues from the compacted context. Start it, send any seed message, then send a second message:
 
 ```bash
 term-llm chat --provider debug:compaction
 ```
 
-The second turn's status line should progress through the compaction phases. Normal chat should retain a `Context compacted` boundary immediately before the continuation; `Ctrl+O` shows the summary and retained-tail details. No provider credentials, local model, or special configuration are required.
+The second turn's status line should progress through the compaction phases. Normal chat should retain a `Context compacted` boundary immediately before the continuation; `Ctrl+O` shows the summary and retained-tail details.
 
 To exercise tool ordering across the boundary in one agent turn, enable the harmless `glob` tool and send exactly `run the tool compaction probe`:
 
@@ -89,12 +91,19 @@ term-llm chat --provider debug:compaction --tools glob
 
 The deterministic sequence is three `glob` calls, automatic compaction, three more `glob` calls, then a completion message. This is intended for live TUI recordings and regression tests of tool/compaction placement.
 
-For a non-interactive smoke test, use:
+For a non-interactive smoke test, use a temporary config so the probe works on a fresh install without changing your usual `config.yaml`:
 
 ```bash
-term-llm chat --provider debug:compaction \
-  --auto-send "seed the compaction probe" \
-  --auto-send "continue after compaction"
+(
+  config_home=$(mktemp -d) || exit 1
+  trap 'rm -rf "$config_home"' EXIT
+  mkdir -p "$config_home/term-llm" || exit 1
+  printf '%s\n' 'default_provider: debug' > "$config_home/term-llm/config.yaml" || exit 1
+
+  XDG_CONFIG_HOME="$config_home" term-llm chat --provider debug:compaction \
+    --auto-send "seed the compaction probe" \
+    --auto-send "continue after compaction"
+)
 ```
 
 ## Audit CLI provider wire traffic
