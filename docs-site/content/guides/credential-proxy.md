@@ -75,9 +75,13 @@ and which one the proxy adds upstream.
 
 Client approval applies to the whole configured provider. Approving a client
 authorizes every route the provider has at that moment; it never authorizes a
-different provider or a route added later. If you add a route to the provider or
-change a route's upstream authority, access policy or credential rules, that
-route needs approval again, and the client is marked as needing approval.
+different provider or a route added later. If you add a route to the provider,
+the client is marked as needing approval for the new route. In database-managed
+mode, edits in the browser or through the admin API preserve approvals when a
+route keeps the same name and remains non-relay, even if its upstream authority,
+access policy or credential rules change. Relay routes need reapproval if their
+authority changes. Reloading a file-managed configuration drops approvals for
+routes whose authority changes.
 Existing clients created with per-route grants keep exactly the grants they
 already have; they are not expanded automatically. Approve the provider when you
 want those clients to cover all of its current routes. Removing approval removes
