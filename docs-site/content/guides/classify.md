@@ -7,7 +7,7 @@ kicker: "Typed decisions"
 
 `term-llm classify` asks typed questions about a piece of state and returns decisions, not generated prose. Mix **choice** (pick an option), **score** (a probability-weighted level on an ordered rubric), and **noul** (the probability that a statement is true) in a single request.
 
-Classification has its own providers, separate from chat LLM providers, and one provider-neutral question format based on [TypeSafe System One](https://docs.typesafe.ai/). The same question files work with every provider. Only `classify` and `classify models` call a classification provider, unless you explicitly enable the [classify-backed Guardian](#guardian-backend) or the live voice router's classify control plane.
+Classification has its own providers, separate from chat LLM providers, and one provider-neutral question format based on [TypeSafe System One](https://docs.typesafe.ai/). The same question files work with every provider. Beyond the CLI commands, [grep intent reranking](#grep-intent-reranking) is on by default when the selected classifier is usable: eligible `grep` calls with `intent` can send matched snippets to that provider. Set `tools.grep_rerank.enabled: false` to turn it off. Other consumers include the opt-in [classify-backed Guardian](#guardian-backend), the [stall guard](#stall-guard), and the live voice router's classify control plane.
 
 ## Providers
 
