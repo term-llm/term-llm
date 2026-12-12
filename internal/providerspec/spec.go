@@ -35,6 +35,8 @@ const (
 	TypeObscurify    Type = "obscurify"
 	TypeBedrock      Type = "bedrock"
 	TypeOllama       Type = "ollama"
+
+	TypeTrustedRouter Type = "trustedrouter"
 )
 
 // FieldSpec describes a field valid under providers.<name>.
@@ -336,6 +338,12 @@ var specs = []Spec{
 		Defaults:    []DefaultField{{"model", "z-ai/glm-5.3"}, {"fast_model", "deepseek/deepseek-v4-flash"}},
 		Description: "Obscurify.ai (privacy-focused, no-email accounts — OpenAI-compatible)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "OBSCURIFY_API_KEY",
+	},
+	{
+		Name: "trustedrouter", Type: TypeTrustedRouter, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 19, Label: "TrustedRouter - TRUSTEDROUTER_API_KEY", Hint: "set TRUSTEDROUTER_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Defaults:    []DefaultField{{"model", "z-ai/glm-5.3"}, {"fast_model", "deepseek/deepseek-v4-flash"}},
+		Description: "TrustedRouter (OpenAI-compatible multi-model gateway)",
+		Credential:  CredentialAPIKey, APIKeyEnv: "TRUSTEDROUTER_API_KEY",
 	},
 	{
 		Name: "zen", Type: TypeZen, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingZen, Wizard: WizardSpec{Order: 15, Label: "Zen - ZEN_API_KEY", Hint: "set ZEN_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,

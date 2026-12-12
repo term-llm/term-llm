@@ -101,6 +101,13 @@ func TestModelListSupportedTypesIncludesObscurify(t *testing.T) {
 	}
 }
 
+func TestModelListSupportedTypesIncludesTrustedRouter(t *testing.T) {
+	t.Parallel()
+	if !supportsModelListing(providerspec.TypeTrustedRouter) {
+		t.Fatal("TrustedRouter should be wired for dynamic model listing")
+	}
+}
+
 func TestModelListSupportedTypesIncludesSambaNova(t *testing.T) {
 	t.Parallel()
 	if !supportsModelListing(config.ProviderTypeSambaNova) {
@@ -296,6 +303,7 @@ func TestBuiltinProviderRegistryDescribesListingProviders(t *testing.T) {
 		{"sambanova", config.CredentialAPIKey, "SAMBANOVA_API_KEY"},
 		{"nearai", config.CredentialAPIKey, "NEARAI_API_KEY"},
 		{"obscurify", config.CredentialAPIKey, "OBSCURIFY_API_KEY"},
+		{"trustedrouter", config.CredentialAPIKey, "TRUSTEDROUTER_API_KEY"},
 	} {
 		spec, ok := config.BuiltinProvider(tc.name)
 		if !ok {
