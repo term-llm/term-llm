@@ -2,7 +2,12 @@ import { batch, computed, signal, type ReadonlySignal, type Signal } from '@prea
 import type { Session } from '../domain/types';
 import type { RuntimeOption } from './store-types';
 import { listFrom } from './store-utils';
-import { agentChoiceValue, type AgentChoice } from '../domain/agent-choice';
+import {
+  AGENT_AUTO_VALUE,
+  AGENT_CHAT_VALUE,
+  agentChoiceValue,
+  type AgentChoice,
+} from '../domain/agent-choice';
 import {
   defaultProvider,
   matchModelEffortSuffix,
@@ -88,14 +93,10 @@ export class RuntimeStore {
       this.options.draftActive.value && Boolean(this.options.activeProjectId.value);
     this.effectiveAgent = computed(() => {
       if (this.selectedAgent.value) return this.selectedAgent.value;
-      // Chat is unavailable with a project. A persisted explicit Chat must not
-      // bypass the project default when that project is restored.
-      if (this.agentChat.value && !projectActive()) return '';
+      if (this.agentChat.value) return '';
       return projectActive() ? projectDefault() : '';
     });
-    this.agentAutomatic = computed(
-      () => !this.selectedAgent.value && (!this.agentChat.value || projectActive()),
-    );
+    this.agentAutomatic = computed(() => !this.selectedAgent.value && !this.agentChat.value);
     this.automaticAgentLabel = computed(() => {
       if (!config.agentNames.length && config.agentName) return config.agentName;
       if (this.options.draftActive.value && this.options.activeProjectId.value) {
@@ -104,9 +105,11 @@ export class RuntimeStore {
       }
       return 'Chat';
     });
-    this.resolvedAgentLabel = computed(
-      () => this.selectedAgent.value || this.automaticAgentLabel.value,
-    );
+    this.resolvedAgentLabel = computed(() => {
+      if (!config.agentNames.length && config.agentName) return config.agentName;
+      if (this.agentChat.value) return projectActive() ? 'No agent' : 'Chat';
+      return this.selectedAgent.value || this.automaticAgentLabel.value;
+    });
     this.draftApprovalActions = computed(() => {
       const actions = config.agentApprovalActions;
       if (!actions) return undefined;
@@ -139,18 +142,7 @@ export class RuntimeStore {
   /** The picker value representing the current explicit or automatic choice. */
   currentAgentChoiceValue(): string {
     if (this.selectedAgent.peek()) return agentChoiceValue(this.selectedAgent.peek());
-    const chatUnavailable =
-      this.options.draftActive.peek() && Boolean(this.options.activeProjectId.peek());
-    return this.agentChat.peek() && !chatUnavailable ? 'chat' : 'auto';
-  }
-
-  /**
-   * A project choice replaces explicit Chat (Chat is unavailable there) but
-   * never touches an explicit named agent or an automatic choice.
-   */
-  syncDraftAgentForProject(projectId: string): void {
-    if (projectId && !this.selectedAgent.peek() && this.agentChat.peek())
-      this.setAgentChoice({ kind: 'auto' });
+    return this.agentChat.peek() ? AGENT_CHAT_VALUE : AGENT_AUTO_VALUE;
   }
 
   /**

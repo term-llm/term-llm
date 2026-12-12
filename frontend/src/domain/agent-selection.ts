@@ -57,8 +57,7 @@ export function uniqueAgentNames(names: readonly string[]): string[] {
 }
 
 /**
- * Builds the minimal picker: Chat (only without a project), then the configured
- * common agents, one separator, then the alphabetical remainder. Unavailable
+ * Builds the picker: the no agent choice, then the configured common agents, one separator, then the alphabetical remainder. Unavailable
  * common entries are skipped; an empty common list keeps everything
  * alphabetical with Chat first and no split.
  */
@@ -70,10 +69,9 @@ export function buildAgentMenu(input: AgentMenuInput): AgentMenu {
   const remaining = registered
     .filter((name) => !commonSet.has(name))
     .sort((a, b) => a.localeCompare(b));
-  const options: AgentMenuOption[] = [];
-  // Chat is the no-agent choice. It is only offered without a project; its
-  // approval relevance comes from the server capability map, never its label.
-  if (!input.projectActive) options.push({ value: AGENT_CHAT_VALUE, label: 'Chat', group: 0 });
+  const options: AgentMenuOption[] = [
+    { value: AGENT_CHAT_VALUE, label: input.projectActive ? 'No agent' : 'Chat', group: 0 },
+  ];
   for (const name of common) options.push({ value: agentChoiceValue(name), label: name, group: 0 });
   // One split only when both blocks actually exist.
   const remainingGroup = common.length ? 1 : 0;

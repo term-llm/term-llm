@@ -72,14 +72,15 @@ describe('new-chat agent resolution', () => {
     expect(store.agentAutomatic.value).toBe(false);
   });
 
-  it('replaces explicit Chat when a project is selected', () => {
+  it('preserves explicit Chat when a project is selected', () => {
     const store = createStore();
     store.setAgentChoice({ kind: 'chat' });
     expect(store.effectiveAgent.value).toBe('');
     store.newChat(true, 'p1');
-    expect(store.agentChat.value).toBe(false);
-    expect(store.effectiveAgent.value).toBe('developer');
-    expect(store.agentAutomatic.value).toBe(true);
+    expect(store.agentChat.value).toBe(true);
+    expect(store.effectiveAgent.value).toBe('');
+    expect(store.resolvedAgentLabel.value).toBe('No agent');
+    expect(store.agentAutomatic.value).toBe(false);
   });
 
   it('labels Automatic with what it resolves to, not the explicit choice', () => {
@@ -101,15 +102,15 @@ describe('new-chat agent resolution', () => {
     expect(store.resolvedAgentLabel.value).toBe('pinned-agent');
   });
 
-  it('resolves a restored project default even when Chat was persisted explicitly', () => {
+  it('restores the explicit no agent choice in a project', () => {
     const first = createStore();
     first.setAgentChoice({ kind: 'chat' });
     const reloaded = createStore();
     expect(reloaded.agentChat.value).toBe(true);
     reloaded.activeProjectId.value = 'p1';
-    expect(reloaded.effectiveAgent.value).toBe('developer');
-    expect(reloaded.agentAutomatic.value).toBe(true);
-    expect(reloaded.currentAgentChoiceValue()).toBe('auto');
+    expect(reloaded.effectiveAgent.value).toBe('');
+    expect(reloaded.agentAutomatic.value).toBe(false);
+    expect(reloaded.currentAgentChoiceValue()).toBe('chat');
   });
 
   it('persists explicit chat separately from automatic and named choices', () => {
@@ -152,22 +153,29 @@ describe('new-chat agent request values', () => {
     );
   });
 
-  it('sends the resolved automatic project agent on the normal first submit', async () => {
-    const store = createStore();
-    store.sessions.value = [];
-    store.activeSessionId.value = '';
-    store.activeProjectId.value = 'p1';
-    store.prompt.value = 'hello';
-    const createResponse = vi.fn(
-      async (..._args: Parameters<typeof store.endpoints.createResponse>) =>
-        new Response('stop', { status: 400 }),
-    );
-    store.endpoints.createResponse = createResponse;
-    await store.send();
-    const body = createResponse.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(body.agent).toBe('developer');
-    expect(body.project_id).toBe('p1');
-  });
+  it.each([
+    { kind: 'auto', agent: 'developer' },
+    { kind: 'chat', agent: '' },
+  ] as const)(
+    'sends agent $agent for a project first submit with choice $kind',
+    async ({ kind, agent }) => {
+      const store = createStore();
+      store.sessions.value = [];
+      store.activeSessionId.value = '';
+      store.activeProjectId.value = 'p1';
+      store.setAgentChoice({ kind });
+      store.prompt.value = 'hello';
+      const createResponse = vi.fn(
+        async (..._args: Parameters<typeof store.endpoints.createResponse>) =>
+          new Response('stop', { status: 400 }),
+      );
+      store.endpoints.createResponse = createResponse;
+      await store.send();
+      const body = createResponse.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(body.agent).toBe(agent);
+      expect(body.project_id).toBe('p1');
+    },
+  );
 
   it('sends no agent for an automatic no-project first submit', async () => {
     const store = createStore();

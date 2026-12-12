@@ -106,14 +106,18 @@ describe('agent selection menu', () => {
     expect(menu.options.find((option) => option.label === 'widget-builder')?.group).toBe(1);
   });
 
-  it('offers Chat only without a project', () => {
+  it('labels the Chat choice No agent with a project', () => {
     const menu = buildAgentMenu({
       agentNames: ['developer', 'reviewer'],
       common: stock,
       projectActive: true,
     });
-    expect(menu.options.map((option) => option.label)).toEqual(['developer', 'reviewer']);
-    expect(menu.options.some((option) => option.value === AGENT_CHAT_VALUE)).toBe(false);
+    expect(menu.options.map((option) => option.label)).toEqual([
+      'No agent',
+      'developer',
+      'reviewer',
+    ]);
+    expect(menu.options[0]?.value).toBe(AGENT_CHAT_VALUE);
   });
 
   it('falls back to the stock block when a shell omits the injected list', () => {
