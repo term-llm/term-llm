@@ -16,11 +16,7 @@ term-llm chat @widget-builder
 
 `term-llm serve web` discovers widgets by default. The standard distribution does not include any widget manifests, so a clean installation has no widget launcher; the Web UI only shows widget controls after it discovers at least one valid widget.
 
-The default widget root is:
-
-```text
-~/.config/term-llm/widgets/
-```
+The default widget root is `$XDG_CONFIG_HOME/term-llm/widgets/` when `XDG_CONFIG_HOME` is nonempty, and `~/.config/term-llm/widgets/` otherwise.
 
 Choose another root with either the CLI or `config.yaml`:
 
@@ -44,7 +40,7 @@ Agent containers use the same opt-out default and scan `/home/agent/.config/term
 
 ## Directory and manifest
 
-Each immediate subdirectory with a `widget.yaml` is one widget:
+Each immediate subdirectory with a `widget.yaml` is one widget. For example, using the fallback root:
 
 ```text
 ~/.config/term-llm/widgets/
