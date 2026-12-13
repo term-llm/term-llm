@@ -1868,6 +1868,28 @@ func TestResponseRunRecoveryFlushesUnmatchedGuardianReviewAtTerminal(t *testing.
 	}
 }
 
+func TestResponseRunRecoveryPreservesOrderedToolImages(t *testing.T) {
+	run := newResponseRun("resp_view", "sess_test", "", "mock", time.Now().Unix(), func() {})
+	if err := run.appendEvent("response.output_item.added", map[string]any{
+		"item": map[string]any{"type": "function_call", "call_id": "img", "name": "view_image"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const url = "/ui/images/history-example.png"
+	if err := run.appendEvent("response.tool_exec.end", map[string]any{
+		"call_id": "img", "tool_name": "view_image", "success": true,
+		"content_parts": []map[string]any{{"type": "text", "text": "loaded"}, {"type": "image", "url": url}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	messages := run.recoveryPayloadLocked()["messages"].([]map[string]any)
+	tool := messages[0]["tools"].([]map[string]any)[0]
+	parts, _ := tool["contentParts"].([]map[string]any)
+	if len(parts) != 2 || parts[0]["text"] != "loaded" || parts[1]["url"] != url {
+		t.Fatalf("missing ordered image in recovered tool: %+v", tool)
+	}
+}
+
 func TestResponseRunRecoveryStoresToolImagesAsArtifacts(t *testing.T) {
 	run := newResponseRun("resp_images", "sess_test", "", "mock", time.Now().Unix(), func() {})
 

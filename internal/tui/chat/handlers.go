@@ -2,12 +2,9 @@ package chat
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,7 +13,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
+	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools"
+	"github.com/term-llm/term-llm/internal/tui/chat/agentbarrier"
 	"github.com/term-llm/term-llm/internal/tui/inspector"
 	sessionsui "github.com/term-llm/term-llm/internal/tui/sessions"
 )
@@ -24,24 +23,6 @@ import (
 // pasteCollapseThreshold is the minimum length (in characters) of a paste
 // before it collapses into a placeholder instead of inline text.
 const pasteCollapseThreshold = 100
-
-func (m *Model) streamCancelTimeoutCmd() tea.Cmd {
-	done := m.streamDone
-	generation := m.streamGeneration
-	return func() tea.Msg {
-		if done == nil {
-			return nil
-		}
-		timer := time.NewTimer(streamCancelMaxWait)
-		defer timer.Stop()
-		select {
-		case <-done:
-			return nil
-		case <-timer.C:
-			return streamCancelTimeoutMsg{done: done, generation: generation}
-		}
-	}
-}
 
 // updateResumeBrowserMode handles updates while the embedded resume browser is active.
 func (m *Model) updateResumeBrowserMode(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -287,16 +268,29 @@ func (m *Model) toggleYoloMode() (tea.Model, tea.Cmd) {
 const ctrlCExitConfirmWindow = 2 * time.Second
 
 func (m *Model) cancelActiveForInterrupt() (bool, tea.Cmd) {
-	cancelled := false
-	if m.engine != nil {
-		sessionID := ""
-		if m.sess != nil {
-			sessionID = m.sess.ID
-		}
-		cancelled = m.engine.InterruptCodeModeSession(sessionID)
+	if !m.hasChatWork() && !m.hasLocalInterruptWork() {
+		return false, nil
 	}
-	var cmds []tea.Cmd
+	cmd := m.startChatStop()
+	return cmd != nil, cmd
+}
 
+func (m *Model) hasLocalInterruptWork() bool {
+	return m.approvalDoneCh != nil || m.approvalModel != nil || m.askUserDoneCh != nil || m.askUserModel != nil ||
+		m.handoverPreview != nil || m.pendingHandover != nil || m.handoverToolDoneCh != nil ||
+		m.hasRunningIsolatedSkill() || m.branchOperationCancel != nil || (m.directShellRun != nil && !m.directShellRun.cancelRequested)
+}
+
+func (m *Model) hasRunningIsolatedSkill() bool {
+	for _, state := range m.skillRuns {
+		if state != nil && state.Status == "running" {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) cancelLocalInterruptWork() {
 	if m.approvalDoneCh != nil || m.approvalModel != nil {
 		if m.approvalDoneCh != nil {
 			select {
@@ -307,7 +301,6 @@ func (m *Model) cancelActiveForInterrupt() (bool, tea.Cmd) {
 		m.clearApprovalPrompt()
 		m.pausedForExternalUI = false
 		m.bumpContentVersion()
-		cancelled = true
 	}
 
 	if m.askUserDoneCh != nil || m.askUserModel != nil {
@@ -321,47 +314,26 @@ func (m *Model) cancelActiveForInterrupt() (bool, tea.Cmd) {
 		m.askUserModel = nil
 		m.pausedForExternalUI = false
 		m.bumpContentVersion()
-		cancelled = true
 	}
 
 	if m.handoverPreview != nil || m.pendingHandover != nil || m.handoverToolDoneCh != nil {
 		m.cancelHandoverTool()
 		m.pendingHandover = nil
 		m.handoverPreview = nil
-		cancelled = true
 	}
 
-	if m.cancelActiveSkillRuns() {
-		cancelled = true
-	}
+	m.cancelActiveSkillRuns()
 
 	if m.branchOperationCancel != nil {
 		m.branchOperationCancel()
 		m.branchOperationCancel = nil
-		cancelled = true
 	}
 
 	if m.directShellRun != nil && !m.directShellRun.cancelRequested {
 		m.directShellRun.cancelRequested = true
 		m.directShellRun.cancel()
 		m.bumpContentVersion()
-		cancelled = true
 	}
-
-	if (m.streaming || m.streamCancelFunc != nil) && !m.isStreamCancelRequested() {
-		m.phase = "Stopping..."
-		if m.streamCancelFunc != nil {
-			m.setStreamCancelRequested(true)
-			m.streamCancelFunc()
-			m.streamCancelFunc = nil
-		}
-		_ = m.drainPendingSteeringText()
-		m.clearPendingSteering()
-		cmds = append(cmds, m.streamCancelTimeoutCmd())
-		cancelled = true
-	}
-
-	return cancelled, tea.Batch(cmds...)
 }
 
 func (m *Model) quitFromInterrupt() (tea.Model, tea.Cmd) {
@@ -398,7 +370,7 @@ func (m *Model) quitFromInterrupt() (tea.Model, tea.Cmd) {
 func (m *Model) handleCtrlC() (tea.Model, tea.Cmd) {
 	if cancelled, cancelCmd := m.cancelActiveForInterrupt(); cancelled {
 		m.ctrlCExitArmedUntil = time.Time{}
-		_, footerCmd := m.showFooterWarning("Interrupted current response/tool/script/shell/skill.")
+		_, footerCmd := m.showFooterWarning("Stop requested.")
 		return m, tea.Batch(cancelCmd, footerCmd, m.terminalTitleCmd())
 	}
 
@@ -430,9 +402,15 @@ func (m *Model) handleSessionTransitionKey(msg tea.KeyPressMsg) (tea.Model, tea.
 		return m.handleCtrlC()
 	}
 	if key.Matches(msg, m.keyMap.Send) {
+		if value := m.textarea.Value(); isChatStopCommand(value) {
+			return m.executeChatStop(value)
+		}
 		return m.showFooterMuted("Thread is still preparing; your draft is saved here.")
 	}
 	if key.Matches(msg, key.NewBinding(key.WithKeys("esc"))) {
+		if stopped, cmd := m.cancelActiveForInterrupt(); stopped {
+			return m, cmd
+		}
 		return m.showFooterMuted("Thread is still preparing in the background.")
 	}
 
@@ -577,33 +555,14 @@ func (m *Model) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	// Handle cancel during streaming or a direct shell command (takes priority over clearing selection)
 	if key.Matches(msg, m.keyMap.Cancel) {
-		if m.steeringHandoff != "" {
-			return m, nil
-		}
-		if m.streaming && len(m.pendingSteering) > 0 {
+		if m.steeringHandoff == "" && !m.isStreamCancelRequested() && m.streaming && len(m.pendingSteering) > 0 && m.mainRunManager != nil && m.engine != nil && m.engine.SteeringAvailability().CanRush {
 			return m.rushPendingSteering()
 		}
-		if m.directShellRun != nil {
-			return m.cancelDirectShell()
+		if stopped, cmd := m.cancelActiveForInterrupt(); stopped {
+			return m, cmd
 		}
-		if m.branchOperationCancel != nil {
-			m.branchOperationCancel()
-			m.branchOperationCancel = nil
-			return m.showFooterMuted("Cancelling new path…")
-		}
-		if m.streaming && m.streamCancelFunc != nil {
-			m.setStreamCancelRequested(true)
-			m.phase = "Stopping..."
-			m.streamCancelFunc()
-
-			// Recover pending steering text into textarea
-			if residual := m.drainPendingSteeringText(); residual != "" {
-				m.setTextareaValue(residual)
-			}
-			m.clearPendingSteering()
-
-			m.textarea.Focus()
-			return m, tea.Batch(m.applyPendingStreamModelSwitch(), m.streamCancelTimeoutCmd())
+		if !m.currentChatStop().Settled() {
+			return m, nil
 		}
 		// Clear selection if active (before clearing textarea)
 		if m.selection.Active {
@@ -992,40 +951,7 @@ func (m *Model) expandPastePlaceholders(content string) string {
 	return content
 }
 
-func (m *Model) currentInterruptActivity() engine.InterruptActivity {
-	activity := engine.InterruptActivity{
-		CurrentTask: m.phase,
-		ProseLen:    m.currentResponse.Len(),
-	}
-	if m.tracker != nil && m.tracker.HasPending() {
-		activity.ActiveTool = "tool"
-	}
-	return activity
-}
-
-// nextPendingSteeringID mints the stable identity for one queued
-// steering. The identity becomes the message's ClientMessageID, which the
-// session store indexes uniquely per session, so a bare counter collides with
-// rows an earlier process already wrote whenever a session is resumed. Mixing in
-// per-process entropy keeps resumed sessions writable.
-func (m *Model) nextPendingSteeringID() string {
-	if m.steeringNonce == "" {
-		m.steeringNonce = newSteeringNonce()
-	}
-	m.steeringSeq++
-	return fmt.Sprintf("tui-steer-%s-%d", m.steeringNonce, m.steeringSeq)
-}
-
-// newSteeringNonce returns short random entropy for steering identities.
-// A time-based fallback keeps IDs usable if the system entropy source fails;
-// duplicates remain survivable because persistence retries without the identity.
-func newSteeringNonce() string {
-	var buf [6]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 36)
-	}
-	return hex.EncodeToString(buf[:])
-}
+func (m *Model) nextPendingSteeringID() string { return "tui-steer-" + session.NewID() }
 
 func (m *Model) syncLatestPendingSteering() {
 	if len(m.pendingSteering) == 0 {
@@ -1105,64 +1031,34 @@ func (m *Model) cancelSelectedPendingSteering() bool {
 	return true
 }
 
-func (m *Model) applyInterruptAction(steeringID, content string, action engine.InterruptAction) {
-	m.applyInterruptActionWithParts(steeringID, content, nil, action)
-}
-
-func (m *Model) applyInterruptActionWithParts(steeringID, content string, parts []core.Part, action engine.InterruptAction) {
+func (m *Model) queueSteering(steeringID string, prompt core.Part, parts []core.Part) {
 	m.setTextareaValue("")
+	content := prompt.Text
 
 	summary := content
 	if strings.TrimSpace(summary) == "" && len(parts) > 0 {
 		summary = core.MessageAttachmentSummary(core.Message{Role: core.RoleUser, Parts: parts})
 	}
 
-	switch action {
-	case engine.InterruptCancel:
-		if m.mainRunManager != nil && m.mainRunManager.HasActive(m.SessionID()) {
-			m.mainRunManager.DiscardSteering(m.SessionID())
-		} else if m.engine != nil {
-			m.engine.DiscardPendingSteering()
-		}
-		m.clearPendingSteering()
-		m.phase = "Stopping..."
-		if immediate, ok := engine.ClassifyInterruptImmediate(content); ok && immediate == engine.InterruptCancel {
-			m.interruptNotice = "✕ cancelled current response"
-			m.setTextareaValue("")
-		} else {
-			m.interruptNotice = "✕ cancelled current response — draft restored below"
-			m.setTextareaValue(content)
-		}
-		// Image attachments remain in the composer; explicit /stop and /cancel
-		// consume only their command text.
-		if len(parts) > 0 {
-			// Parts already came from current composer images, so leave m.images as-is if still present.
-		}
-		if m.streamCancelFunc != nil {
-			m.setStreamCancelRequested(true)
-			m.streamCancelFunc()
-		}
-	case engine.InterruptSteer:
-		msg := m.newSteeringUserTurn(content, parts)
-		steering := engine.QueuedSteering{ID: steeringID, Message: msg, DisplayText: summary, Origin: engine.SteeringOriginForMessage(msg)}
-		queueStatus := engine.SteeringQueueRunFinished
-		if m.mainRunManager != nil && m.mainRunManager.HasActive(m.SessionID()) {
-			queueStatus = m.mainRunManager.QueueSteering(m.SessionID(), steering)
-		} else if m.engine != nil {
-			_, queueStatus = m.engine.QueueSteeringWithStatus(steering)
-		}
-		switch queueStatus {
-		case engine.SteeringQueueQueued, engine.SteeringQueueAlreadyQueued:
-			m.setPendingSteering(steeringID, summary)
-			m.images = nil
-			m.selectedImage = -1
-		case engine.SteeringQueueRunFinished:
-			m.interruptNotice = "response cannot consume steering — draft kept below"
-			m.setTextareaValue(content)
-		default:
-			m.interruptNotice = "steering was already handled — draft kept below"
-			m.setTextareaValue(content)
-		}
+	msg := m.newSteeringUserTurn(prompt, parts)
+	steering := engine.QueuedSteering{ID: steeringID, Message: msg, DisplayText: summary, Origin: engine.SteeringOriginForMessage(msg)}
+	queueStatus := engine.SteeringQueueRunFinished
+	if m.mainRunManager != nil && m.mainRunManager.HasActive(m.SessionID()) {
+		queueStatus = m.mainRunManager.QueueSteering(m.SessionID(), steering)
+	} else if m.engine != nil {
+		queueStatus = agentbarrier.QueueSteering(m.engine, m.store, m.SessionID(), steering)
+	}
+	switch queueStatus {
+	case engine.SteeringQueueQueued, engine.SteeringQueueAlreadyQueued:
+		m.setPendingSteering(steeringID, summary)
+		m.images = nil
+		m.selectedImage = -1
+	case engine.SteeringQueueRunFinished:
+		m.interruptNotice = "response cannot consume steering — draft kept below"
+		m.setTextareaValue(content)
+	default:
+		m.interruptNotice = "steering was already handled — draft kept below"
+		m.setTextareaValue(content)
 	}
 }
 
@@ -1186,61 +1082,63 @@ func (m *Model) drainPendingSteering() []engine.QueuedSteering {
 	return m.engine.DrainSteering()
 }
 
-func (m *Model) drainPendingSteeringText() string {
-	entries := m.drainPendingSteering()
-	texts := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if text := strings.TrimSpace(entry.DisplayText); text != "" {
-			texts = append(texts, text)
-		}
-	}
-	return strings.Join(texts, "\n")
-}
-
 func (m *Model) restorePendingSteeringDraft() {
-	if m.steeringHandoff != "" {
+	if m.steeringHandoff != "" || m.isStreamCancelRequested() || m.chatTurnStopped() {
 		return
 	}
-	if strings.TrimSpace(m.textarea.Value()) != "" {
+	// In a local chat, leave the last row selectable for Up/Delete until the
+	// next user turn. Never append a late image to a newer draft.
+	durable, ok := session.AsUnsentSteeringStore(m.store)
+	if !ok && m.hasSteeringDraft() {
 		return
 	}
 	if entries := m.drainPendingSteering(); len(entries) > 0 {
-		var textParts []string
-		var images []ImageAttachment
-		for _, entry := range entries {
-			hasTextPart := false
-			for _, part := range entry.Message.Parts {
-				switch part.Type {
-				case core.PartText:
-					hasTextPart = true
-				case core.PartImage:
-					if part.ImageData != nil && part.ImageData.Base64 != "" {
-						data, err := base64.StdEncoding.DecodeString(part.ImageData.Base64)
-						if err == nil {
-							images = append(images, ImageAttachment{MediaType: part.ImageData.MediaType, Data: data})
-						}
+		if !ok {
+			m.restoreSteeringToComposer(entries)
+			return
+		}
+		ctx, cancel := context.WithTimeout(m.rootContext(), turnLeaseAdmitTimeout)
+		defer cancel()
+		if err := durable.ParkPendingSteering(ctx, m.SessionID()); err != nil {
+			m.interruptNotice = "Could not park pending steering: " + err.Error()
+		} else {
+			m.interruptNotice = "Use /unsent to recover queued guidance."
+		}
+	} else if m.pendingSteeringText != "" && !m.hasSteeringDraft() {
+		m.setTextareaValue(m.pendingSteeringText)
+	}
+}
+
+func (m *Model) restoreSteeringToComposer(entries []engine.QueuedSteering) {
+	var textParts []string
+	var images []ImageAttachment
+	for _, entry := range entries {
+		hasTextPart := false
+		for _, part := range entry.Message.Parts {
+			switch part.Type {
+			case core.PartText:
+				hasTextPart = true
+			case core.PartImage:
+				if part.ImageData != nil && part.ImageData.Base64 != "" {
+					data, err := base64.StdEncoding.DecodeString(part.ImageData.Base64)
+					if err == nil {
+						images = append(images, ImageAttachment{MediaType: part.ImageData.MediaType, Data: data})
 					}
 				}
 			}
-			// DisplayText is the user-visible steering text. Full message parts
-			// may also contain provider-only eager-file or agent-delegation context,
-			// which must never be restored into the editable composer.
-			if hasTextPart && strings.TrimSpace(entry.DisplayText) != "" {
-				textParts = append(textParts, entry.DisplayText)
-			} else if len(entry.Message.Parts) == 0 && strings.TrimSpace(entry.DisplayText) != "" {
-				textParts = append(textParts, entry.DisplayText)
-			}
 		}
-		m.images = append(m.images, images...)
-		if len(m.images) == 0 {
-			m.selectedImage = -1
+		// DisplayText is the user-visible steering text. Full message parts
+		// may also contain provider-only eager-file or agent-delegation context,
+		// which must never be restored into the editable composer.
+		if (hasTextPart || len(entry.Message.Parts) == 0) && strings.TrimSpace(entry.DisplayText) != "" {
+			textParts = append(textParts, entry.DisplayText)
 		}
-		m.setTextareaValue(strings.Join(textParts, "\n"))
-		return
 	}
-	if m.pendingSteeringText != "" {
-		m.setTextareaValue(m.pendingSteeringText)
+	m.images = append(m.images, images...)
+	if len(m.images) == 0 {
+		m.selectedImage = -1
 	}
+	m.setTextareaValue(strings.Join(textParts, "\n"))
 }
 
 func (m *Model) handleSlashCommand(input string) (tea.Model, tea.Cmd) {

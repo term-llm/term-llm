@@ -25,23 +25,16 @@ import (
 )
 
 func TestSideQuestionDoesNotMasqueradeAsMainRun(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
 	rt := &serveRuntime{}
-	rt.sideQuestion.mu.Lock()
-	rt.sideQuestion.running = true
-	rt.sideQuestion.cancel = cancel
-	rt.sideQuestion.done = make(chan struct{})
-	rt.sideQuestion.mu.Unlock()
-	t.Cleanup(cancel)
-
+	defer holdSideQuestion(t, rt)()
 	if rt.hasActiveRun() {
 		t.Fatal("side-only request reported an active main run")
 	}
 	if !rt.hasActiveActivity() {
 		t.Fatal("side-only request was not protected as active runtime activity")
 	}
-	if ctx.Err() != nil {
-		t.Fatal("test side context unexpectedly cancelled")
+	if !rt.sideQuestion.Running() {
+		t.Fatal("side question was unexpectedly cancelled")
 	}
 }
 
@@ -54,10 +47,15 @@ func TestReplaceHistoryFailureRestoresSideQuestionState(t *testing.T) {
 	rt.refreshSideQuestionSnapshot(sidequestion.Anchor{Messages: rt.history, Provider: runboundary.ProviderContext{
 		State: []byte(`{"session_id":"S1","messages_sent":1}`), ProviderKey: "mock", Model: "m",
 	}})
-	rt.sideQuestion.mu.Lock()
-	rt.sideQuestion.history = []sidequestion.Entry{{Question: "old side", Response: "old answer"}}
-	rt.sideQuestion.mu.Unlock()
-
+	rt.sideProviderFactory = func(_, _ string) (core.Provider, error) {
+		return mockprovider.NewMockProvider("mock").AddTextResponse("old answer"), nil
+	}
+	events, _, startErr := rt.startSideQuestion(sideQuestionStart{Question: "old side"})
+	if startErr != nil {
+		t.Fatal(startErr)
+	}
+	for range events {
+	}
 	_, err := rt.Run(context.Background(), true, true, []core.Message{core.UserText("replacement")}, core.Request{Model: "m"})
 	if err == nil {
 		t.Fatal("replace-history run unexpectedly succeeded")
@@ -65,13 +63,11 @@ func TestReplaceHistoryFailureRestoresSideQuestionState(t *testing.T) {
 	if len(rt.history) != 1 || core.MessageText(rt.history[0]) != "old main" {
 		t.Fatalf("main history was not restored: %#v", rt.history)
 	}
-	view := rt.sideQuestion.view()
+	view := rt.sideQuestion.View()
 	if len(view.History) != 1 || view.History[0].Question != "old side" {
 		t.Fatalf("side history was not restored: %#v", view)
 	}
-	rt.sideQuestion.mu.Lock()
-	anchor := rt.sideQuestion.anchor.Clone()
-	rt.sideQuestion.mu.Unlock()
+	anchor := rt.sideQuestion.Anchor()
 	if len(anchor.Messages) != 1 || core.MessageText(anchor.Messages[0]) != "old main" {
 		t.Fatalf("side snapshot was not restored: %#v", anchor.Messages)
 	}
@@ -98,7 +94,7 @@ func TestServeSideQuestionIsEphemeralAndToolless(t *testing.T) {
 	}
 	for range events {
 	}
-	view := rt.sideQuestion.view()
+	view := rt.sideQuestion.View()
 	if view.Running || len(view.History) != 1 || view.History[0].Response != "private answer" || view.Question != "" || view.Response != "" {
 		t.Fatalf("view = %#v", view)
 	}
@@ -225,9 +221,7 @@ func TestServeSideQuestionBranchesTheBoundaryAndReusesTheLane(t *testing.T) {
 	if branched[0].WorkingDir != rt.captureSideQuestionProvider().WorkingDir {
 		t.Fatalf("branch working dir = %q", branched[0].WorkingDir)
 	}
-	rt.sideQuestion.mu.Lock()
-	laneState := rt.sideQuestion.lane.ProviderState()
-	rt.sideQuestion.mu.Unlock()
+	laneState := rt.sideQuestion.Lane().ProviderState()
 	if len(laneState) == 0 {
 		t.Fatal("lane did not export the branch state promotion needs")
 	}
@@ -244,7 +238,7 @@ func TestServeSideQuestionBranchesTheBoundaryAndReusesTheLane(t *testing.T) {
 	if len(live.branch.RecordedRequests()) != 2 {
 		t.Fatalf("branch requests = %d, want both lane turns", len(live.branch.RecordedRequests()))
 	}
-	if view := rt.sideQuestion.view(); len(view.History) != 2 {
+	if view := rt.sideQuestion.View(); len(view.History) != 2 {
 		t.Fatalf("displayed history = %#v", view.History)
 	}
 }
@@ -255,9 +249,9 @@ func TestServeSideQuestionLaneIsDroppedByBoundaryInvalidation(t *testing.T) {
 		invalidate func(*serveRuntime)
 	}{
 		{"explicit invalidation", func(rt *serveRuntime) { rt.invalidateSideQuestionSnapshot() }},
-		{"clear history", func(rt *serveRuntime) { rt.sideQuestion.clearHistory() }},
-		{"close", func(rt *serveRuntime) { rt.sideQuestion.close(context.Background()) }},
-		{"rollback restore", func(rt *serveRuntime) { rt.sideQuestion.restore(rt.sideQuestion.backup()) }},
+		{"clear history", func(rt *serveRuntime) { rt.sideQuestion.ClearHistory() }},
+		{"close", func(rt *serveRuntime) { rt.sideQuestion.Close(context.Background()) }},
+		{"rollback restore", func(rt *serveRuntime) { rt.sideQuestion.Restore(rt.sideQuestion.Backup()) }},
 		{"model swap", func(rt *serveRuntime) {
 			rt.defaultModel = "sonnet"
 			rt.updateSideQuestionConfig(core.Request{Model: "sonnet"})
@@ -283,18 +277,13 @@ func TestServeSideQuestionLaneIsDroppedByBoundaryInvalidation(t *testing.T) {
 			}
 			for range events {
 			}
-			rt.sideQuestion.mu.Lock()
-			lane := rt.sideQuestion.lane
-			rt.sideQuestion.mu.Unlock()
+			lane := rt.sideQuestion.Lane()
 			if lane == nil || !lane.Continuing() {
 				t.Fatal("lane was not established")
 			}
 
 			tc.invalidate(rt)
-
-			rt.sideQuestion.mu.Lock()
-			remaining := rt.sideQuestion.lane
-			rt.sideQuestion.mu.Unlock()
+			remaining := rt.sideQuestion.Lane()
 			if remaining != nil {
 				t.Fatal("invalidation left the lane attached to the runtime")
 			}
@@ -329,10 +318,7 @@ func TestServeSideQuestionSeesInFlightWorkDuringAnInlineToolLoopRun(t *testing.T
 			t.Fatal(err)
 		}
 	}
-
-	rt.sideQuestion.mu.Lock()
-	anchor := rt.sideQuestion.anchor.Clone()
-	rt.sideQuestion.mu.Unlock()
+	anchor := rt.sideQuestion.Anchor()
 	if joined := messageTextOf(anchor.Messages); !strings.Contains(joined, "step 2 done") {
 		t.Fatalf("side-question boundary did not follow the in-flight run:\n%s", joined)
 	}
@@ -394,9 +380,7 @@ func TestServeSideQuestionKeepsProviderIdentityWhileARunIsInFlight(t *testing.T)
 
 	// A run starts and streams; the boundary follows it.
 	rt.advanceSideQuestionTranscript(append(rt.history, core.AssistantText("in-flight work")))
-	rt.sideQuestion.mu.Lock()
-	anchor := rt.sideQuestion.anchor.Clone()
-	rt.sideQuestion.mu.Unlock()
+	anchor := rt.sideQuestion.Anchor()
 	if anchor.Provider.Available() {
 		t.Fatalf("mid-run boundary published transport state: %#v", anchor.Provider)
 	}
@@ -485,24 +469,24 @@ func TestServeSideQuestionAnchorCarriesTheDurableBranchPoint(t *testing.T) {
 	rt, _, _ := newServeSideLaneRuntime(t)
 
 	rt.refreshSideQuestionSnapshot(rt.sideQuestionBoundary(rt.history, 77, true))
-	if anchor := rt.sideQuestion.anchor; anchor.DurableAnchorID != 77 || !anchor.Durable {
+	if anchor := rt.sideQuestion.Anchor(); anchor.DurableAnchorID != 77 || !anchor.Durable {
 		t.Fatalf("persisted turn did not publish its branch point: %#v", anchor)
 	}
 
 	// A later advance that knows no row identity must not erase the last one.
 	rt.refreshSideQuestionSnapshot(rt.sideQuestionBoundary(append(rt.history, core.UserText("more")), 0, false))
-	if anchor := rt.sideQuestion.anchor; anchor.DurableAnchorID != 77 || !anchor.Durable {
+	if anchor := rt.sideQuestion.Anchor(); anchor.DurableAnchorID != 77 || !anchor.Durable {
 		t.Fatalf("a stateless refresh erased the branch point: %#v", anchor)
 	}
 
 	// An incomplete persistence must never be published as branchable.
 	rt.refreshSideQuestionSnapshot(rt.sideQuestionBoundary(rt.history, 91, false))
-	if anchor := rt.sideQuestion.anchor; anchor.Durable {
+	if anchor := rt.sideQuestion.Anchor(); anchor.Durable {
 		t.Fatalf("an incomplete persistence was published as branchable: %#v", anchor)
 	}
 
 	rt.invalidateSideQuestionSnapshot()
-	if anchor := rt.sideQuestion.anchor; anchor.DurableAnchorID != 0 || anchor.Durable {
+	if anchor := rt.sideQuestion.Anchor(); anchor.DurableAnchorID != 0 || anchor.Durable {
 		t.Fatalf("invalidation kept a branch point into a rewritten transcript: %#v", anchor)
 	}
 
@@ -514,9 +498,7 @@ func TestServeSideQuestionAnchorCarriesTheDurableBranchPoint(t *testing.T) {
 	}
 	for range events {
 	}
-	rt.sideQuestion.mu.Lock()
-	lane := rt.sideQuestion.lane
-	rt.sideQuestion.mu.Unlock()
+	lane := rt.sideQuestion.Lane()
 	if anchor := lane.Anchor(); anchor.DurableAnchorID != 123 || !anchor.Durable {
 		t.Fatalf("lane anchor branch point = %#v", anchor)
 	}
@@ -526,7 +508,7 @@ func TestServeSideQuestionAnchorCarriesTheDurableBranchPoint(t *testing.T) {
 // different transcript. Every transcript-rewriting path drops the state.
 func TestServeSideQuestionTranscriptRewritesDropProviderState(t *testing.T) {
 	rt, _, _ := newServeSideLaneRuntime(t)
-	if !rt.sideQuestion.anchor.Provider.Available() {
+	if !rt.sideQuestion.Anchor().Provider.Available() {
 		t.Fatal("test setup: expected a branchable boundary")
 	}
 	for _, rewrite := range []struct {
@@ -546,9 +528,7 @@ func TestServeSideQuestionTranscriptRewritesDropProviderState(t *testing.T) {
 		t.Run(rewrite.name, func(t *testing.T) {
 			rt.refreshSideQuestionSnapshot(rt.sideQuestionBoundary(rt.history, 0, false))
 			rewrite.apply()
-			rt.sideQuestion.mu.Lock()
-			anchor := rt.sideQuestion.anchor
-			rt.sideQuestion.mu.Unlock()
+			anchor := rt.sideQuestion.Anchor()
 			if anchor.Provider.Available() {
 				t.Fatalf("%s kept provider state for a transcript that no longer exists: %#v", rewrite.name, anchor.Provider)
 			}
@@ -615,29 +595,6 @@ func TestServeSideQuestionPreservesMainPrefixAndDeduplicatesRuntimeContext(t *te
 	}
 }
 
-func TestAppendMissingSideContextRebuildsCanonicalPrefix(t *testing.T) {
-	contextMessages := []core.Message{
-		core.SystemText("system"),
-		{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: "platform"}}},
-		{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: "cwd"}}},
-	}
-	snapshot := []core.Message{
-		core.SystemText("system"),
-		{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: "platform"}}},
-		core.UserText("main question"), core.AssistantText("main answer"),
-	}
-	got := appendMissingSideContext(snapshot, contextMessages)
-	want := []string{"system", "platform", "cwd", "main question", "main answer"}
-	if len(got) != len(want) {
-		t.Fatalf("messages = %#v", got)
-	}
-	for i, text := range want {
-		if core.MessageText(got[i]) != text {
-			t.Fatalf("message %d = %#v, want %q", i, got[i], text)
-		}
-	}
-}
-
 func TestServeSideQuestionClearHistoryInvalidatesActiveGeneration(t *testing.T) {
 	provider := &stubbornSideProvider{release: make(chan struct{})}
 	rt := &serveRuntime{providerKey: "stubborn", defaultModel: "m"}
@@ -650,11 +607,11 @@ func TestServeSideQuestionClearHistoryInvalidatesActiveGeneration(t *testing.T) 
 	waitForServeCondition(t, time.Second, func() bool {
 		return provider.startCount() == 1
 	}, "side question provider to start")
-	rt.sideQuestion.clearHistory()
+	rt.sideQuestion.ClearHistory()
 	close(provider.release)
 	for range events {
 	}
-	view := rt.sideQuestion.view()
+	view := rt.sideQuestion.View()
 	if view.Running || len(view.History) != 0 || view.Question != "" || view.Response != "" {
 		t.Fatalf("cleared side state was resurrected: %#v", view)
 	}
@@ -672,8 +629,8 @@ func TestServeSideUsageSurvivesPrivateHistoryClear(t *testing.T) {
 	}
 	for range events {
 	}
-	rt.sideQuestion.clearHistory()
-	view := rt.sideQuestion.view()
+	rt.sideQuestion.ClearHistory()
+	view := rt.sideQuestion.View()
 	if view.Requests != 1 || view.TotalUsage.InputTokens != 11 || view.TotalUsage.OutputTokens != 3 {
 		t.Fatalf("side accounting was cleared with private history: %#v", view)
 	}
@@ -702,7 +659,7 @@ func TestServeSideQuestionCWDContextDoesNotBreakBoundaryFork(t *testing.T) {
 	}
 
 	// When replay is used (e.g. mid-run), CWD context is still injected.
-	rt.sideQuestion.clearHistory()
+	rt.sideQuestion.ClearHistory()
 	rt.interruptMu.Lock()
 	rt.activeInterrupt = &runtimeInterruptState{}
 	rt.interruptMu.Unlock()
@@ -775,7 +732,7 @@ func TestServeSideFollowUpRefreshesMainContextAndKeepsPrivateHistoryChronologica
 			t.Fatalf("follow-up context is missing or out of order: %q", text)
 		}
 	}
-	if got := rt.sideQuestion.view().History; len(got) != 2 {
+	if got := rt.sideQuestion.View().History; len(got) != 2 {
 		t.Fatalf("private history len = %d, want 2", len(got))
 	}
 }
@@ -826,7 +783,7 @@ func TestServeSideQuestionEndpointsRecoverCancelAndClear(t *testing.T) {
 	if !ok {
 		t.Fatal("runtime disappeared")
 	}
-	view := rt.sideQuestion.view()
+	view := rt.sideQuestion.View()
 	if len(view.History) != 0 || view.Question != "" || view.Response != "" || view.Error != "" {
 		t.Fatalf("clear retained private side state: %#v", view)
 	}
@@ -842,7 +799,7 @@ func TestServeSideQuestionRejectsToolAttemptFromHistory(t *testing.T) {
 	}
 	for range events {
 	}
-	view := rt.sideQuestion.view()
+	view := rt.sideQuestion.View()
 	if !view.Synthetic || len(view.History) != 0 {
 		t.Fatalf("tool attempt state = %#v", view)
 	}
@@ -971,9 +928,7 @@ func TestServeSideQuestionSendsHeadersBeforeFirstEvent(t *testing.T) {
 	}
 
 	rt, _ := manager.Get("main")
-	rt.sideQuestion.mu.Lock()
-	providerDone := rt.sideQuestion.done
-	rt.sideQuestion.mu.Unlock()
+	providerDone := rt.sideQuestion.Done()
 	cancel()
 	if !waitForSideQuestion(providerDone, time.Second) {
 		t.Fatal("client disconnect did not cancel the side question")
@@ -1010,10 +965,10 @@ func TestServeSideQuestionConcurrencyAndCancellationAreIndependent(t *testing.T)
 	}
 	mainCtx, cancelMain := context.WithCancel(context.Background())
 	cancelMain()
-	if mainCtx.Err() == nil || !rt.sideQuestion.view().Running {
+	if mainCtx.Err() == nil || !rt.sideQuestion.View().Running {
 		t.Fatal("main cancellation affected side request")
 	}
-	rt.sideQuestion.cancelActive()
+	rt.sideQuestion.CancelActive()
 	select {
 	case <-events:
 	case <-time.After(time.Second):
@@ -1248,9 +1203,7 @@ func TestServeSideQuestionDisconnectCancelsProvider(t *testing.T) {
 	waitForServeCondition(t, time.Second, func() bool {
 		return !rt.hasActiveSideQuestion()
 	}, "side provider to stop after SSE disconnect")
-	rt.sideQuestion.mu.Lock()
-	done := rt.sideQuestion.done
-	rt.sideQuestion.mu.Unlock()
+	done := rt.sideQuestion.Done()
 	if !waitForSideQuestion(done, time.Second) {
 		t.Fatal("side provider did not finish after disconnect cancellation")
 	}
@@ -1322,9 +1275,7 @@ func TestServeSideQuestionSlowClientWriteCancelsProvider(t *testing.T) {
 	waitForServeCondition(t, time.Second, func() bool {
 		return !rt.hasActiveSideQuestion()
 	}, "side provider to stop after slow-client write timeout")
-	rt.sideQuestion.mu.Lock()
-	providerDone := rt.sideQuestion.done
-	rt.sideQuestion.mu.Unlock()
+	providerDone := rt.sideQuestion.Done()
 	if !waitForSideQuestion(providerDone, time.Second) {
 		t.Fatal("side provider did not finish after slow-client cancellation")
 	}
@@ -1415,7 +1366,7 @@ func TestServeSideQuestionLiveResponseDropsDiscardedAttempt(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("side stream did not reach pause")
 	}
-	view := rt.sideQuestion.view()
+	view := rt.sideQuestion.View()
 	if !view.Running || view.Response != "kept 世界" {
 		t.Fatalf("live side response = %#v, want retained retry only", view)
 	}
@@ -1423,7 +1374,7 @@ func TestServeSideQuestionLiveResponseDropsDiscardedAttempt(t *testing.T) {
 	close(provider.release)
 	for range events {
 	}
-	view = rt.sideQuestion.view()
+	view = rt.sideQuestion.View()
 	if view.Running || len(view.History) != 1 || view.History[0].Response != "kept 世界" || view.Response != "" {
 		t.Fatalf("completed side response = %#v", view)
 	}
@@ -1470,7 +1421,7 @@ func BenchmarkStartSideQuestionTextDeltas(b *testing.B) {
 		}
 		for range events {
 		}
-		view := rt.sideQuestion.view()
+		view := rt.sideQuestion.View()
 		if len(view.History) != 1 || len(view.History[0].Response) != deltas {
 			b.Fatalf("completed response = %#v", view)
 		}
@@ -1485,9 +1436,7 @@ func TestServeSideQuestionTerminalEventSurvivesBackpressure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt.sideQuestion.mu.Lock()
-	done := rt.sideQuestion.done
-	rt.sideQuestion.mu.Unlock()
+	done := rt.sideQuestion.Done()
 	select {
 	case <-done:
 	case <-time.After(time.Second):
@@ -1517,7 +1466,7 @@ func TestServeSideQuestionCancelDoesNotOverlapStubbornRestart(t *testing.T) {
 		return provider.startCount() == 1
 	}, "side question provider to start")
 	started := time.Now()
-	rt.sideQuestion.cancelActive()
+	rt.sideQuestion.CancelActive()
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("bounded cancellation took %v", elapsed)
 	}
@@ -1529,5 +1478,34 @@ func TestServeSideQuestionCancelDoesNotOverlapStubbornRestart(t *testing.T) {
 	}
 	close(provider.release)
 	for range events {
+	}
+}
+
+func holdSideQuestion(t *testing.T, rt *serveRuntime) func() {
+	t.Helper()
+	old := rt.sideProviderFactory
+	rt.sideProviderFactory = func(_, _ string) (core.Provider, error) { return blockingSideProvider{}, nil }
+	events, _, err := rt.startSideQuestion(sideQuestionStart{Question: "hold"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		rt.sideQuestion.CancelActive()
+		for range events {
+		}
+		rt.sideProviderFactory = old
+	}
+}
+func waitForSideQuestion(done <-chan struct{}, timeout time.Duration) bool {
+	if done == nil {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
 	}
 }

@@ -790,15 +790,25 @@ describe('proxy configuration and credential operations', () => {
   it('imports secret-free YAML with revision and explicit confirmation', async () => {
     const { root, api } = setup();
     const importYAML = vi.spyOn(api, 'importYAML').mockResolvedValue();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     await waitFor(() => expect(root.textContent).toContain('Add your first provider'));
     await click(root, 'Admin');
+    const rulesPolicy =
+      'Import replaces header rules only if strip_request_headers is present. An empty list clears them.';
+    expect(root).toHaveTextContent(rulesPolicy);
+    expect(root).toHaveTextContent('Export routes, request header rules and secret references');
     fireEvent.change(getByLabelText(root, 'Import source'), { target: { value: 'paste' } });
     fireEvent.input(getByLabelText(root, 'Route configuration YAML'), {
-      target: { value: 'routes: []' },
+      target: { value: 'routes: []\nstrip_request_headers: []' },
     });
     await click(root, 'Replace routes from YAML');
-    await waitFor(() => expect(importYAML).toHaveBeenCalledWith(7, 'routes: []'));
+    await waitFor(() =>
+      expect(root.querySelector(':scope > [role=status]')).toHaveTextContent(
+        'Configuration imported. Review client grants.',
+      ),
+    );
+    expect(importYAML).toHaveBeenCalledWith(7, 'routes: []\nstrip_request_headers: []');
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(rulesPolicy));
   });
   it('replaces routes from a selected file without opening the paste editor', async () => {
     const { root, api } = setup();
@@ -815,18 +825,23 @@ describe('proxy configuration and credential operations', () => {
     await waitFor(() => expect(importYAML).toHaveBeenCalledWith(7, 'routes: []'));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('lose client grants'));
   });
-  it('does not replace routes when confirmation is cancelled', async () => {
-    const { root, api } = setup();
+  it('warns about clearing active header rules and honours import cancellation', async () => {
+    const { root, api } = setup(state({ strip_request_headers: ['X-Employee', 'X-Edge-*'] }));
     const importYAML = vi.spyOn(api, 'importYAML');
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await waitFor(() => expect(root.textContent).toContain('Add your first provider'));
     await click(root, 'Admin');
     fireEvent.change(getByLabelText(root, 'Import source'), { target: { value: 'paste' } });
     fireEvent.input(getByLabelText(root, 'Route configuration YAML'), {
-      target: { value: 'routes: []' },
+      target: { value: 'routes: []\nstrip_request_headers: []' },
     });
     await click(root, 'Replace routes from YAML');
     await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Active header rules: 2. Importing strip_request_headers: [] clears them.',
+      ),
+    );
     expect(importYAML).not.toHaveBeenCalled();
   });
   it.each(['missing', 'oversize', 'unreadable', 'empty'] as const)(

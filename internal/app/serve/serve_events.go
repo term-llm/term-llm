@@ -45,6 +45,8 @@ const (
 	serveEventRunFinished              = "run.finished"
 	serveEventInteractionChanged       = "interaction.changed"
 	serveEventChildrenChanged          = "children.changed"
+	serveEventAgentsChanged            = "agents.changed"
+	serveEventExtensionDBChanged       = "extension.db_changed"
 	serveEventFilesChanged             = "files.changed"
 	serveEventSnapshotRequired         = "snapshot.required"
 )
@@ -56,35 +58,41 @@ var validServeEventTypes = map[string]struct{}{
 	serveEventSessionDeleted: {}, serveEventProjectCreated: {}, serveEventProjectUpdated: {},
 	serveEventProjectDeleted: {}, serveEventProjectMembershipChanged: {}, serveEventRunStarted: {}, serveEventRunFinished: {},
 	serveEventInteractionChanged: {}, serveEventChildrenChanged: {}, serveEventFilesChanged: {},
-	serveEventSnapshotRequired: {},
+	serveEventExtensionDBChanged: {}, serveEventAgentsChanged: {}, serveEventSnapshotRequired: {},
 }
 
 type serveEvent struct {
-	Version         int    `json:"v"`
-	Sequence        uint64 `json:"sequence"`
-	InstanceID      string `json:"instance_id"`
-	Type            string `json:"type"`
-	OccurredAt      int64  `json:"occurred_at"`
-	SessionID       string `json:"session_id,omitempty"`
-	ResponseID      string `json:"response_id,omitempty"`
-	ProjectID       string `json:"project_id,omitempty"`
-	ParentSessionID string `json:"parent_session_id,omitempty"`
-	TranscriptRev   int64  `json:"transcript_rev,omitempty"`
-	RunEpoch        int64  `json:"run_epoch,omitempty"`
-	OperationID     string `json:"operation_id,omitempty"`
-	Reason          string `json:"reason,omitempty"`
+	Version           int    `json:"v"`
+	Sequence          uint64 `json:"sequence"`
+	InstanceID        string `json:"instance_id"`
+	Type              string `json:"type"`
+	OccurredAt        int64  `json:"occurred_at"`
+	SessionID         string `json:"session_id,omitempty"`
+	ResponseID        string `json:"response_id,omitempty"`
+	ProjectID         string `json:"project_id,omitempty"`
+	ExtensionID       string `json:"extension_id,omitempty"`
+	ExtensionRevision string `json:"extension_revision,omitempty"`
+	ExtensionScope    string `json:"extension_scope,omitempty"`
+	ParentSessionID   string `json:"parent_session_id,omitempty"`
+	TranscriptRev     int64  `json:"transcript_rev,omitempty"`
+	RunEpoch          int64  `json:"run_epoch,omitempty"`
+	OperationID       string `json:"operation_id,omitempty"`
+	Reason            string `json:"reason,omitempty"`
 }
 
 type serveEventInput struct {
-	Type            string
-	SessionID       string
-	ResponseID      string
-	ProjectID       string
-	ParentSessionID string
-	TranscriptRev   int64
-	RunEpoch        int64
-	OperationID     string
-	Reason          string
+	Type              string
+	SessionID         string
+	ResponseID        string
+	ProjectID         string
+	ExtensionID       string
+	ExtensionRevision string
+	ExtensionScope    string
+	ParentSessionID   string
+	TranscriptRev     int64
+	RunEpoch          int64
+	OperationID       string
+	Reason            string
 }
 
 type serveEventCursorError struct {
@@ -150,6 +158,7 @@ func (b *serveEventBroker) Publish(input serveEventInput) (serveEvent, error) {
 		Version: 1, Sequence: b.sequence, InstanceID: b.instanceID,
 		Type: input.Type, OccurredAt: time.Now().UnixMilli(),
 		SessionID: input.SessionID, ResponseID: input.ResponseID, ProjectID: input.ProjectID,
+		ExtensionID: input.ExtensionID, ExtensionRevision: input.ExtensionRevision, ExtensionScope: input.ExtensionScope,
 		ParentSessionID: input.ParentSessionID, TranscriptRev: input.TranscriptRev,
 		RunEpoch: input.RunEpoch, OperationID: input.OperationID, Reason: input.Reason,
 	}
@@ -373,7 +382,7 @@ func serveEventRelevant(event serveEvent, channels map[string]struct{}) bool {
 	case serveEventSessionCreated, serveEventSessionMetadataChanged, serveEventSessionDeleted,
 		serveEventSessionAttentionChanged, serveEventSessionLifecycleChanged,
 		serveEventProjectCreated, serveEventProjectUpdated, serveEventProjectDeleted,
-		serveEventProjectMembershipChanged, serveEventRunStarted, serveEventRunFinished, serveEventSnapshotRequired:
+		serveEventProjectMembershipChanged, serveEventRunStarted, serveEventRunFinished, serveEventExtensionDBChanged, serveEventAgentsChanged, serveEventSnapshotRequired:
 		return true
 	case serveEventChildrenChanged:
 		_, ok := channels["children:"+event.ParentSessionID]

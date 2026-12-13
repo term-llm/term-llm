@@ -646,7 +646,9 @@ export interface ActiveRun {
   reconnects: number;
   error?: string;
   requestId?: string;
-  /** Pending client-tool continuation predecessor, retained for explicit Stop. */
+  /** Correlates a response whose admission acknowledgement was lost. */
+  clientMessageId?: string;
+  /** Pending client-tool continuation predecessor. */
   continuationOf?: string;
   /** Exact handoff cursor from completion/recovery, distinct from the stable run responseId. */
   continuationResponseId?: string;

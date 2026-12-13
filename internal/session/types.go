@@ -2,13 +2,13 @@ package session
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/modelpolicy"
+	"github.com/term-llm/term-llm/internal/uploadstore"
 )
 
 // SessionStatus represents the current state of a session.
@@ -320,7 +320,7 @@ func NewMessage(sessionID string, msg core.Message, sequence int) *Message {
 		m.TextContent = msg.DisplayText
 		m.Parts = append(append([]core.Part(nil), m.Parts...), core.Part{Type: core.PartDisplayText, Text: msg.DisplayText})
 	}
-	if core.IsGoalSteeringMessage(msg) {
+	if core.IsGoalSteeringMessage(msg) || core.IsStallGuardNudgeMessage(msg) {
 		// Keep provider-facing text in Parts while excluding internal steering from
 		// FTS, titles, summaries, and legacy display surfaces keyed by TextContent.
 		m.TextContent = ""
@@ -374,7 +374,17 @@ func (m *Message) PathNoteDisplayText() string {
 // hiddenFromTranscript reports provider-only rows; marked path notes stay visible.
 func (m *Message) hiddenFromTranscript() bool {
 	_, pathNote := m.PathNoteProvenance()
-	return m.Role == core.RoleSystem || (m.Role == core.RoleDeveloper && !pathNote) || m.IsGoalSteering()
+	return m.Role == core.RoleSystem || (m.Role == core.RoleDeveloper && !pathNote) || m.IsHiddenHarnessPrompt()
+}
+
+// IsStallGuardNudge reports whether the row is a marked stall-guard notice.
+func (m *Message) IsStallGuardNudge() bool {
+	return m != nil && m.Role == core.RoleUser && core.HasPartType(m.Parts, core.PartStallGuardNudge)
+}
+
+// IsHiddenHarnessPrompt reports whether a user-role row is provider-only.
+func (m *Message) IsHiddenHarnessPrompt() bool {
+	return m.IsStallGuardNudge() || m.IsGoalSteering()
 }
 
 // IsGoalSteering reports whether this row is an internal active-goal prompt.
@@ -443,6 +453,8 @@ func (m *Message) DisplayText() string {
 	return ""
 }
 
+// providerMessageParts deliberately keeps PartStallGuardNudge: reloaded history
+// must still identify nudges, and the engine strips the marker at encoding.
 func providerMessageParts(parts []core.Part) []core.Part {
 	for i, part := range parts {
 		if part.Type != core.PartDisplayText && part.Type != core.PartSkillActivation && part.Type != core.PartAgentMention && part.Type != core.PartPathNote && part.Type != core.PartDiffComment && part.Type != core.PartGoalSteering && part.Type != core.PartJobNotification {
@@ -455,7 +467,7 @@ func providerMessageParts(parts []core.Part) []core.Part {
 			case core.PartDisplayText, core.PartSkillActivation, core.PartPathNote, core.PartDiffComment, core.PartGoalSteering, core.PartJobNotification:
 				continue
 			case core.PartAgentMention:
-				candidate.Type = core.PartText
+				candidate.Type, candidate.PromptExcerpt = core.PartText, new("")
 			}
 			converted = append(converted, candidate)
 		}
@@ -489,59 +501,7 @@ func (m *Message) PartsJSON() (string, error) {
 }
 
 func (m *Message) PartsJSONForStorage(stripImageBase64 bool) (string, error) {
-	parts := m.Parts
-	if stripImageBase64 {
-		parts = partsForStorage(m.Parts)
-	}
-	data, err := json.Marshal(parts)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-func partsForStorage(parts []core.Part) []core.Part {
-	var out []core.Part
-	for i, part := range parts {
-		if part.Type == core.PartImage && isSessionUploadPath(part.ImagePath) && part.ImageData != nil && strings.TrimSpace(part.ImageData.Base64) != "" {
-			if out == nil {
-				out = append([]core.Part(nil), parts[:i]...)
-			}
-			copyPart := part
-			imageData := *part.ImageData
-			imageData.Base64 = ""
-			copyPart.ImageData = &imageData
-			out = append(out, copyPart)
-			continue
-		}
-		if out != nil {
-			out = append(out, part)
-		}
-	}
-	if out != nil {
-		return out
-	}
-	return parts
-}
-
-func isSessionUploadPath(path string) bool {
-	dataDir, err := GetDataDir()
-	if err != nil {
-		return false
-	}
-	uploadsDir := filepath.Join(dataDir, "uploads")
-	uploadsDir, err = filepath.EvalSymlinks(uploadsDir)
-	if err != nil {
-		return false
-	}
-	path, err = filepath.EvalSymlinks(strings.TrimSpace(path))
-	if err != nil {
-		return false
-	}
-	if path == uploadsDir {
-		return false
-	}
-	return strings.HasPrefix(path, uploadsDir+string(filepath.Separator))
+	return uploadstore.PartsJSONForStorage(m.Parts, stripImageBase64)
 }
 
 // SetPartsFromJSON deserializes JSON into the Parts field.
@@ -553,54 +513,30 @@ func (m *Message) SetPartsFromJSON(data string) error {
 	return json.Unmarshal([]byte(data), &m.Parts)
 }
 
-// PreferredShortTitle returns the best short title available for the session.
+// Names take precedence; a missing long title falls back to the short one.
+func preferredTitle(choices ...string) string {
+	for _, value := range choices {
+		if text := strings.TrimSpace(value); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
 func (s Session) PreferredShortTitle() string {
-	if strings.TrimSpace(s.Name) != "" {
-		return strings.TrimSpace(s.Name)
-	}
-	if strings.TrimSpace(s.GeneratedShortTitle) != "" {
-		return strings.TrimSpace(s.GeneratedShortTitle)
-	}
-	return strings.TrimSpace(s.Summary)
+	return preferredTitle(s.Name, s.GeneratedShortTitle, s.Summary)
 }
 
-// PreferredLongTitle returns the best long descriptive title available for the session.
 func (s Session) PreferredLongTitle() string {
-	if strings.TrimSpace(s.Name) != "" {
-		return strings.TrimSpace(s.Name)
-	}
-	if strings.TrimSpace(s.GeneratedLongTitle) != "" {
-		return strings.TrimSpace(s.GeneratedLongTitle)
-	}
-	if strings.TrimSpace(s.GeneratedShortTitle) != "" {
-		return strings.TrimSpace(s.GeneratedShortTitle)
-	}
-	return strings.TrimSpace(s.Summary)
+	return preferredTitle(s.Name, s.GeneratedLongTitle, s.GeneratedShortTitle, s.Summary)
 }
 
-// PreferredShortTitle returns the best short title available for the summary.
 func (s SessionSummary) PreferredShortTitle() string {
-	if strings.TrimSpace(s.Name) != "" {
-		return strings.TrimSpace(s.Name)
-	}
-	if strings.TrimSpace(s.GeneratedShortTitle) != "" {
-		return strings.TrimSpace(s.GeneratedShortTitle)
-	}
-	return strings.TrimSpace(s.Summary)
+	return preferredTitle(s.Name, s.GeneratedShortTitle, s.Summary)
 }
 
-// PreferredLongTitle returns the best long descriptive title available for the summary.
 func (s SessionSummary) PreferredLongTitle() string {
-	if strings.TrimSpace(s.Name) != "" {
-		return strings.TrimSpace(s.Name)
-	}
-	if strings.TrimSpace(s.GeneratedLongTitle) != "" {
-		return strings.TrimSpace(s.GeneratedLongTitle)
-	}
-	if strings.TrimSpace(s.GeneratedShortTitle) != "" {
-		return strings.TrimSpace(s.GeneratedShortTitle)
-	}
-	return strings.TrimSpace(s.Summary)
+	return preferredTitle(s.Name, s.GeneratedLongTitle, s.GeneratedShortTitle, s.Summary)
 }
 
 // TruncateSummary returns the first line of content, truncated to 100 chars.

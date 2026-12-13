@@ -650,8 +650,22 @@ type FragmentSource struct {
 
 // AddFragmentSource records that the fragment at (agent, path) was derived from
 // messages [turnStart, turnEnd) of sessionID.  Duplicate rows (same agent,
-// path, session, and turn range) are silently ignored.
+// path, session, and turn range) are silently ignored. For asynchronous mining,
+// use AddFragmentSourceForID so a new fragment cannot inherit a stale source.
 func (s *Store) AddFragmentSource(ctx context.Context, agent, path, sessionID string, turnStart, turnEnd int) error {
+	return s.addFragmentSource(ctx, agent, path, "", sessionID, turnStart, turnEnd)
+}
+
+// AddFragmentSourceForID ignores old attribution after its fragment was removed
+// or another fragment was created at the same agent/path while mining.
+func (s *Store) AddFragmentSourceForID(ctx context.Context, agent, path, fragmentID, sessionID string, turnStart, turnEnd int) error {
+	if fragmentID == "" {
+		return fmt.Errorf("fragment ID is required")
+	}
+	return s.addFragmentSource(ctx, agent, path, fragmentID, sessionID, turnStart, turnEnd)
+}
+
+func (s *Store) addFragmentSource(ctx context.Context, agent, path, fragmentID, sessionID string, turnStart, turnEnd int) error {
 	agent = strings.TrimSpace(agent)
 	path = strings.TrimSpace(path)
 	sessionID = strings.TrimSpace(sessionID)
@@ -661,11 +675,14 @@ func (s *Store) AddFragmentSource(ctx context.Context, agent, path, sessionID st
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO memory_fragment_sources (agent, path, session_id, turn_start, turn_end)
 		SELECT ?, ?, ?, ?, ?
-		WHERE NOT EXISTS (
+		WHERE (? = '' OR EXISTS (
+			SELECT 1 FROM memory_fragments WHERE id = ? AND agent = ? AND path = ?
+		)) AND NOT EXISTS (
 			SELECT 1 FROM memory_fragment_sources
 			WHERE agent = ? AND path = ? AND session_id = ? AND turn_start = ? AND turn_end = ?
 		)`,
 		agent, path, sessionID, turnStart, turnEnd,
+		fragmentID, fragmentID, agent, path,
 		agent, path, sessionID, turnStart, turnEnd,
 	)
 	if err != nil {
@@ -706,7 +723,7 @@ func (s *Store) GetSourcesForSession(ctx context.Context, sessionID string) ([]F
 
 // deleteFragmentSources removes all source records for (agent, path).
 // Called internally by DeleteFragment / DeleteFragmentByRowID.
-func (s *Store) deleteFragmentSources(ctx context.Context, tx *sql.Tx, agent, path string) error {
+func deleteFragmentSources(ctx context.Context, tx *sql.Tx, agent, path string) error {
 	_, err := tx.ExecContext(ctx,
 		`DELETE FROM memory_fragment_sources WHERE agent = ? AND path = ?`, agent, path)
 	return err

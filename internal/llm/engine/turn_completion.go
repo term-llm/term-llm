@@ -2,10 +2,10 @@ package engine
 
 import (
 	"context"
-	"github.com/term-llm/term-llm/internal/llm/core"
-	corestream "github.com/term-llm/term-llm/internal/llm/core/stream"
 	"strings"
 
+	"github.com/term-llm/term-llm/internal/llm/core"
+	corestream "github.com/term-llm/term-llm/internal/llm/core/stream"
 	"github.com/term-llm/term-llm/internal/restart"
 )
 
@@ -40,6 +40,8 @@ type engineTurnCompletion struct {
 	finish                                        finishStatus
 	preserveInlineToolOrder, syncToolsExecuted    bool
 	inlineToolLoop                                bool
+	terminationReason                             string
+	stallGuard                                    *stallGuardRunState
 	hasFinalAnswer, replayFollowup, briefToolCall bool
 	recoveredToolWork                             bool
 	recoveryPriorErr, uncommittedPriorErr         error
@@ -88,7 +90,7 @@ func (e *Engine) completeTextTurn(c *engineTurnCompletion) (bool, error) {
 		}
 		// The model ignored a forced tool_choice: retry once, still forced.
 		// openProviderTurnStream applies the force to that retry turn.
-		if originalToolChoice.Mode == core.ToolChoiceName && forcedChoice == forcedChoiceUnspent && !compaction.softInjected {
+		if !(req.Persistent != nil && c.hasFinalAnswer) && forcedToolChoiceOffered(originalToolChoice, compaction.recall) && forcedChoice == forcedChoiceUnspent && !compaction.softInjected {
 			req.ToolChoice = originalToolChoice
 			forcedChoice = forcedChoiceRetryNext
 			return true, errEngineTurnAdvance
@@ -243,7 +245,7 @@ func (e *Engine) completeSyncTurn(c *engineTurnCompletion) (bool, error) {
 			}
 			if canFlushSteering && canContinue {
 				var err error
-				continued, err = e.continueWithSteering(ctx, send, &req, turnCallback, attempt, core.Message{}, true, attempt < maxTurns-2)
+				continued, err = e.continueWithSteering(ctx, send, &req, turnCallback, attempt, core.Message{}, true, attempt < maxTurns-2, c.stallGuard)
 				if err != nil {
 					return true, err
 				}
@@ -265,28 +267,10 @@ func (e *Engine) completeSyncTurn(c *engineTurnCompletion) (bool, error) {
 		}
 		req.Messages = rejectedFinishFollowup(req.Messages, c.inlineToolLoop, finish)
 
-		// Check for user steering (MCP sync path)
+		// Check for user steering (MCP sync path).
 		if steering := e.drainSteeringForNextTurn(attempt < maxTurns-2); len(steering) > 0 {
-			steeringMsgs := make([]core.Message, 0, len(steering))
-			for _, steering := range steering {
-				steeringMsg := steering.Message
-				steeringMsg.Role = core.RoleUser
-				req.Messages = append(req.Messages, steeringMsg)
-				steeringMsgs = append(steeringMsgs, steeringMsg)
-			}
-			if turnCallback != nil {
-				cbCtx, cancel := callbackContext(ctx)
-				_ = turnCallback(cbCtx, attempt, steeringMsgs, core.TurnMetrics{})
-				cancel()
-			}
-			for _, steering := range steering {
-				text := steering.DisplayText
-				if text == "" {
-					text = core.MessageText(steering.Message)
-				}
-				if err := send.Send(core.Event{Type: core.EventSteering, Text: text, SteeringID: steering.ID, Message: steering.Message, SteeringStatus: core.SteeringCommitted}); err != nil {
-					return true, err
-				}
+			if err := appendTurnSteering(ctx, send, &req, turnCallback, attempt, steering, c.stallGuard); err != nil {
+				return true, err
 			}
 			if !inlineToolLoop {
 				if err := e.applyPendingRequestModelSwitch(ctx, &req, send, runID, &modelSwitchOrdinal, attempt+1); err != nil {
@@ -334,55 +318,33 @@ func (e *Engine) completeAsyncTurn(c *engineTurnCompletion) error {
 	toolCalls = ensureToolCallIDs(toolCalls)
 	toolCalls = dedupeToolCalls(toolCalls)
 
-	// Split into registered (to execute) and unregistered (to passthrough).
-	// ToolMap allows client tool names to be redirected to server tools
-	// (e.g. "WebSearch" → "search"). The call keeps its original name
-	// so the client sees the name it expects in the response.
-	var registered, unregistered []core.ToolCall
-	for _, call := range toolCalls {
-		lookupName := call.Name
-		if req.ToolMap != nil {
-			if mapped, ok := req.ToolMap[call.Name]; ok {
-				lookupName = mapped
-			}
-		}
-		if _, ok := e.tools.Get(lookupName); ok {
-			registered = append(registered, call)
-		} else {
-			unregistered = append(unregistered, call)
-		}
+	batch := e.splitAsyncTools(ctx, &req, toolCalls)
+	historyCalls := batch.local
+	if batch.clientHandoff {
+		historyCalls = toolCalls // retain the outstanding client calls in model order
+	}
+	assistantMsg := buildAssistantMessageWithReasoningMetadata(
+		textBuilder.String(),
+		e.withToolPreview(historyCalls),
+		reasoningBuilder.String(),
+		reasoningSummaryParts,
+		reasoningItemID,
+		reasoningEncryptedContent,
+		reasoningKind,
+	)
+	assistantMsg = attachProviderReplayParts(assistantMsg, providerReplayParts)
+	if len(batch.local) > 0 || (req.Persistent == nil && len(assistantMsg.Parts) > 0) {
+		compaction.maybeAfterResponse([]core.Message{assistantMsg})
 	}
 
-	// Debug log unregistered tool calls (already forwarded during streaming)
-	for i := range unregistered {
-		env.debugToolCall(req.Debug, unregistered[i])
-	}
-
-	// If nothing to execute, we are done
-	if len(registered) == 0 {
-		// Call turnCallback with text + unregistered tool calls
-		// Note: responseCallback is NOT called here because no tool execution follows.
-		// responseCallback is only for persisting assistant messages before tool execution.
-		unregisteredWithInfo := e.withToolPreview(unregistered)
-		finalMsg := buildAssistantMessageWithReasoningMetadata(
-			textBuilder.String(),
-			unregisteredWithInfo,
-			reasoningBuilder.String(),
-			reasoningSummaryParts,
-			reasoningItemID,
-			reasoningEncryptedContent,
-			reasoningKind,
-		)
-		finalMsg = attachProviderReplayParts(finalMsg, providerReplayParts)
-		if len(finalMsg.Parts) > 0 {
-			compaction.maybeAfterResponse([]core.Message{finalMsg})
-			if turnCallback != nil {
-				cbCtx, cancel := callbackContext(ctx)
-				_ = turnCallback(cbCtx, attempt, []core.Message{finalMsg}, turnMetrics)
-				cancel()
-			}
+	if len(batch.local) == 0 {
+		// Client passthrough: no tool execution or response callback follows.
+		if turnCallback != nil && len(assistantMsg.Parts) > 0 {
+			cbCtx, cancel := callbackContext(ctx)
+			_ = turnCallback(cbCtx, attempt, []core.Message{assistantMsg}, turnMetrics)
+			cancel()
 		}
-		continued, err := e.continueWithSteering(ctx, send, &req, turnCallback, attempt, finalMsg, attempt < maxTurns-1, attempt < maxTurns-2)
+		continued, err := e.continueWithSteering(ctx, send, &req, turnCallback, attempt, assistantMsg, attempt < maxTurns-1, attempt < maxTurns-2, c.stallGuard)
 		if err != nil {
 			return err
 		}
@@ -392,10 +354,7 @@ func (e *Engine) completeAsyncTurn(c *engineTurnCompletion) error {
 			}
 			return errEngineTurnAdvance
 		}
-		if err := sendDone(); err != nil {
-			return err
-		}
-		return nil
+		return sendDone()
 	}
 
 	// Execute tools even on the last allotted turn. The assistant call and all
@@ -403,53 +362,30 @@ func (e *Engine) completeAsyncTurn(c *engineTurnCompletion) error {
 	// otherwise replay sanitization would discard an orphaned final call.
 	e.rejectFinalTurnSteering(attempt, maxTurns)
 
-	// Build assistant message with text + tool calls + reasoning
-	// (built before tool execution so we can save it incrementally)
-	assistantMsg := buildAssistantMessageWithReasoningMetadata(
-		textBuilder.String(),
-		e.withToolPreview(registered),
-		reasoningBuilder.String(),
-		reasoningSummaryParts,
-		reasoningItemID,
-		reasoningEncryptedContent,
-		reasoningKind,
-	)
-	assistantMsg = attachProviderReplayParts(assistantMsg, providerReplayParts)
-
-	compaction.maybeAfterResponse([]core.Message{assistantMsg})
-
 	// Call responseCallback BEFORE tool execution to persist assistant message
 	// This ensures the message is saved even if tool execution fails/crashes
 	responseHandled := callResponseCompletedCallback(ctx, responseCallback, attempt, assistantMsg, turnMetrics)
-	if task.Pending() && *checkpointErr == nil && (responseHandled || responseCallback == nil) {
-		req.Messages = append(req.Messages, assistantMsg)
-		return e.suspend(req, attempt, registered, false, baseMessageCount, turnMetrics)
+	suspend := task.Pending() && *checkpointErr == nil && (responseHandled || responseCallback == nil)
+	registered, failures, err := e.prepareAsyncTools(c, batch, suspend)
+	if err != nil {
+		return err
 	}
-
-	// ToolMap: swap client tool names to mapped server names for execution.
-	// We save original names keyed by call ID so we can restore them on
-	// the registered slice and the tool-result messages afterwards.
-	var origNameByID map[string]string
-	if req.ToolMap != nil {
-		for i := range registered {
-			if mapped, ok := req.ToolMap[registered[i].Name]; ok {
-				if origNameByID == nil {
-					origNameByID = make(map[string]string)
-				}
-				origNameByID[registered[i].ID] = registered[i].Name
-				registered[i].Name = mapped
+	if suspend && len(registered) > 0 {
+		// Only registered tools can be resumed. Journal any already answered
+		// calls before checkpointing the undispatched part of the batch.
+		req.Messages = append(req.Messages, assistantMsg)
+		req.Messages = append(req.Messages, failures...)
+		c.stallGuard.observeToolResults(failures...)
+		if len(failures) > 0 && turnCallback != nil {
+			cbCtx, cancel := callbackContext(ctx)
+			messages := turnMessagesAfterResponseCallback(responseHandled, assistantMsg, failures)
+			err := turnCallback(cbCtx, attempt, messages, core.TurnMetrics{ToolCalls: len(failures)})
+			cancel()
+			if err != nil {
+				return err
 			}
 		}
-	}
-
-	// Execute registered tools
-	for _, call := range registered {
-		env.debugToolCall(req.Debug, call)
-		info := e.getToolPreview(call)
-
-		if err := send.Send(core.Event{Type: core.EventToolExecStart, ToolCallID: call.ID, ToolName: call.Name, ToolInfo: info, ToolArgs: call.Arguments}); err != nil {
-			return err
-		}
+		return e.suspend(ctx, req, attempt, registered, false, baseMessageCount, turnMetrics)
 	}
 
 	transcriptForApproval := buildApprovalTranscript(req.ApprovalTranscriptPrefix, req.Messages, assistantMsg)
@@ -457,35 +393,27 @@ func (e *Engine) completeAsyncTurn(c *engineTurnCompletion) error {
 	if err != nil {
 		return err
 	}
-
+	toolResults = batch.results(toolResults, failures)
+	c.stallGuard.observeToolResults(toolResults...)
 	finish = max(finish, batchFinish)
 
-	// Restore original (client-facing) names so conversation history
-	// references the names the client expects.
-	if origNameByID != nil {
-		for i := range registered {
-			if orig, ok := origNameByID[registered[i].ID]; ok {
-				registered[i].Name = orig
-			}
-		}
-		for i := range toolResults {
-			for j := range toolResults[i].Parts {
-				if toolResults[i].Parts[j].ToolResult != nil {
-					if orig, ok := origNameByID[toolResults[i].Parts[j].ToolResult.ID]; ok {
-						toolResults[i].Parts[j].ToolResult.Name = orig
-					}
+	// Keep server names for execution and guard evidence only.
+	if len(req.ToolMap) > 0 {
+		for i, msg := range toolResults {
+			for _, part := range msg.Parts {
+				if part.ToolResult != nil {
+					part.ToolResult.Name = batch.local[i].Name
 				}
 			}
 		}
 	}
-
 	req.Messages = append(req.Messages, assistantMsg)
 	req.Messages = append(req.Messages, toolResults...)
 	nextTurn = attempt + 1
 
 	// Call turn completed callback with tool results for incremental persistence
 	if turnCallback != nil {
-		turnMetrics.ToolCalls = len(registered)
+		turnMetrics.ToolCalls = len(batch.local)
 		turnMessages := turnMessagesAfterResponseCallback(responseHandled, assistantMsg, toolResults)
 		cbCtx, cancel := callbackContext(ctx)
 		_ = turnCallback(cbCtx, attempt, turnMessages, turnMetrics)
@@ -499,11 +427,8 @@ func (e *Engine) completeAsyncTurn(c *engineTurnCompletion) error {
 		return err
 	}
 
-	if finish == finishAccepted {
-		if err := sendDone(); err != nil {
-			return err
-		}
-		return nil
+	if finish == finishAccepted || batch.clientHandoff {
+		return sendDone()
 	}
 	if attempt == maxTurns-1 {
 		return turnsExhausted(send, maxTurns)
@@ -513,30 +438,9 @@ func (e *Engine) completeAsyncTurn(c *engineTurnCompletion) error {
 	}
 
 	// Check for user steering queued during this turn.
-	// If present, inject them as FIFO user messages so the LLM sees them on the next turn.
 	if steering := e.drainSteeringForNextTurn(attempt < maxTurns-2); len(steering) > 0 {
-		steeringMsgs := make([]core.Message, 0, len(steering))
-		for _, steering := range steering {
-			steeringMsg := steering.Message
-			steeringMsg.Role = core.RoleUser
-			req.Messages = append(req.Messages, steeringMsg)
-			steeringMsgs = append(steeringMsgs, steeringMsg)
-		}
-		// Fire turn callback so steering are persisted
-		if turnCallback != nil {
-			cbCtx, cancel := callbackContext(ctx)
-			_ = turnCallback(cbCtx, attempt, steeringMsgs, core.TurnMetrics{})
-			cancel()
-		}
-		// Emit events so UIs can display committed steering inline
-		for _, steering := range steering {
-			text := steering.DisplayText
-			if text == "" {
-				text = core.MessageText(steering.Message)
-			}
-			if err := send.Send(core.Event{Type: core.EventSteering, Text: text, SteeringID: steering.ID, Message: steering.Message, SteeringStatus: core.SteeringCommitted}); err != nil {
-				return err
-			}
+		if err := appendTurnSteering(ctx, send, &req, turnCallback, attempt, steering, c.stallGuard); err != nil {
+			return err
 		}
 		if err := e.applyPendingRequestModelSwitch(ctx, &req, send, runID, &modelSwitchOrdinal, attempt+1); err != nil {
 			return err

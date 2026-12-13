@@ -31,6 +31,10 @@ func (o Options) checkSafety(ctx context.Context, p *ext.Plan) (bool, error) {
 	if !o.Interactive && !o.Yes {
 		return false, errors.New(noTerminalMessage)
 	}
+	if p.Manifest.Database {
+		fmt.Fprintln(o.Out, "\nThis extension contains SQL that runs on the server when enabled.")
+		fmt.Fprintln(o.Out, "Review the queries and migrations before approving them.")
+	}
 	files, previous := reviewFiles(p)
 	findings := ext.StaticCheckChanges(previous, files)
 	o.printFindings(findings, p.Current != nil)
@@ -53,6 +57,8 @@ func (o Options) checkSafety(ctx context.Context, p *ext.Plan) (bool, error) {
 		Files: files, Previous: previous, Findings: findings, Update: p.Current != nil,
 	})
 	switch {
+	case errors.Is(err, errDatabaseNotReviewed):
+		return false, err
 	case errors.Is(err, errReviewUnavailable) && (o.Scan == ScanAlways || o.Provider != ""):
 		// The user asked for this review; don't quietly go on without it.
 		return false, fmt.Errorf("%w; fix it, or pass --no-scan to rely on the static check", err)
@@ -77,7 +83,8 @@ func (o Options) checkSafety(ctx context.Context, p *ext.Plan) (bool, error) {
 // added and changed files with the installed text of changed files. When the
 // manifest changes, its entry points are checked in full and without their
 // installed text, since an update can switch on a file that was already
-// shipped but never loaded; a diff of it would hide what now runs.
+// shipped but never loaded; a diff of it would hide what now runs. The server
+// approves an entire SQL program, so a review always sees the complete program.
 func reviewFiles(p *ext.Plan) (map[string][]byte, map[string][]byte) {
 	all := p.Contents()
 	if p.Current == nil || p.Changes == nil {
@@ -90,6 +97,11 @@ func reviewFiles(p *ext.Plan) (map[string][]byte, map[string][]byte) {
 			files[name] = b
 		}
 		manifestChanged = manifestChanged || name == "extension.yaml"
+	}
+	for name, b := range all {
+		if fileKind(name) == "sql" {
+			files[name] = b
+		}
 	}
 	if manifestChanged {
 		for _, entry := range []string{p.Manifest.JS, p.Manifest.CSS, p.Manifest.Icons} {
@@ -113,7 +125,7 @@ func reviewFiles(p *ext.Plan) (map[string][]byte, map[string][]byte) {
 }
 
 // wantReview decides whether to run the AI review, asking when the mode is
-// automatic and the extension has new JavaScript and is not official.
+// automatic and the extension has JavaScript or SQL to review and is not official.
 // Choosing a provider asks for the review like --scan.
 func (o Options) wantReview(p *ext.Plan, files map[string][]byte) (bool, error) {
 	switch {
@@ -122,22 +134,25 @@ func (o Options) wantReview(p *ext.Plan, files map[string][]byte) (bool, error) 
 	case o.Scan == ScanAlways, o.Provider != "":
 		return len(files) > 0, nil
 	}
-	if p.Official || !hasScript(files) {
+	if p.Official || !hasExecutableFiles(files) {
 		return false, nil
 	}
 	if o.Yes || !o.Interactive {
 		return true, nil
 	}
 	what := "This extension contains JavaScript. Scan it before installing?"
-	if p.Current != nil {
+	switch {
+	case p.Manifest.Database:
+		what = "This extension contains server-side SQL. Run the AI review before proceeding?"
+	case p.Current != nil:
 		what = "This update changes JavaScript. Scan the changes before updating?"
 	}
 	return o.askDefaultYes(what)
 }
 
-func hasScript(files map[string][]byte) bool {
+func hasExecutableFiles(files map[string][]byte) bool {
 	for name := range files {
-		if fileKind(name) == "script" {
+		if kind := fileKind(name); kind == "script" || kind == "sql" {
 			return true
 		}
 	}

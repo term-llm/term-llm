@@ -41,10 +41,7 @@ func TestSessionInputPreparedRuntimeReuseDuringActivity(t *testing.T) {
 				rt.setActiveInterrupt(&runtimeInterruptState{})
 				defer rt.setActiveInterrupt(nil)
 			case "side question":
-				rt.sideQuestion.mu.Lock()
-				rt.sideQuestion.running = true
-				rt.sideQuestion.mu.Unlock()
-				defer func() { rt.sideQuestion.mu.Lock(); rt.sideQuestion.running = false; rt.sideQuestion.mu.Unlock() }()
+				defer holdSideQuestion(t, rt)()
 			case "compaction":
 				rt.compacting.Store(true)
 				defer rt.compacting.Store(false)

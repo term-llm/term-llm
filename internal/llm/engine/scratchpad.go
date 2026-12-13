@@ -132,7 +132,7 @@ func (e *Engine) runSimpleScratchpad(ctx context.Context, req core.Request, send
 				}
 			case core.EventProviderReplay:
 				if event.ProviderReplay != nil && len(event.ProviderReplay.Raw) > 0 {
-					replay := &core.ProviderReplayItem{Raw: append(json.RawMessage(nil), event.ProviderReplay.Raw...)}
+					replay := core.CloneProviderReplayItem(event.ProviderReplay)
 					providerReplayParts = append(providerReplayParts, core.Part{Type: core.PartProviderReplay, ProviderReplay: replay})
 					scratchpadHasDiscardableOutput = true
 				}
@@ -248,7 +248,7 @@ func cloneProviderReplayParts(parts []core.Part) []core.Part {
 		switch part.Type {
 		case core.PartProviderReplay:
 			if part.ProviderReplay != nil && len(part.ProviderReplay.Raw) > 0 {
-				out = append(out, core.Part{Type: core.PartProviderReplay, ProviderReplay: &core.ProviderReplayItem{Raw: append(json.RawMessage(nil), part.ProviderReplay.Raw...)}})
+				out = append(out, core.Part{Type: core.PartProviderReplay, ProviderReplay: core.CloneProviderReplayItem(part.ProviderReplay)})
 			}
 		case core.PartDiscoveryCall:
 			if part.DiscoveryCall != nil {

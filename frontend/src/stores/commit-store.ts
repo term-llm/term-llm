@@ -3,10 +3,12 @@ import type { AppStoreServices } from './app-store-services';
 import {
   commitPaths,
   initialState,
+  recoveryStorageKey,
   type CommitStoreOptions,
   type CommitUIState,
   type CommitWorkflowHost,
   type PublishForm,
+  type RecoveryRequest,
 } from './commit-store-types';
 import type { CommitWorkflow } from './commit-workflow';
 
@@ -114,12 +116,38 @@ export class CommitStore {
 
   close(): void {
     const state = this.state.peek();
-    if (state.phase === 'committing' || state.publishBusy) return;
+    if (this.dismissalLocked(state)) return;
     const dirty =
       state.phase !== 'success' &&
       state.message !== state.generated &&
       Boolean(state.message.trim());
     if (dirty && !window.confirm('Discard the edited commit message?')) return;
+    this.reset();
+  }
+
+  dismissalLocked(state: CommitUIState): boolean {
+    return (
+      state.phase === 'committing' ||
+      (state.publishBusy && (!state.recoveryAction || state.recoveryAction === 'approve'))
+    );
+  }
+
+  recoverPush(request: RecoveryRequest): Promise<void> {
+    return this.runWithWorkflow((workflow) => workflow.recoverPush(request));
+  }
+
+  cancelRecovery(): Promise<void> {
+    return this.runWithWorkflow((workflow) => workflow.cancelRecovery());
+  }
+
+  dismissRecovery(): void {
+    const state = this.state.peek();
+    if (!state.publishResult?.recovery || state.publishBusy || state.publishPending) return;
+    this.services.storage.removeItem(recoveryStorageKey(state.sessionId));
+    if (state.publishResult.recovery.state === 'blocked' && state.result?.head_oid) {
+      this.patch({ publishResult: null, recoveryOperationId: '', error: '', info: '' });
+      return;
+    }
     this.reset();
   }
 

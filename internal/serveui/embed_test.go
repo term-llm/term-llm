@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	pathpkg "path"
 	"regexp"
@@ -241,13 +242,27 @@ func TestProductionBundleSizeBudgets(t *testing.T) {
 		// sessionFile endpoint, and lazy modal hook) measures 546.77/164.02 kB.
 		// Keep the raw cap; add narrow gzip headroom while keeping the preview
 		// modal and its styles lazy below.
-		"dist/app.js":                      {raw: 549_850, gzip: 164_300},
+		// Side-action admission and receipt hooks leave the rebased entry at
+		// 547.58/164.34 kB. Keep the raw cap; the modal and exchange stay lazy.
+		"dist/app.js":                      {raw: 549_850, gzip: 164_650},
 		"dist/chunks/FilePreviewModal.js":  {raw: 9_600, gzip: 3_800},
 		"dist/assets/FilePreviewModal.css": {raw: 4_800, gzip: 1_500},
 		"dist/chunks/branch-progress.js":   {raw: 7_700, gzip: 2_800},
 		"dist/chunks/PathNotes.js":         {raw: 4_500, gzip: 1_800},
 		"dist/chunks/BranchModals.js":      {raw: 9_500, gzip: 3_650},
 		"dist/assets/path-notes.css":       {raw: 4_800, gzip: 1_550},
+		// Only JavaScript extensions load the host; stock and CSS-only pages skip it.
+		"dist/chunks/extension-host.js": {raw: 1_500, gzip: 850},
+		// Session context policy registration and validation is loaded by the JS host only.
+		"dist/chunks/extension-context-policies.js": {raw: 1_300, gzip: 650},
+		// Title watchers, memory and jobs share the lazy extension transport.
+		"dist/chunks/extension-tools.js": {raw: 3_200, gzip: 1_400},
+		// Agent files, native session navigation and project slots are only
+		// imported by that lazy host. Keep them out of the stock shell.
+		"dist/chunks/extension-projects.js": {raw: 3_450, gzip: 1_700},
+		// Only database-enabled scripts load this chunk. The named operations,
+		// shared watches and revision recovery measure 4.08/1.89 kB raw/gzip.
+		"dist/chunks/extension-db.js": {raw: 4_200, gzip: 1_950},
 		// Unicode/gemoji data and its search load at a composer shortcode's colon:
 		// measured 344.65/53.17 kB.
 		"dist/chunks/emoji-search.js": {raw: 345_000, gzip: 53_400},
@@ -377,6 +392,42 @@ func TestBundlePolicy(t *testing.T) {
 	}
 	if bytes.Contains(js, []byte("__TERM_LLM_TEST__")) || bytes.Contains(js, []byte("__TERM_LLM_ENABLE_TEST_BRIDGE__")) {
 		t.Fatal("production bundle contains browser test bridge")
+	}
+}
+
+func TestExtensionContextPolicyRemainsLazy(t *testing.T) {
+	body, err := StaticAsset("dist/asset-manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var graph map[string]struct {
+		File    string   `json:"file"`
+		Imports []string `json:"imports"`
+		IsEntry bool     `json:"isEntry"`
+	}
+	if err := json.Unmarshal(body, &graph); err != nil {
+		t.Fatal(err)
+	}
+	// Walk static imports only: the on-demand host may preload its policy chunk.
+	var eager []string
+	for key, chunk := range graph {
+		if chunk.IsEntry {
+			eager = append(eager, key)
+		}
+	}
+	seen := make(map[string]bool)
+	for len(eager) > 0 {
+		key := eager[len(eager)-1]
+		eager = eager[:len(eager)-1]
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		chunk := graph[key]
+		if strings.HasPrefix(chunk.File, "chunks/extension-context-policies-") {
+			t.Fatalf("%s must not load through the eager chat graph", chunk.File)
+		}
+		eager = append(eager, chunk.Imports...)
 	}
 }
 

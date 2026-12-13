@@ -332,8 +332,7 @@ func Mine(opts MineOptions) error {
 		batchStart := time.Now()
 		extractionResult, err := opts.runExtractionRequest(ctx, engine, memStore, candidate.Agent, promptParts.Prompt, &batchStats)
 		if !env.DryRun {
-
-			opts.recordExtractionSources(ctx, memStore, candidate, startOffset, loadResult, extractionResult.AffectedPaths)
+			opts.recordExtractionSources(ctx, memStore, candidate, startOffset, loadResult, extractionResult)
 		}
 		batchStats.Duration = time.Since(batchStart)
 		if err != nil {

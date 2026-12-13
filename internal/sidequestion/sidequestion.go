@@ -40,6 +40,7 @@ Do not promise future action.`
 )
 
 type Entry struct {
+	Receipt   *Receipt   `json:"receipt,omitempty"`
 	Question  string     `json:"question"`
 	Response  string     `json:"response"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -47,6 +48,8 @@ type Entry struct {
 }
 
 type Result struct {
+	Receipt   *Receipt   `json:"receipt,omitempty"`
+	Proposal  *Proposal  `json:"-"`
 	Response  string     `json:"response"`
 	Usage     core.Usage `json:"usage"`
 	Synthetic bool       `json:"synthetic"`
@@ -198,6 +201,11 @@ func BuildMessages(snapshot []core.Message, history []Entry, question, providerN
 // serialized prompt byte cap (when maxPromptBytes > 0) for tool-free providers
 // that reject oversized flattened prompts instead of spilling them.
 func BuildMessagesWithByteBudget(snapshot []core.Message, history []Entry, question, providerName, model string, runtimeInputLimit, maxPromptBytes int) ([]core.Message, error) {
+	budget := replayBudget(providerName, model, runtimeInputLimit, maxPromptBytes)
+	return buildMessagesWithinSideBudget(snapshot, history, question, budget)
+}
+
+func replayBudget(providerName, model string, runtimeInputLimit, maxPromptBytes int) sideBudget {
 	inputLimit := runtimeInputLimit
 	if inputLimit <= 0 {
 		// Providers that manage their own context report no runtime input limit
@@ -217,7 +225,7 @@ func BuildMessagesWithByteBudget(snapshot []core.Message, history []Entry, quest
 			effectiveBytes = maxPromptBytes
 		}
 	}
-	return buildMessagesWithinSideBudget(snapshot, history, question, sideBudget{tokens: budget, bytes: effectiveBytes})
+	return sideBudget{tokens: budget, bytes: effectiveBytes}
 }
 
 func buildMessagesWithinBudget(snapshot []core.Message, history []Entry, question string, budget int) ([]core.Message, error) {
@@ -229,15 +237,19 @@ func buildMessagesWithinSideBudget(snapshot []core.Message, history []Entry, que
 		return nil, errors.New("cannot safely build side question: input token budget is unavailable")
 	}
 
-	snapshot = PrepareContextSnapshot(snapshot)
-	if len(history) > HistoryLimit {
-		history = history[len(history)-HistoryLimit:]
-	}
 	required, err := fitRequiredSideMessages(question, budget)
 	if err != nil {
 		return nil, err
 	}
 
+	return fitReplay(snapshot, history, required, budget)
+}
+
+func fitReplay(snapshot []core.Message, history []Entry, required []core.Message, budget sideBudget) ([]core.Message, error) {
+	snapshot = PrepareContextSnapshot(snapshot)
+	if len(history) > HistoryLimit {
+		history = history[len(history)-HistoryLimit:]
+	}
 	sideMessages := make([]core.Message, 0, len(history)*2)
 	for _, entry := range history {
 		sideMessages = append(sideMessages, core.UserText(entry.Question), core.AssistantText(entry.Response))
@@ -598,16 +610,9 @@ func AppendHistory(history []Entry, entry Entry) []Entry {
 	return history
 }
 
-// runRequest performs exactly one provider request. It bypasses the agent engine
-// so no local, MCP, approval, delegation, or provider-native search capability
-// exists. It is reached only through Turn.Run, so a side question cannot be
-// issued without a lane deciding how it reaches the model.
-//
-// ephemeral is the only thing a lane may vary: for the Responses providers it is
-// what stops a helper turn from chaining onto the live conversation, so only a
-// turn whose provider came from the boundary fork seam may pass false. Every
-// other restriction below is unconditional.
-func runRequest(ctx context.Context, provider core.Provider, req core.Request, ephemeral bool, emit func(core.Event)) (Result, error) {
+// restrictedRequest disables executable capabilities for all side turns. A proposal
+// may subsequently add a schema, but never a tool implementation.
+func restrictedRequest(req core.Request, ephemeral bool) core.Request {
 	req.Messages = core.WithoutMessageAuthors(req.Messages)
 	req.Ephemeral = ephemeral
 	if ephemeral {
@@ -627,6 +632,11 @@ func runRequest(ctx context.Context, provider core.Provider, req core.Request, e
 		MultiAgent:              core.MultiAgentOptions{Enabled: false, EnabledSet: true},
 		ProgrammaticToolCalling: core.ProgrammaticToolCallingOptions{Enabled: false, EnabledSet: true},
 	}
+	return req
+}
+
+func runRequest(ctx context.Context, provider core.Provider, req core.Request, ephemeral bool, emit func(core.Event)) (Result, error) {
+	req = restrictedRequest(req, ephemeral)
 	stream, err := provider.Stream(ctx, req)
 	if err != nil {
 		return Result{}, err

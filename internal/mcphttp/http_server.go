@@ -153,15 +153,39 @@ func startToolProgress(ctx context.Context, req *mcp.CallToolRequest, interval t
 	}
 }
 
+// Milestone identifies an authenticated MCP request lifecycle point observed
+// before its method handler runs. Only fixed protocol labels are reported.
+type Milestone string
+
+const (
+	MilestoneInitialize Milestone = "initialize"
+	MilestoneToolsList  Milestone = "tools/list"
+	MilestoneToolsCall  Milestone = "tools/call"
+)
+
+func milestoneForMethod(method string) (Milestone, bool) {
+	switch method {
+	case "initialize", "server/discover":
+		return MilestoneInitialize, true
+	case "tools/list":
+		return MilestoneToolsList, true
+	case "tools/call":
+		return MilestoneToolsCall, true
+	default:
+		return "", false
+	}
+}
+
 // Server runs an MCP server over HTTP with token-based authentication.
 // It exposes tools to local CLI transports and executes them using the provided executor.
 type Server struct {
-	server           *http.Server
-	listener         net.Listener
-	authToken        string
-	executor         ToolExecutor
-	debug            atomic.Bool
-	progressInterval time.Duration
+	server            *http.Server
+	listener          net.Listener
+	authToken         string
+	executor          ToolExecutor
+	debug             atomic.Bool
+	progressInterval  time.Duration
+	milestoneObserver atomic.Pointer[func(Milestone)]
 
 	// HandlerMiddleware is installed before serving. Set only before Start.
 	// Tool descendants must retain request ownership if they outlive the handler.
@@ -169,8 +193,9 @@ type Server struct {
 	// ConnState observes transport completion, after response buffers flush.
 	ConnState func(net.Conn, http.ConnState)
 
-	mu      sync.Mutex
-	running bool
+	mu        sync.Mutex
+	running   bool
+	serveDone chan struct{}
 }
 
 // NewServer creates a new HTTP MCP server.
@@ -185,6 +210,25 @@ func NewServer(executor ToolExecutor) *Server {
 // SetDebug enables debug logging for HTTP requests.
 func (s *Server) SetDebug(debug bool) {
 	s.debug.Store(debug)
+}
+
+// SetMilestoneObserver registers (or clears when nil) a callback invoked
+// synchronously when an authenticated MCP initialize (or server/discover),
+// tools/list, or tools/call request reaches the server, before the method
+// handler executes. Callbacks must be fast, non-blocking, and safe for
+// concurrent use. Safe to call concurrently with Start, serving, and Stop.
+func (s *Server) SetMilestoneObserver(fn func(Milestone)) {
+	if fn == nil {
+		s.milestoneObserver.Store(nil)
+		return
+	}
+	s.milestoneObserver.Store(&fn)
+}
+
+func (s *Server) notifyMilestone(m Milestone) {
+	if observer := s.milestoneObserver.Load(); observer != nil && *observer != nil {
+		(*observer)(m)
+	}
 }
 
 // Start starts the HTTP server on a random available port on localhost.
@@ -215,15 +259,15 @@ func (s *Server) startInternal(host string, port int, token string, tools []Tool
 		return "", "", fmt.Errorf("tool executor is required")
 	}
 
-	// Use provided token or generate one.
-	if token != "" {
-		s.authToken = token
-	} else {
-		tokenBytes := make([]byte, 32)
-		if _, err := rand.Read(tokenBytes); err != nil {
-			return "", "", fmt.Errorf("generate auth token: %w", err)
-		}
-		s.authToken = base64.URLEncoding.EncodeToString(tokenBytes)
+	// A previous Serve failure may have left accepted connections open.
+	if s.server != nil {
+		_ = s.server.Close()
+		s.server, s.listener = nil, nil
+	}
+
+	resolvedToken, err := resolveAuthToken(token)
+	if err != nil {
+		return "", "", err
 	}
 
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
@@ -231,13 +275,20 @@ func (s *Server) startInternal(host string, port int, token string, tools []Tool
 	if err != nil {
 		return "", "", fmt.Errorf("listen on %s: %w", addr, err)
 	}
-	s.listener = listener
 
 	// Create MCP server
 	mcpServer := mcp.NewServer(&mcp.Implementation{
 		Name:    "term-llm",
 		Version: "1.0.0",
 	}, nil)
+	mcpServer.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if milestone, ok := milestoneForMethod(method); ok {
+				s.notifyMilestone(milestone)
+			}
+			return next(ctx, method, req)
+		}
+	})
 
 	// The parity annotation deliberately overloads readOnlyHint and therefore
 	// must never escape the private loopback bridge onto a remotely reachable MCP
@@ -319,6 +370,9 @@ func (s *Server) startInternal(host string, port int, token string, tools []Tool
 		},
 	)
 
+	s.authToken = resolvedToken
+	s.listener = listener
+
 	mux := http.NewServeMux()
 	// Chain: logging -> auth -> mcp handler
 	var handler http.Handler = toolResponseMiddleware(mcpHandler)
@@ -329,35 +383,8 @@ func (s *Server) startInternal(host string, port int, token string, tools []Tool
 
 	s.server = &http.Server{Handler: mux, ConnState: s.ConnState}
 	s.running = true
-
-	// Use a channel to capture immediate startup errors
-	startupErr := make(chan error, 1)
-
-	// Capture this generation: Stop and a later Start may run before this
-	// goroutine is scheduled.
-	server := s.server
-	go func() {
-		err := server.Serve(listener)
-		// ErrServerClosed is expected on graceful shutdown
-		if err != nil && err != http.ErrServerClosed {
-			select {
-			case startupErr <- err:
-			default:
-				// Channel full or already closed, log the error
-				// This can happen if error occurs after Start() returns
-			}
-		}
-	}()
-
-	// Brief wait to catch immediate startup failures
-	select {
-	case err := <-startupErr:
-		s.running = false
-		s.listener = nil
-		return "", "", fmt.Errorf("server failed to start: %w", err)
-	default:
-		// No immediate error, server is likely running
-	}
+	s.serveDone = make(chan struct{})
+	go s.serve(s.server, listener, s.serveDone)
 
 	// Build the URL using the actual bound port (matters when port=0).
 	boundPort := listener.Addr().(*net.TCPAddr).Port
@@ -365,6 +392,34 @@ func (s *Server) startInternal(host string, port int, token string, tools []Tool
 	serverURL := "http://" + net.JoinHostPort(urlHost, strconv.Itoa(boundPort)) + "/mcp"
 
 	return serverURL, s.authToken, nil
+}
+
+func resolveAuthToken(token string) (string, error) {
+	if token != "" {
+		return token, nil
+	}
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return "", fmt.Errorf("generate auth token: %w", err)
+	}
+	return base64.URLEncoding.EncodeToString(tokenBytes), nil
+}
+
+// Serve closes its listener on return. Only the current generation may
+// change liveness: Stop and a later Start can race the goroutine's exit.
+func (s *Server) serve(srv *http.Server, ln net.Listener, done chan struct{}) {
+	defer close(done)
+	err := srv.Serve(ln)
+	s.mu.Lock()
+	unexpected := s.server == srv && s.running
+	if unexpected {
+		s.running = false
+		s.authToken = ""
+	}
+	s.mu.Unlock()
+	if unexpected {
+		runtimeoutput.Warn("mcp http server stopped unexpectedly", "error", err)
+	}
 }
 
 // displayHost returns a host suitable for a client-facing URL.
@@ -459,36 +514,33 @@ func (r *responseLogger) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
 }
 
-// Stop gracefully stops the HTTP server.
+// Stop gracefully stops the HTTP server and cleans up any retained resources,
+// even if the serving goroutine already exited unexpectedly.
 func (s *Server) Stop(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	if !s.running {
-		return nil
-	}
-
 	s.running = false
-
 	if s.server != nil {
 		if err := s.server.Shutdown(ctx); err != nil {
-			// Force close if shutdown fails
-			s.server.Close()
+			_ = s.server.Close()
 		}
 	}
-
 	// Shutdown only closes listeners already registered by Serve. Start binds
 	// synchronously, but Serve may not have been scheduled yet.
 	if s.listener != nil {
 		_ = s.listener.Close()
 	}
-
-	// Clear sensitive data
 	s.authToken = ""
-	s.listener = nil
-	s.server = nil
-
+	s.listener, s.server, s.serveDone = nil, nil, nil
 	return nil
+}
+
+// Alive reports whether the server is currently running and its listener has
+// not exited.
+func (s *Server) Alive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running && s.listener != nil && s.server != nil
 }
 
 // URL returns the server URL if running.

@@ -48,11 +48,11 @@ func (s *SQLiteStore) SavePendingSteering(ctx context.Context, entry PendingStee
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			var content, display, attachments, origin string
-			if err := tx.QueryRowContext(ctx, `SELECT message,display_text,attachment_summary,origin FROM session_pending_steering WHERE session_id=? AND id=?`, entry.SessionID, entry.ID).Scan(&content, &display, &attachments, &origin); err != nil {
+			var content, display, attachments, origin, owner string
+			if err := tx.QueryRowContext(ctx, `SELECT message,display_text,attachment_summary,origin,owner_kind FROM session_pending_steering WHERE session_id=? AND id=?`, entry.SessionID, entry.ID).Scan(&content, &display, &attachments, &origin, &owner); err != nil {
 				return err
 			}
-			if content != string(messageJSON) || display != entry.DisplayText || attachments != entry.AttachmentSummary || origin != string(entry.Origin) {
+			if owner == "unsent" || content != string(messageJSON) || display != entry.DisplayText || attachments != entry.AttachmentSummary || origin != string(entry.Origin) {
 				return ErrSteeringConflict
 			}
 		}
@@ -89,6 +89,10 @@ func (s *SQLiteStore) DeletePendingSteering(ctx context.Context, sessionID, id s
 }
 
 func (s *SQLiteStore) ListPendingSteering(ctx context.Context, sessionID string) ([]PendingSteering, error) {
+	return s.listSteering(ctx, sessionID, false)
+}
+
+func (s *SQLiteStore) listSteering(ctx context.Context, sessionID string, unsent bool) ([]PendingSteering, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return nil, nil
@@ -96,13 +100,13 @@ func (s *SQLiteStore) ListPendingSteering(ctx context.Context, sessionID string)
 	rows, err := s.queryDB().QueryContext(ctx, `
 		SELECT pending.id, pending.message, pending.display_text, pending.attachment_summary, pending.created_at, pending.acceptance_sequence, pending.origin, pending.owner_kind, pending.owner_id, pending.owner_fence, COALESCE(n.origin,'')
 		FROM session_pending_steering pending LEFT JOIN notification_steering_origins n ON n.session_id=pending.session_id AND n.steering_id=pending.id
-		WHERE pending.session_id = ?
+		WHERE pending.session_id = ? AND (pending.owner_kind='unsent') = ?
 		  AND NOT EXISTS (
 			SELECT 1 FROM messages committed
 			WHERE committed.session_id = pending.session_id
 			  AND committed.client_message_id = pending.id
 		  )
-		ORDER BY pending.acceptance_sequence`, sessionID)
+		ORDER BY pending.acceptance_sequence`, sessionID, unsent)
 	if err != nil {
 		return nil, fmt.Errorf("list pending steering: %w", err)
 	}

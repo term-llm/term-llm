@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
 )
 
 // RefreshSessionInputs does not insert history, normalize equal tool settings,
 // or touch any other session setting. All reads are repeated on busy retry.
-func (s *SQLiteStore) RefreshSessionInputs(ctx context.Context, id, prompt, selectedTools string, equalTools func(string, string) bool) (SessionInputRefreshResult, error) {
+func (s *SQLiteStore) RefreshSessionInputs(ctx context.Context, id, prompt, selectedTools string, equalTools func(string, string) bool, opts ...SessionInputRefreshOption) (SessionInputRefreshResult, error) {
 	var result SessionInputRefreshResult
 	err := retryOnBusy(ctx, 5, func() error {
 		result = SessionInputRefreshResult{}
@@ -91,7 +92,7 @@ func (s *SQLiteStore) RefreshSessionInputs(ctx context.Context, id, prompt, sele
 				return err
 			}
 		}
-		if result.Changed() {
+		if result.Changed() || slices.Contains(opts, ResetSessionInputProviderState) {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM session_provider_state WHERE session_id=?`, id); err != nil {
 				return err
 			}

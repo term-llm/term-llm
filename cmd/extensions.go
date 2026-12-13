@@ -35,18 +35,21 @@ Examples:
   term-llm extensions update dracula                    # review and update
   term-llm extensions update --all
   term-llm extensions rollback dracula                  # undo the last update
+  term-llm extensions approve-db my-extension           # approve local server-side SQL
   term-llm extensions remove dracula
 
 Safety checks:
   Before an install or update, a static check flags patterns such as network
   requests, eval, remote imports, token access and encoded blobs. It never
-  runs the code. For extensions with JavaScript from outside the term-llm
-  organization, term-llm then offers an AI review by the extension-reviewer
-  agent (default yes). Official means a term-llm repository at a commit on its
-  default branch. Updates check only what changed. --yes alone does not
-  approve high-severity findings or an incomplete review; add --accept-risk.
+  runs the code. For extensions with JavaScript or server-side SQL from
+  outside the term-llm organization, term-llm then offers an AI review by the
+  extension-reviewer agent (default yes). Official means a term-llm
+  repository at a commit on its default branch. Updates review changed files
+  and the complete server-side SQL. --yes alone does not approve high-severity
+  findings or an incomplete review; add --accept-risk.
   An update that replaces files edited since install also needs
-  --overwrite-local with --yes.
+  --overwrite-local with --yes. Installing or updating server-side SQL needs
+  explicit approval (--allow-db with --yes).
 
 Set GITHUB_TOKEN for private repositories and higher GitHub rate limits.`,
 	Args: cobra.NoArgs,
@@ -90,6 +93,15 @@ var extensionsRollbackCmd = &cobra.Command{
 	},
 }
 
+var extensionsApproveDBCmd = &cobra.Command{
+	Use:   "approve-db <id>",
+	Short: "Review and approve an extension's current server-side SQL",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return extensionsOpts(cmd).ApproveDatabase(args[0])
+	},
+}
+
 var extensionsRemoveCmd = &cobra.Command{
 	Use:   "remove <id>",
 	Short: "Remove an installed extension",
@@ -126,11 +138,12 @@ func init() {
 		c.Flags().BoolVar(&extensionsScan, "scan", false, "Always run the AI review, even for official or CSS-only extensions")
 		c.Flags().BoolVar(&extensionsNoScan, "no-scan", false, "Skip the AI review (the static check still runs)")
 		c.Flags().StringVar(&extensionsOptions.Provider, "provider", "", "Provider and model for the AI review (provider:model); implies --scan")
+		c.Flags().BoolVar(&extensionsOptions.AllowDB, "allow-db", false, "Approve installing or updating server-side SQL")
 		c.Flags().BoolVar(&extensionsOptions.AcceptRisk, "accept-risk", false, "With --yes, proceed even when the checks flag high-severity issues")
 		c.MarkFlagsMutuallyExclusive("scan", "no-scan")
 	}
 	extensionsRemoveCmd.Flags().BoolVarP(&extensionsOptions.Yes, "yes", "y", false, "Remove without asking for confirmation")
 
-	extensionsCmd.AddCommand(extensionsListCmd, extensionsInstallCmd, extensionsUpdateCmd, extensionsRollbackCmd, extensionsRemoveCmd)
+	extensionsCmd.AddCommand(extensionsListCmd, extensionsInstallCmd, extensionsUpdateCmd, extensionsRollbackCmd, extensionsApproveDBCmd, extensionsRemoveCmd)
 	rootCmd.AddCommand(extensionsCmd)
 }

@@ -69,6 +69,13 @@ func (e *Engine) CodeModeCells(sessionID string) []core.CodeModeCellSummary {
 	result := make([]core.CodeModeCellSummary, 0, len(cells))
 	for _, a := range cells {
 		a.mu.Lock()
+		if a.recallExpired() {
+			if live[a.id] {
+				result = append(result, a.expiredRecallSummary())
+			}
+			a.mu.Unlock()
+			continue
+		}
 		status := terminalStatus(a)
 		a.capability.mu.Lock()
 		waiting := a.capability.waiting
@@ -127,7 +134,7 @@ func (e *Engine) codeModeRoster(sessionID string) string {
 	for _, a := range cells {
 		fmt.Fprintf(&b, "%s %s live=%t more_output=%t unsettled=%d\n", a.CellID, a.Status, a.Live, a.HasMoreOutput, a.UnsettledCalls)
 	}
-	b.WriteString("</live_code_cells>\nUp to eight live scripts per session. Use wait_script/cancel_script with these handles. Normal turn completion preserves cells; human Stop cancels all. Never replay uncertain effects.")
+	b.WriteString("</live_code_cells>\nUp to eight live scripts per session. Use wait_script/cancel_script with these handles. Collect session recall output this turn. Other cells survive turn end; human Stop cancels all. Never replay uncertain effects.")
 	return b.String()
 }
 
@@ -171,6 +178,10 @@ func (a *codeModeAsyncCell) releaseImages(part core.ToolContentPart) {
 func (a *codeModeAsyncCell) dropRetained() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.dropRetainedLocked()
+}
+
+func (a *codeModeAsyncCell) dropRetainedLocked() {
 	for _, p := range a.parts {
 		a.releaseImages(p.ToolContentPart)
 	}

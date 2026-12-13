@@ -71,7 +71,7 @@ func providerPolicyModel(cfg *config.Config, provider, model string) string {
 // The existing request wrapper owns dispatch and forwards optional capabilities,
 // so adding admission here preserves CLI tool loops, state and helper forks.
 func wrapWithProviderModelPolicy(cfg *config.Config, name, model string, provider core.Provider, retry RetryConfig) core.Provider {
-	wrapped := &RetryProvider{inner: provider, config: normalizeRetryConfig(retry)}
+	wrapped := &RetryProvider{inner: provider, config: normalizeRetryConfig(retry), providerKey: name}
 	pc := cfg.Providers[name]
 	if len(pc.AllowedModels) == 0 {
 		return wrapped
@@ -96,7 +96,13 @@ func wrapWithProviderModelPolicy(cfg *config.Config, name, model string, provide
 			return checkChatGPTSpeedWireModel(snapshot, name, selected, base, effort, catalog, fresh)
 		})
 	}
-	wrapped.checkModel = func(model, effort string) error {
+	wrapped.checkModel = func(req *core.Request) error {
+		// An effort-only allowlist entry must not grant a different execution
+		// mode that discards that effort, even via a default or speed suffix.
+		if req.Persistent != nil && !slices.Contains(ProviderAllowedModelIDs(snapshot, name), rp.Astra63) {
+			return deniedProviderModel(snapshot, name, rp.Astra63)
+		}
+		model, effort := req.Model, req.ReasoningEffort
 		if hasSpeedAdmission {
 			requested := model
 			if requested == "" {

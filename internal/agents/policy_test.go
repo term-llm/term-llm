@@ -26,7 +26,7 @@ func TestPolicyIdentity(t *testing.T) {
 				if err := os.MkdirAll(dir, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), []byte("name: self-declared\n"), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), []byte("name: self-declared\nsession_history: true\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
 				if kind == "local" {
@@ -45,6 +45,13 @@ func TestPolicyIdentity(t *testing.T) {
 			}
 			if got := PolicyIdentity(agent); got != want {
 				t.Fatalf("PolicyIdentity=%q, want %q", got, want)
+			}
+			history := want
+			if kind == "builtin" { // reviewer does not opt in
+				history = ""
+			}
+			if got := SessionHistoryIdentity(agent); got != history || SessionHistoryIdentity(WithoutPolicyIdentity(agent)) != "" {
+				t.Fatalf("history identity=%q, want %q; ambiguous resumes must have none", got, history)
 			}
 			if kind != "builtin" && agent.Name != "self-declared" {
 				t.Fatal("test must retain self-declared name")

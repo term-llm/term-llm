@@ -37,6 +37,7 @@ type Options struct {
 	SystemMessage          string
 	AllowProjectSkillTools *bool
 	Agent                  string
+	DefaultAgent           string
 	Approval               string
 	Yolo                   bool
 	Auto                   bool

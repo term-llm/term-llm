@@ -549,3 +549,12 @@ export async function* decodeSSE(
     reader.releaseLock();
   }
 }
+
+export function definitiveRejection(error: unknown): boolean {
+  return (
+    error instanceof APIError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    ![408, 425, 429].includes(error.status)
+  );
+}

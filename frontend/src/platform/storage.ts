@@ -330,7 +330,14 @@ export function clearSessionDiffComments(storage: Storage, base: string, session
 }
 
 export interface PendingIntent {
-  kind?: 'tool-output';
+  kind?: 'tool-output' | 'steering';
+  steering?: {
+    responseId: string;
+    epoch: number;
+    canonical: boolean;
+    draftText?: string;
+    draftRevision: number;
+  };
   toolOutputs?: import('../domain/client-tools').ClientToolOutputItem[];
   id: string;
   clientMessageId: string;

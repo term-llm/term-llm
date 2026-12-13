@@ -27,9 +27,6 @@ import { requestTranscriptScrollToTail } from './transcript-scroll';
 import { lazyComponent } from './lazyComponent';
 import { useEmojiCompletion } from './useEmojiCompletion';
 
-// Typical OS double-click interval.
-const STOP_CLICK_GUARD_MS = 500;
-
 const MENTION_MODEL_REVALIDATIONS = 10;
 
 const completionId = ({ kind, value }: Completion) => `${kind}:${value}`;
@@ -612,7 +609,7 @@ function ConversationComposer() {
     (command !== '/worktree' || !linkedDevicesMode || canUseWorktrees);
   const local = composerCompletions(
     store.prompt.value.slice(0, cursor),
-    store.config.agentNames,
+    store.runtime.agentNames.value,
     store.skills.value,
     runActive,
     store.shellStore.enabled.value,
@@ -830,6 +827,16 @@ function ConversationComposer() {
       }
       return;
     }
+    const persistent = value.match(/^\/persistent(?:\s+([\s\S]*))?$/i);
+    if (persistent) {
+      if (runActive || liveActive || canSteer || !persistent[1]) {
+        store.toast('Use /persistent <prompt> on a new Astra 6.3 turn.', 'error');
+        return;
+      }
+      requestTranscriptScrollToTail();
+      void store.send({ persistent: true, inputText: persistent[1] });
+      return;
+    }
     if (command === '/goal') {
       store.modal.value = 'goal';
       return;
@@ -886,13 +893,13 @@ function ConversationComposer() {
       void store.liveStore.sendText(value).then((sent) => {
         if (store.prompt.peek().trim() !== value) return;
         if (sent) store.prompt.value = '';
-        else void store.send();
+        else void store.send({ fromComposer: true });
       });
       return;
     }
     requestTranscriptScrollToTail();
-    if (canSteer) void store.steer(value);
-    else void store.send();
+    if (store.canSteer.peek()) void store.steer(value);
+    else void store.send({ fromComposer: true });
   };
   const startVoice = () => {
     void voice.start(composerOwner, cursor);
@@ -901,18 +908,19 @@ function ConversationComposer() {
     if (store.liveStore.active.peek()) void store.liveStore.stop();
     else void store.liveStore.start();
   };
-  const pending = store.steering.value.filter(
-    (entry) => entry.sessionId === store.activeSession.value?.id,
+  const pending = store.steering.value.filter((entry) => entry.sessionId === sessionId);
+  const hasUnsent = Boolean(store.runEngine.unsentSteering.value[sessionId]?.length);
+  const stop = store.runEngine.stops.value[sessionId];
+  const sendingSteering = pending.some(
+    ({ state }) => state === 'sending' || state === 'unconfirmed',
   );
   const activeRush = store.activeRush.value;
-  const transitioning =
-    rushActive(activeRush) && activeRush?.session_id === store.activeSession.value?.id;
-  const capability = store.steeringCapabilities.value[store.activeSession.value?.id || ''];
+  const transitioning = rushActive(activeRush);
   const accepted = pending.some((entry) => entry.state === 'pending');
-  const canRush = Boolean(capability?.can_rush && accepted && !transitioning);
+  const canRush = store.runEngine.canRush.value;
   const [QueuePreview, setQueuePreview] = useState(() => loadedQueuePreview);
   useEffect(() => {
-    if ((!pending.length && !transitioning) || loadedQueuePreview) {
+    if ((!pending.length && !hasUnsent && !transitioning) || loadedQueuePreview) {
       if (loadedQueuePreview) setQueuePreview(() => loadedQueuePreview);
       return;
     }
@@ -931,7 +939,7 @@ function ConversationComposer() {
     return () => {
       active = false;
     };
-  }, [pending.length, transitioning]);
+  }, [pending.length, hasUnsent, transitioning]);
   const waitingInteraction = store.interactionOrder.value
     .map((key) => store.interactions.value[key])
     .find(
@@ -965,7 +973,7 @@ function ConversationComposer() {
         () =>
           Boolean(
             store.pendingIntents.value[store.activeSessionId.value]?.some(
-              (intent) => intent.state === 'unconfirmed',
+              (intent) => intent.state === 'unconfirmed' && intent.kind !== 'steering',
             ),
           ) || store.runEngine.activeProjection.value?.run.status === 'unconfirmed',
       ),
@@ -982,38 +990,31 @@ function ConversationComposer() {
   // With nothing to send, a stoppable run turns the send slot into a plain Stop
   // square. The transcript status dot is what shows that work is running.
   const stopInSend = loading && canStop;
-  // A double-click on Send must not land on the Stop that replaces it, so Stop
-  // ignores clicks for one double-click interval after a Send click.
-  const sendClickedAt = useRef(Number.NEGATIVE_INFINITY);
   const clickSend = () => {
-    if (stopInSend) {
-      if (performance.now() - sendClickedAt.current >= STOP_CLICK_GUARD_MS) void store.cancel();
-      return;
-    }
-    sendClickedAt.current = performance.now();
-    sendOrCommand();
+    if (stopInSend) void store.cancel();
+    else sendOrCommand();
   };
   const compacting = store.runEngine.compacting.value;
-  const sendLabel = pathNotesPending
-    ? 'Waiting for path notes…'
-    : compacting && !canSteer && !(liveButton && liveActive)
-      ? 'Compacting conversation context'
-      : connecting
-        ? 'Connecting to term-llm'
-        : liveButton
-          ? liveActive
-            ? 'Stop live voice'
-            : store.liveStore.phase.value === 'failed'
-              ? 'Retry live voice'
-              : 'Start live voice'
-          : liveTextMode
-            ? 'Send text to live voice'
-            : bindingBlocked
-              ? 'Project unavailable'
-              : sendPending
-                ? 'Sending message'
-                : stopInSend
-                  ? 'Stop'
+  const sendLabel = stopInSend
+    ? 'Stop'
+    : pathNotesPending
+      ? 'Waiting for path notes…'
+      : compacting && !canSteer && !(liveButton && liveActive)
+        ? 'Compacting conversation context'
+        : connecting
+          ? 'Connecting to term-llm'
+          : liveButton
+            ? liveActive
+              ? 'Stop live voice'
+              : store.liveStore.phase.value === 'failed'
+                ? 'Retry live voice'
+                : 'Start live voice'
+            : liveTextMode
+              ? 'Send text to live voice'
+              : bindingBlocked
+                ? 'Project unavailable'
+                : sendPending
+                  ? 'Sending message'
                   : loading
                     ? 'Response is running'
                     : sendBlocked
@@ -1096,7 +1097,16 @@ function ConversationComposer() {
             Decision waiting — Open
           </button>
         )}
-        {(pending.length > 0 || transitioning) &&
+        {stop && (
+          <div role="status">
+            {stop.phase === 'waiting'
+              ? 'Waiting for the response ID to stop…'
+              : stop.phase === 'unconfirmed'
+                ? 'Stop not confirmed.'
+                : 'Stopping…'}
+          </div>
+        )}
+        {(pending.length > 0 || hasUnsent || (transitioning && !stop)) &&
           (QueuePreview ? (
             <QueuePreview selectedSteering={selectedSteering} />
           ) : (
@@ -1398,6 +1408,11 @@ function ConversationComposer() {
                 setHighlight(null);
                 return;
               }
+              if (event.key === 'Escape' && sendingSteering && !transitioning) {
+                event.preventDefault();
+                if (!event.repeat && canStop) void store.cancel();
+                return;
+              }
               if (event.key === 'Escape' && (accepted || transitioning)) {
                 event.preventDefault();
                 if (!event.repeat && canRush) void store.rush();
@@ -1417,7 +1432,7 @@ function ConversationComposer() {
                   setSelectedSteering(pending[index + 1]?.id || null);
                   return;
                 }
-                if (event.key === 'Delete' && selectedSteering && !transitioning) {
+                if (event.key === 'Delete' && selectedSteering && !transitioning && !stop) {
                   event.preventDefault();
                   void store.cancelSteering(selectedSteering);
                   return;
@@ -1471,27 +1486,27 @@ function ConversationComposer() {
             <button
               class={`send-btn ${liveButton ? 'live' : ''} ${liveButton && ['listening', 'speaking'].includes(store.liveStore.phase.value) ? 'live-pulse' : ''} ${loading || (liveButton && store.liveStore.phase.value === 'working') ? 'loading' : ''} ${steering ? 'steer' : ''} ${stopInSend ? 'stop' : ''}`}
               id="sendBtn"
+              key={stopInSend ? 'stop' : 'send'}
               type="button"
               title={sendLabel}
               aria-label={sendLabel}
               aria-pressed={liveButton ? liveActive : undefined}
               disabled={
-                pathNotesPending ||
-                (!stopInSend &&
-                  ((voiceBusy && thinkingCommandReady) ||
-                    connecting ||
-                    (!thinkingCommandReady &&
-                      ((compacting && !canSteer && !(liveButton && liveActive)) ||
-                        connecting ||
-                        (liveButton
-                          ? !liveActive && (voiceBusy || bindingBlocked)
-                          : liveTextMode
-                            ? false
-                            : (sendBlocked && !loading) ||
-                              voiceBusy ||
-                              bindingBlocked ||
-                              attachmentBlocked ||
-                              (!hasDraft && !loading))))))
+                !stopInSend &&
+                (pathNotesPending ||
+                  (voiceBusy && thinkingCommandReady) ||
+                  connecting ||
+                  (!thinkingCommandReady &&
+                    ((compacting && !canSteer && !(liveButton && liveActive)) ||
+                      (liveButton
+                        ? !liveActive && (voiceBusy || bindingBlocked)
+                        : liveTextMode
+                          ? false
+                          : (sendBlocked && !loading) ||
+                            voiceBusy ||
+                            bindingBlocked ||
+                            attachmentBlocked ||
+                            (!hasDraft && !loading)))))
               }
               onClick={liveButton ? toggleLiveCall : clickSend}
             >

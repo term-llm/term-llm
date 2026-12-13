@@ -222,7 +222,7 @@ func TestInvalidPersistedAgentBlocksAuxiliaryWork(t *testing.T) {
 	calls := 0
 	s := &serveServer{cfgRef: cfg, store: store, autoTitleProviderFactory: func(string) (core.Provider, error) { calls++; return mockprovider.NewMockProvider("title"), nil }, serveLiveComponent: serveLiveComponent{liveControlProviderFactory: func(string) (core.Provider, error) { calls++; return mockprovider.NewMockProvider("control"), nil }}}
 	s.scheduleAutoTitle(sess.ID, "debug")
-	s.autoTitleWG.Wait()
+	s.autoTitles.Wait()
 	if calls != 0 {
 		t.Fatalf("invalid agent allowed auto-title provider: %d calls", calls)
 	}

@@ -1,6 +1,7 @@
 package searchrank
 
 import (
+	"iter"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,33 +16,83 @@ var assigned61 = rangetable.Assigned("6.1.0")
 // unicode61 defaults to letters, numbers and private-use characters. Code
 // points unassigned in Unicode 6.1 are token characters too, and never fold.
 func searchTitleTokens(text string) []string {
-	if len(text) == 0 {
-		return nil
-	}
 	var b strings.Builder
 	for _, r := range text {
-		switch {
-		case r < utf8.RuneSelf:
-			switch {
-			case 'A' <= r && r <= 'Z':
-				b.WriteByte(byte(r + ('a' - 'A')))
-			case 'a' <= r && r <= 'z', '0' <= r && r <= '9':
-				b.WriteByte(byte(r))
-			default:
-				b.WriteByte(' ')
-			}
-		case r == 0xfffe || r == 0xffff: // SQLite decodes these as U+FFFD (a separator)
-			b.WriteByte(' ')
-		case !unicode.Is(assigned61, r):
-			b.WriteRune(r)
-		case unicode61Diacritic(r): // ignored within tokens, skipped between tokens
-		case unicode61TokenRune(r):
-			b.WriteRune(unicode61Fold(r))
-		default:
+		folded, token, accent := unicode61Classify(r)
+		if token {
+			b.WriteRune(folded)
+		} else if !accent {
 			b.WriteByte(' ')
 		}
 	}
 	return strings.FieldsFunc(b.String(), func(r rune) bool { return r == ' ' })
+}
+
+// TokenSpan is a half-open byte range in the original text.
+type TokenSpan struct{ Start, End int }
+
+// LiteralTokens iterates normalized unicode61 tokens with their source spans.
+// Already normalized tokens refer to text directly, without a copy.
+func LiteralTokens(text string) iter.Seq2[string, TokenSpan] {
+	return func(yield func(string, TokenSpan) bool) {
+		var b strings.Builder
+		start, end := -1, 0
+		emit := func() bool {
+			if start < 0 {
+				return true
+			}
+			word := text[start:end]
+			if b.Len() != 0 {
+				word = b.String()
+			}
+			keepGoing := yield(word, TokenSpan{start, end})
+			start = -1
+			b.Reset()
+			return keepGoing
+		}
+		for i, r := range text {
+			folded, token, accent := unicode61Classify(r)
+			if !token && !accent {
+				if !emit() {
+					return
+				}
+				continue
+			}
+			if start < 0 {
+				if accent {
+					continue
+				}
+				start = i
+			}
+			if b.Len() == 0 && (accent || folded != r) {
+				b.WriteString(text[start:i])
+			}
+			if !accent && (b.Len() != 0 || folded != r) {
+				b.WriteRune(folded)
+			}
+			end = i + utf8.RuneLen(r)
+		}
+		emit()
+	}
+}
+
+func unicode61Classify(r rune) (folded rune, token, accent bool) {
+	switch {
+	case 'A' <= r && r <= 'Z':
+		return r + ('a' - 'A'), true, false
+	case r < utf8.RuneSelf:
+		return r, 'a' <= r && r <= 'z' || '0' <= r && r <= '9', false
+	case r == 0xfffe || r == 0xffff: // SQLite decodes these as U+FFFD (a separator)
+		return 0, false, false
+	case !unicode.Is(assigned61, r):
+		return r, true, false
+	case unicode61Diacritic(r):
+		return 0, false, true
+	case unicode61TokenRune(r):
+		return unicode61Fold(r), true, false
+	default:
+		return 0, false, false
+	}
 }
 
 // These are the combining marks removed by unicode61, not all Unicode marks:

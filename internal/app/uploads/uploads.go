@@ -14,11 +14,12 @@ import (
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/filemime"
 	"github.com/term-llm/term-llm/internal/session"
+	"github.com/term-llm/term-llm/internal/uploadstore"
 )
 
 const (
 	MaxAttachments     = 10
-	MaxAttachmentBytes = 20 << 20 // 20 MB per file (decoded)
+	MaxAttachmentBytes = uploadstore.MaxAttachmentBytes
 )
 
 // Dir returns the first-party uploads directory, or an empty string when the
@@ -189,6 +190,9 @@ func SaveBytesWithLimit(filename string, raw []byte, maxBytes int64) (string, er
 
 // NormalizeMediaType returns a canonical, provider-recognized upload label.
 func NormalizeMediaType(filename, mediaType string, raw []byte) string {
+	if audio := uploadstore.NormalizeAudioMediaType(filename, mediaType, raw); audio != "" {
+		return audio
+	}
 	mediaType = filemime.NormalizeMediaType(mediaType)
 	if mediaType == "" || mediaType == "application/octet-stream" {
 		if extType := filemime.NormalizeMediaType(mime.TypeByExtension(strings.ToLower(filepath.Ext(filename)))); extType != "" {

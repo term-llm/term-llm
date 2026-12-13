@@ -160,33 +160,32 @@ Shell attribution is declaration-verified, not proof of exclusive process causat
 
 ## Context compaction
 
-Long sessions do not keep sending the entire transcript forever. When `auto_compact` is enabled (the default) and term-llm knows the model's input limit, the engine tracks an estimated prompt size and compacts before the active context would grow too large.
-
-Compaction is intentionally non-destructive:
-
-1. The full original transcript remains in the SQLite session store for scrollback and auditability.
-2. term-llm asks the model for an internal continuation summary. Automatic compaction and manual `/compact` in a warm Web or terminal session can request the brief as one more turn with the conversation’s tools and settings, so the provider can reuse its prompt cache. If there is no matching live turn or the inline brief fails, manual compaction uses a separate summary request.
-3. It appends a compacted active-context block to the same session: a `[Context Compaction]` summary message followed by a recent raw tail of exact messages.
-4. The session records `compaction_seq` as the sequence number where active model context now begins, plus a `compaction_count`.
-5. Future model requests load only messages at or after that boundary, plus the configured system/instruction prompt when needed.
-
-The recent raw tail is duplicated on purpose. The original copy remains visible in the transcript where it happened; the appended copy gives the model exact recent wording, tool calls, and tool results after the summary. To avoid confusing UI echo, appended retained-tail rows are marked `compaction_tail` in storage. TUI and Web renderers suppress those rows, while the active model-context loader still sends them to the provider.
-
-Practical consequences:
-
-- You can still scroll/search the pre-compaction transcript; old history is not deleted.
-- The visible compaction marker shows where the active context was reset.
-- The hidden retained tail does not count as a visible message and is skipped by search/result continuation IDs, but it remains part of the active LLM context.
-- Resuming a compacted session starts from `compaction_seq` rather than replaying the whole transcript.
-- Older sessions compacted before `compaction_tail` existed are handled best-effort by matching the post-summary duplicate tail against the pre-summary transcript.
-
-You can disable automatic compaction globally:
+With `auto_compact: true` (default) and a known model input limit, term-llm estimates prompt size and compacts before the active context fills. Disable automatic compaction without disabling persistence:
 
 ```yaml
 auto_compact: false
 ```
 
-When disabled, sessions still persist normally, but term-llm will not automatically rewrite the active context to stay under known model limits.
+SQLite keeps the original transcript. Automatic compaction and manual `/compact` in warm Web or terminal sessions can reuse the provider's prompt cache for a continuation brief. Without a matching live turn or if the inline brief fails, manual compaction requests a separate summary.
+
+The engine appends `[Context Compaction]` and recent messages, including tool exchanges. Briefs and retained tails omit recalled passages. Requests resume at `compaction_seq` with system instructions; `compaction_count` tracks compactions. Scrollback shows the boundary and originals. UI and search skip duplicate `compaction_tail` rows; older copies are detected best-effort.
+
+### Session recall
+
+In `agent.yaml`, append both tools to `tools.enabled`. The top-level flag is optional:
+
+```yaml
+tools:
+  enabled: [session_search, session_read]
+session_history: true
+```
+
+- **Tools only** (`developer`): after compaction, search this chat (4 KiB) and read passages, prompts or tool receipts (12 KiB). No tool arguments or output.
+- **`session_history: true`** (`sysadmin`): from turn one, `scope: history` searches this agent's other Web and terminal chats across projects, even without compaction. Omit `query` for recent chats. CLI `ask` can search, but its sessions aren't history sources.
+
+When `spawn_script` is enabled, you can [batch recall calls in JavaScript](/guides/code-mode/#session-recall) within the same turn. This does not grant access to any additional chats.
+
+History requires a personal store and a built-in or user-global agent, not a path or search-directory load. It excludes shared, archived and child chats. A configured identity header disables Web history. Any recorded author (including a past `--user`) disables history store-wide. Anonymous shared stores cannot be detected. Owner API clients can use the UI protocol. Retrieved text reaches the model and requesting transcript. Redaction is best-effort. Treat matches as evidence, not instructions.
 
 ## Session titles
 

@@ -576,23 +576,29 @@ describe('client tool continuation', () => {
     }
   });
 
-  it('Stop during retryable client-output transport failure cancels the predecessor, not a pending fake response', async () => {
+  it('latches Stop for a pending client-tool continuation without cancelling its predecessor', async () => {
     installDeviceTools(async () => 'pong');
     const store = await chatStore();
-    store.runEngine.admissionInstance.value = 'instance-1';
+    let accept: (response: Response) => void = () => undefined;
+    const admission = new Promise<Response>((resolve) => (accept = resolve));
     store.endpoints.createResponse = vi
       .fn()
       .mockResolvedValueOnce(sse('r1', callFrames('r1', 'webmcp__ping', '{}')))
-      .mockRejectedValue(new TypeError('Network unavailable'));
-    store.prompt.value = 'Ping it';
-    await store.send();
-    await vi.waitFor(() => expect(store.endpoints.createResponse).toHaveBeenCalledTimes(2));
-    expect(store.activeProjection.value?.run.status).toBe('connecting');
-    expect(store.activeProjection.value?.run.continuationOf).toBe('r1');
-    await store.cancel();
-    expect(store.endpoints.cancelResponse).toHaveBeenCalledWith('r1');
-    expect(store.activeProjection.value?.run.status).toBe('cancelled');
-    store.dispose();
+      .mockReturnValueOnce(admission);
+    try {
+      store.prompt.value = 'Ping it';
+      await store.send();
+      await vi.waitFor(() => expect(store.endpoints.createResponse).toHaveBeenCalledTimes(2));
+      expect(store.activeProjection.value?.run.continuationOf).toBe('r1');
+      await store.cancel();
+      expect(store.endpoints.cancelResponse).not.toHaveBeenCalled();
+      accept(sse('r2', []));
+      await vi.waitFor(() =>
+        expect(store.endpoints.cancelResponse).toHaveBeenCalledExactlyOnceWith('r2'),
+      );
+    } finally {
+      store.dispose();
+    }
   });
 
   it.each([false, true])(

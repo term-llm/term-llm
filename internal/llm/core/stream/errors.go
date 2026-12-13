@@ -2,6 +2,14 @@ package stream
 
 import "fmt"
 
+// ReplayUnsafeError marks an attempt whose input may have been accepted or
+// whose events were already forwarded. Retrying can duplicate side effects,
+// even when the underlying error looks like a transient transport failure.
+type ReplayUnsafeError struct{ Err error }
+
+func (e *ReplayUnsafeError) Error() string { return e.Err.Error() }
+func (e *ReplayUnsafeError) Unwrap() error { return e.Err }
+
 // StreamIncompleteError reports a streaming response that ended before the
 // protocol terminal marker arrived. This must be treated as a failed model
 // response, not a successful completion with truncated output.

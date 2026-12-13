@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/webagents"
 	"github.com/term-llm/term-llm/internal/app/serve/widgetweb"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/widgets"
@@ -33,16 +34,14 @@ type serveServerConfig struct {
 	locationSharingDisabled bool
 	sidebarSessions         []string
 	agentName               string
-	agentNames              []string
-	projectDefaultAgent     string
-	agentPickerCommon       []string
-	// agentApprovalActions is the draft-time capability map injected into the
-	// Web UI shell. An absent agent name means unknown, not tool-less.
-	agentApprovalActions map[string]bool
-	corsOrigins          []string
-	filesDir             string   // opt-in directory for serving arbitrary files (videos, PDFs, etc)
-	writeDirs            []string // tool write-dirs (CLI + config); tool-reported files inside these are trusted sources for ensureFileServeable
-	responseTimeout      time.Duration
+	agentNames              []string // static choices for in-process hosts without a live catalog
+	webAgents               webagents.Settings
+	agentTools              string
+	agentToolsSet           bool
+	corsOrigins             []string
+	filesDir                string   // opt-in directory for serving arbitrary files (videos, PDFs, etc)
+	writeDirs               []string // tool write-dirs (CLI + config); tool-reported files inside these are trusted sources for ensureFileServeable
+	responseTimeout         time.Duration
 	// hubURL/hubNodeID/hubNodeName describe the term-llm Hub this node
 	// belongs to. When hubURL is set, the web UI gets window.TERM_LLM_HUB and
 	// renders a Back to Hub link. The hub proxy injects the same context
@@ -68,19 +67,6 @@ func (c serveServerConfig) uploadsRoute() string { return c.basePath + "/uploads
 
 // filesRoute returns the files sub-route, e.g. "/ui/files/" or "/chat/files/".
 func (c serveServerConfig) filesRoute() string { return c.basePath + "/files/" }
-
-// agentAvailable reports whether a first-party request may select name.
-func (c serveServerConfig) agentAvailable(name string) bool {
-	if name != "" && name == c.agentName {
-		return true
-	}
-	for _, available := range c.agentNames {
-		if name == available {
-			return true
-		}
-	}
-	return false
-}
 
 // resolveFilesDir returns the files-dir from the flag if set, otherwise from config.
 func resolveFilesDir(flagVal string, cfg *config.Config) string {

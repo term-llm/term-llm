@@ -61,7 +61,8 @@ func (c ContextEstimate) Restore(e *engine.Engine) {
 // capabilities) but not presentation details; presentation belongs to EventSink
 // implementations owned by each platform.
 type Request struct {
-	Continuation *core.Continuation // Resume the same execution, without injecting user input.
+	Persistent   *core.PersistentTurn `json:"-"` // Only an explicit root submission enables this run.
+	Continuation *core.Continuation   // Resume the same execution, without injecting user input.
 	Platform     string
 
 	AgentName string

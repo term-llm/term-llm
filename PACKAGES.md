@@ -15,6 +15,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `cmd/peer-testdevice` — peer-testdevice is a synthetic linked-device protocol test device.
 - `cmd/precompressui` — gzips the generated web UI bundle in place so the binary embeds compressed bytes and the server can send them unchanged.
 - `cmd/servicesmoke` — exercises installed service specifications and real runners without touching a supervisor.
+- `cmd/stallguard-eval` — evaluates the stall guard on manually labeled session stops.
 - `internal/acp` — implements the client side of Agent Client Protocol v1.
 - `internal/agents` — provides named configuration bundles for term-llm.
 - `internal/agents/gist` — provides GitHub Gist operations through the gh CLI.
@@ -60,12 +61,14 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/runtime/oncomplete` — runs configured completion hooks.
 - `internal/app/runtime/progressive` — runs the progress-tool loop with work and finalization budgets for ask and serve.
 - `internal/app/serve` — hosts `term-llm serve`: node HTTP routes, the shared runner, children and live runtime.
-- `internal/app/serve/agentcatalog` — lists discoverable agents for the Web UI's /agents catalog.
+- `internal/app/serve/agentcatalog` — exposes native agent summaries and source file operations to the Web UI.
 - `internal/app/serve/approvalprompt` — builds the shared file, shell and cell approval presentation.
 - `internal/app/serve/authorship` — handles display-only proxy identity and author directory caching.
+- `internal/app/serve/autotitle` — bounds background title work across Web clients.
 - `internal/app/serve/branchnotes` — owns conversation branch endpoints, web path-note jobs and branch context preparation helpers.
 - `internal/app/serve/browserauth` — owns shared browser passkey authentication and native-client handoff for Web and Hub hosts.
 - `internal/app/serve/commitops` — owns web Git commit workflows, operations and publish endpoints.
+- `internal/app/serve/extdbweb` — owns the lifetime and wire contract of enabled extension databases.
 - `internal/app/serve/filechanges` — serves session file-change history and Git diff endpoints.
 - `internal/app/serve/hub` — provides shared Hub configuration, authentication, protocol and dashboard helpers.
 - `internal/app/serve/hubhost` — hosts the Hub HTTP control plane, proxy, and reverse-node transport.
@@ -83,9 +86,11 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/serve/servepath` — resolves filesystem paths for served media without HTTP state.
 - `internal/app/serve/server` — owns serve HTTP/platform behavior extracted from the command layer.
 - `internal/app/serve/sessionactivity` — builds bounded conversation-scoped agent and job-run read models.
+- `internal/app/serve/sessioninputs` — coordinates durable runtime input selection and lazy agent edit refresh.
 - `internal/app/serve/sessionsearch` — handles session-search HTTP validation, querying and projection.
 - `internal/app/serve/sharing` — owns point-in-time session sharing HTTP endpoints and publisher caching.
 - `internal/app/serve/shell` — manages per-session PTY shell generations for `term-llm serve`.
+- `internal/app/serve/sideweb` — owns the web side-question lifecycle, action dispatch and in-memory receipts.
 - `internal/app/serve/uiasset` — serves embedded UI assets using a shared process-wide ETag and gzip cache.
 - `internal/app/serve/webagents` — resolves the Web UI's agent picker defaults and approval capabilities without constructing providers, runtimes, or MCP servers.
 - `internal/app/serve/widgetweb` — serves widget proxy and administrative HTTP endpoints.
@@ -93,6 +98,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/service` — implements `term-llm service` install and management of the per-user web and hub services.
 - `internal/app/sessions` — implements the `term-llm sessions` command family.
 - `internal/app/setup` — implements the versioned local provider onboarding interface.
+- `internal/app/stallguardeval` — extracts, scores and reports manually labeled stall-guard examples.
 - `internal/app/transcribe` — implements the transcribe command's application logic.
 - `internal/app/upgrade` — implements `term-llm upgrade`, installing a release through internal/update.
 - `internal/app/uploads` — validates and reads first-party web attachments and resizes images for models.
@@ -134,6 +140,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/emoji` — searches the English Unicode emoji catalog for composer completions.
 - `internal/exitcode` — defines term-llm's process exit codes and the error type carrying them.
 - `internal/extensions` — discovers trusted local CSS/JavaScript web extensions.
+- `internal/extensions/extdb` — runs named, operator-approved SQL programs against a web extension's own SQLite database.
 - `internal/filelock` — takes cross-process advisory file locks on shared state files.
 - `internal/fileprivacy` — owns owner-only filesystem policy for application state: private file/directory modes, permission checks, and atomic private-file creation.
 - `internal/filetrack` — records file changes made by agent tools so sessions can expose a cumulative diff (baseline = file state at first touch in a session).
@@ -172,6 +179,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/llm/providers/bedrock` — implements the AWS Bedrock transport for Anthropic Messages.
 - `internal/llm/providers/clibin` — implements the CLI-binary providers claude-bin, cursor-bin, grok-bin and vibe-bin.
 - `internal/llm/providers/gemini` — implements the Google Gemini generateContent provider and its wire types.
+- `internal/llm/providers/mcpcontent` — converts structured tool output into ordered MCP content blocks for providers that receive term-llm tool results over MCP.
 - `internal/llm/providers/ollama` — implements the local Ollama chat provider and model cache.
 - `internal/llm/providers/opencompat` — implements OpenAI-compatible chat transports and their model caches.
 - `internal/llm/providers/responses` — implements the shared OpenAI Responses API transport.
@@ -228,10 +236,14 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/session/authordb` — owns the additive display-attribution schema and batched directory queries.
 - `internal/session/branchtree` — defines and orders the persisted conversation fork tree.
 - `internal/session/cacherouting` — owns the sessions.cache_routing_id schema and SQL: the provider prompt-cache routing ID that forks inherit and compaction replaces.
+- `internal/session/compactiondb` — handles the SQLite boundary between archived and in-flight messages.
+- `internal/session/countdb` — owns the triggers that maintain sessions.message_count.
 - `internal/session/modelevidence` — owns SQL for a session's observed model selection and context window.
 - `internal/session/notificationdb` — implements durable logical-turn ownership and fenced notification delivery on the session SQLite transaction.
+- `internal/session/recall` — provides bounded, read-only views of a saved conversation and (on explicitly trusted personal hosts) other conversations with the same agent.
 - `internal/session/searchindex` — owns the frozen visible-message predicate and covering index for session search.
 - `internal/session/searchrank` — ranks sessions by title and conversation matches.
+- `internal/session/titledb` — owns conditional refreshes of generated session titles.
 - `internal/session/transcript` — adapts session writes to optional revision capabilities and identifies response-owned output.
 - `internal/session/transcriptprefix` — compares persisted transcript prefixes for replacement and compaction.
 - `internal/sessiondelete` — coordinates session deletion with best-effort cleanup of provider-owned native conversations, shared by CLI and terminal surfaces.
@@ -244,6 +256,8 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/sqlitedriver` — registers the platform's database/sql "sqlite" driver.
 - `internal/sqlitefts` — turns user search text into safe FTS5 MATCH expressions.
 - `internal/sqliteutil` — provides SQLite migration, introspection and schema-signature helpers.
+- `internal/stallguard` — classifies ambiguous model stops for the engine's stall guard.
+- `internal/stallguard/configured` — lazily constructs a stall-guard gate from application configuration.
 - `internal/subagentview` — reconstructs immutable completed subagent presentation from the durable parent spawn_agent result and child session transcript.
 - `internal/termhost` — publishes the visible chat lifecycle to terminal hosts.
 - `internal/termimage` — renders images for kitty, iTerm, sixel and ANSI terminals.
@@ -263,6 +277,8 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/tools/agentrun` — classifies child run statuses and their process owners.
 - `internal/tools/agentwait` — carries exact, generation-scoped child wait evidence for host turn finalization.
 - `internal/tools/gitidentity` — validates checkout membership before sharing a Git approval identity.
+- `internal/tools/localmedia` — implements bounded local media inspection and prepares results for media presentation.
+- `internal/tools/sessionrecall` — provides the two turn-bound session recall tools.
 - `internal/tools/spawnmodel` — checks the spawn_agent model argument.
 - `internal/tsgen` — generates the explicitly registered serve JSON contracts for the web UI.
 - `internal/tui/chat` — implements the interactive terminal chat TUI and its run lifecycle.
@@ -281,6 +297,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/ui/streaming` — provides a streaming markdown renderer for incremental terminal markdown output.
 - `internal/uisource` — provides private, on-demand authoring references.
 - `internal/update` — checks GitHub releases and performs the term-llm self-upgrade.
+- `internal/uploadstore` — owns durable, bounded local originals and transcript media blobs.
 - `internal/usage` — loads, aggregates and prices term-llm and Claude Code usage logs.
 - `internal/userservice` — manages native per-user service definitions, not processes.
 - `internal/venice` — shares Venice's explicit media catalog and offline constraints.

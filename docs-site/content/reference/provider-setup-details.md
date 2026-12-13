@@ -594,6 +594,8 @@ providers:
 - `providers.<name>.env` values support the same deferred resolution as other config values, including `file://...#nested.field` (JSON or YAML), `op://...`, and `$()`
 - Works immediately if Claude Code is installed and logged in
 
+**If Claude Code appears stuck:** `claude-bin` allows two minutes after launch for the first model response event, thinking activity, compaction, tool call, or final result. Initialization and retry notices alone don't count. A stalled startup stops that subprocess and reports the last event and MCP handshake stage without replaying the prompt. This limit doesn't apply to an ongoing response, a running tool, or an approval wait. For a web service, `term-llm service logs web` shows startup stalls and cancellations with elapsed time, process ID, prompt delivery, and protocol milestones, without copying prompt or response contents into those diagnostics.
+
 OpenAI-compatible providers support two URL options:
 - `base_url`: Base URL (e.g., `https://api.cerebras.ai/v1`) - `/chat/completions` is appended automatically
 - `url`: Full URL (e.g., `https://api.cerebras.ai/v1/chat/completions`) - used as-is without appending

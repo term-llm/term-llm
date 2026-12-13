@@ -1,3 +1,4 @@
+import { agentPreferenceValue } from '../domain/agent-choice';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppStore } from './app-store';
 import type { AppConfig } from '../app/config';
@@ -41,6 +42,19 @@ describe('new-chat agent resolution', () => {
     expect(store.effectiveAgent.value).toBe('');
     expect(store.resolvedAgentLabel.value).toBe('Chat');
     expect(store.draftApprovalActions.value).toBe(false);
+  });
+
+  it('resolves different automatic agents with and without a project', () => {
+    const store = createStore({ defaultAgent: 'sysadmin' });
+    expect(store.effectiveAgent.value).toBe('sysadmin');
+    expect(store.agentAutomatic.value).toBe(true);
+    expect(localStorage.getItem(store.keys.selectedAgent)).toBeNull();
+    store.newChat(true, 'p1');
+    expect(store.effectiveAgent.value).toBe('developer');
+    store.newChat(true, '');
+    expect(store.effectiveAgent.value).toBe('sysadmin');
+    store.setAgentChoice({ kind: 'agent', name: 'reviewer' });
+    expect(store.effectiveAgent.value).toBe('reviewer');
   });
 
   it('resolves the configured project default without making it explicit', () => {
@@ -97,6 +111,7 @@ describe('new-chat agent resolution', () => {
       agentName: 'pinned-agent',
       agentNames: [],
       projectDefaultAgent: '',
+      defaultAgent: 'sysadmin',
     });
     expect(store.effectiveAgent.value).toBe('');
     expect(store.resolvedAgentLabel.value).toBe('pinned-agent');
@@ -110,7 +125,9 @@ describe('new-chat agent resolution', () => {
     reloaded.activeProjectId.value = 'p1';
     expect(reloaded.effectiveAgent.value).toBe('');
     expect(reloaded.agentAutomatic.value).toBe(false);
-    expect(reloaded.currentAgentChoiceValue()).toBe('chat');
+    expect(agentPreferenceValue(reloaded.selectedAgent.value, reloaded.agentAutomatic.value)).toBe(
+      'chat',
+    );
   });
 
   it('persists explicit chat separately from automatic and named choices', () => {
@@ -121,7 +138,9 @@ describe('new-chat agent resolution', () => {
 
     const reloaded = createStore();
     expect(reloaded.agentChat.value).toBe(true);
-    expect(reloaded.currentAgentChoiceValue()).toBe('chat');
+    expect(agentPreferenceValue(reloaded.selectedAgent.value, reloaded.agentAutomatic.value)).toBe(
+      'chat',
+    );
 
     reloaded.setAgentChoice({ kind: 'agent', name: 'sysadmin' });
     expect(localStorage.getItem(reloaded.keys.selectedAgent)).toBe('sysadmin');
@@ -134,13 +153,23 @@ describe('new-chat agent resolution', () => {
 });
 
 describe('new-chat agent request values', () => {
-  it('materializes an automatic no-project draft with no agent', async () => {
-    const store = createStore();
-    const create = vi.fn(async () => ({ session: { id: 'created' } }));
-    store.endpoints.createBlankSession = create;
-    await expect(store.ensureSession()).resolves.toBe('created');
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: '', no_project: true }));
-  });
+  it.each([
+    [true, undefined, false, '', { no_project: true }],
+    [true, 'sysadmin', false, 'sysadmin', { no_project: true }],
+    [true, 'sysadmin', true, '', { no_project: true }],
+    [false, 'sysadmin', false, 'sysadmin', { use_default_workspace: true }],
+  ] as const)(
+    'materializes a no-project draft (projects: %s, default: %s, explicit Chat: %s)',
+    async (enabled, defaultAgent, chat, agent, workspace) => {
+      const store = createStore({ defaultAgent });
+      store.projectsEnabled.value = enabled;
+      if (chat) store.setAgentChoice({ kind: 'chat' });
+      const create = vi.fn(async () => ({ session: { id: 'created' } }));
+      store.endpoints.createBlankSession = create;
+      await expect(store.ensureSession()).resolves.toBe('created');
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent, ...workspace }));
+    },
+  );
 
   it('materializes an automatic project draft with the configured default', async () => {
     const store = createStore();
@@ -177,24 +206,30 @@ describe('new-chat agent request values', () => {
     },
   );
 
-  it('sends no agent for an automatic no-project first submit', async () => {
-    const store = createStore();
-    store.sessions.value = [];
-    store.activeSessionId.value = '';
-    store.prompt.value = 'hello';
-    const createResponse = vi.fn(
-      async (..._args: Parameters<typeof store.endpoints.createResponse>) =>
-        new Response('stop', { status: 400 }),
-    );
-    store.endpoints.createResponse = createResponse;
-    await store.send();
-    const body = createResponse.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(body.agent).toBe('');
-    expect(body.no_project).toBe(true);
-  });
+  it.each([
+    [undefined, false, ''],
+    ['sysadmin', false, 'sysadmin'],
+    ['sysadmin', true, ''],
+  ] as const)(
+    'sends the right no-project agent (default: %s, explicit Chat: %s)',
+    async (defaultAgent, chat, agent) => {
+      const store = createStore({ defaultAgent });
+      store.prompt.value = 'hello';
+      if (chat) store.setAgentChoice({ kind: 'chat' });
+      const createResponse = vi.fn(
+        async (..._args: Parameters<typeof store.endpoints.createResponse>) =>
+          new Response('stop', { status: 400 }),
+      );
+      store.endpoints.createResponse = createResponse;
+      await store.send();
+      const body = createResponse.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(body.agent).toBe(agent);
+      expect(body.no_project).toBe(true);
+    },
+  );
 
   it('never mutates an existing tool-less conversation from a browser preference', async () => {
-    const store = createStore();
+    const store = createStore({ defaultAgent: 'developer' });
     store.draftActive.value = false;
     store.sessions.value = [testSession({ id: 's1', agent: '' })];
     store.activeSessionId.value = 's1';

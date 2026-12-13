@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/session"
@@ -15,10 +16,11 @@ import (
 
 // serveRunSpec gives the run's durability modes explicit names at construction.
 type serveRunSpec struct {
-	stateful       bool
-	persisted      bool
-	replaceHistory bool
-	batchInitial   bool
+	idleOpeningRowID int64 // Set only when idle compaction and input have committed together.
+	stateful         bool
+	persisted        bool
+	replaceHistory   bool
+	batchInitial     bool
 }
 
 // serveRunPersistence owns transcript state shared by engine callbacks during
@@ -62,6 +64,11 @@ func newServeRunPersistence(rt *serveRuntime, sessionID string, turnIndex int, s
 		p.initialMessages = append(p.initialMessages, core.SystemText(rt.systemPrompt))
 	}
 	p.initialMessages = append(p.initialMessages, inputMessages...)
+	if spec.idleOpeningRowID > 0 {
+		p.initialPersisted = true
+		p.initialAppendedIdx = len(p.initialMessages)
+		p.lastAppendResult = appendMessagesResult{Complete: true, LastRowID: spec.idleOpeningRowID}
+	}
 	return p
 }
 func (p *serveRunPersistence) persistPlatformInjectionLocked() {
@@ -119,8 +126,16 @@ func (p *serveRunPersistence) appendInitialLocked(ctx context.Context) bool {
 func (p *serveRunPersistence) persistInitial(ctx context.Context, replacingExisting bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	run := responseRunFromContext(ctx)
+	recoverUnsent := run != nil && run.recoverUnsent
+	if recoverUnsent && (!p.persisted || p.replaceHistory) {
+		return false
+	}
 	if !p.persisted || (p.replaceHistory && replacingExisting) {
 		return true
+	}
+	if recoverUnsent || !p.appendOnlyPersisted {
+		ctx = session.WithInitialSteering(ctx, wire.ResponseClientMessageIDs(p.inputMessages), recoverUnsent)
 	}
 	if p.appendOnlyPersisted {
 		return p.appendInitialLocked(ctx)
@@ -309,20 +324,21 @@ func (p *serveRunPersistence) applyCompaction(cbCtx context.Context, result *eng
 		previousCompactionSeq = p.rt.sessionMeta.CompactionSeq
 		previousCompactionCount = p.rt.sessionMeta.CompactionCount
 	}
-	handledByPlatform := p.rt.compactionCB != nil
-	if handledByPlatform {
-		if err := p.rt.compactionCB(cbCtx, result); err != nil {
+	var carry bool
+	var compacted []core.Message
+	if cb := p.rt.compactionCB; cb != nil {
+		if err := cb(cbCtx, result); err != nil {
 			return err
 		}
 		p.rt.refreshPlatformCompactionMeta(cbCtx, result.EnsureCacheRoutingID())
-	}
-	var compacted []core.Message
-	if handledByPlatform {
 		// Platform callbacks persist only durable replacement history. Keep the
 		// runtime snapshot durable too; Engine keeps ActiveMessages in its
 		// in-flight request and restores ephemeral plan context on later streams.
 		compacted = append(compacted, result.NewMessages...)
 	} else {
+		if p.pendingAssistantIdx >= 0 {
+			cbCtx, carry = session.WithPendingAssistant(cbCtx, p.rt.store, p.sessionID, p.pendingAssistantMsgID)
+		}
 		updated, _, refreshed, err := session.ApplyCompaction(cbCtx, p.rt.store, p.rt.sessionMeta, nil, result)
 		if err != nil {
 			return err
@@ -353,26 +369,28 @@ func (p *serveRunPersistence) applyCompaction(cbCtx context.Context, result *eng
 			p.rt.recordDurableModelUsage(cbCtx, p.rt.sessionMeta.ID, result.Model, session.ModelUsageCompaction, result.Usage, 1, 0)
 		}
 	}
-	if !handledByPlatform && len(compacted) == 0 {
-		compacted = append(compacted, result.NewMessages...)
-	}
 	p.baseHistory = compacted
 	// The run now continues from a compaction boundary: later writes replace
 	// the active tail, never reset the transcript.
 	p.resetTranscript = false
 	p.inputMessages = nil
-	p.produced = nil
-	p.lastAppendedIdx = 0
+	if carry {
+		p.produced = []core.Message{p.produced[p.pendingAssistantIdx]}
+		p.pendingAssistantIdx = 0
+	} else {
+		p.produced = nil
+		p.pendingAssistantIdx = -1
+		p.pendingAssistantMsgID = 0
+		p.pendingAssistantTextPersisted = false
+	}
+	p.lastAppendedIdx = len(p.produced)
 	p.initialPersisted = p.persisted
 	p.initialAppendedIdx = len(p.initialMessages)
 	p.systemPromptInjected = false
-	p.pendingAssistantIdx = -1
-	p.pendingAssistantMsgID = 0
-	p.pendingAssistantTextPersisted = false
 	p.assistantSnapshotDirty = false
 	p.assistantSnapshotNeedsReconcile = false
 	if p.stateful {
-		p.rt.history = append([]core.Message(nil), compacted...)
+		p.rt.history = p.buildSnapshotLocked()
 		p.rt.historyPersisted = p.persisted
 		// Compaction replaced the transcript any lane branched from.
 		p.rt.invalidateSideQuestionSnapshot()

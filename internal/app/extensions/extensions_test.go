@@ -87,7 +87,7 @@ func TestUpdateWarnsWhenJavaScriptIsAdded(t *testing.T) {
 	if err := opts.Update(context.Background(), []string{"glow"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"+ main.js", "~ extension.yaml", "adds JavaScript", "allow JavaScript? [y/N]", "Updated glow", "Rescan files"} {
+	for _, want := range []string{"+ main.js", "~ extension.yaml", "adds JavaScript", "change agent files", "allow JavaScript? [y/N]", "Updated glow", "Rescan files"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}

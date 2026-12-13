@@ -32,6 +32,7 @@ term-llm exec --tools read_file,write_file,edit_file,shell,grep,glob,view_image 
 | `grep` | Search file contents using regex patterns (RE2 syntax). | `search` | true | Allowed when bound | — |
 | `glob` | Find files by glob pattern (supports ** for recursive matching). | `search` | true | Allowed when bound | — |
 | `view_image` | View and analyze an image file. | `read` | true | Allowed when bound | — |
+| `inspect_media` | Sampled inspection of an approved local audio/video file or attachment (MP4, WebM, MP3, WAV, Ogg, FLAC, M4A). | `read` | false | Direct only: `ordered_media_output` | — |
 | `show_media` | Register an existing image, video, audio, or text file so it can be placed in your response. | `image` | true | Allowed when bound | `show_image` |
 | `image_generate` | Generate an image from a text prompt. | `image` | true | Allowed when bound | — |
 | `ask_user` | Present questions to the user and gather their responses. | `interactive` | true | Direct only: `foreground_interaction` | — |
@@ -57,6 +58,8 @@ term-llm exec --tools read_file,write_file,edit_file,shell,grep,glob,view_image 
 | `search_skills` | Search for skills by keyword. | `skill` | false | Allowed when bound | — |
 | `live_new_session` | Start a brand-new, empty conversation and bind this live voice call to it. | `session_state` | false | Direct only: `session_ownership` | — |
 | `live_switch_session` | Bind the current live voice call to a different existing chat session. | `session_state` | false | Direct only: `session_ownership` | — |
+| `session_search` | Find user or assistant messages, not titles, summaries or tool output. | `read` | false | Allowed when bound | — |
+| `session_read` | Read one chat, oldest to newest within each page. | `read` | false | Allowed when bound | — |
 | `session_directory` | List or search this term-llm instance's chat sessions. | `read` | false | Direct only: `live_control_directory` | — |
 | `create_goal` | Create or replace the persistent objective for this session. | `session_state` | false | Direct only: `host_tracked_mutation` | — |
 | `update_goal` | Mark the persistent session goal complete or blocked after satisfying the required audit. | `session_state` | false | Direct only: `host_tracked_mutation` | — |
@@ -100,6 +103,22 @@ When a [classification provider](/guides/classify/) is usable, `grep` accepts an
 - **Fallback:** all added work shares a hard budget of `timeout_ms` (default 2000 ms). The clock starts when the ordinary `max_results` prefix is found, or when the search completes, whichever comes first. Extra searching, request construction, classification (including transport retries), and ranked rendering share the remaining budget. On any error, timeout, malformed response, or repeated failures (three in a row pause reranking for 60 seconds), `grep` returns the first ordinary prefix in normal order with a one-line `[intent rerank skipped (…); showing unranked results]` note. Intent fallback does not rerun multiline context enrichment. The note never includes provider error text.
 - **Worker limits:** at most four intent search pipelines may run process-wide, independently of the four-call classification limit. Admission never waits: saturation returns ordinary grep output with `[intent rerank skipped (busy); showing unranked results]`. A timed-out worker keeps its slot until it actually exits. Intent-only Go scans skip non-regular files; ordinary grep is unchanged.
 - **Disable:** set `tools.grep_rerank.enabled: false`.
+
+### Inspecting local media
+
+`inspect_media` requires read approval and FFmpeg/ffprobe with seekable `fd:` input.
+Only metadata and requested samples reach the model. No URLs or hosted uploads.
+
+```bash
+term-llm ask -p openai:gpt-6.3-astra --tools inspect_media -f clip.mp4 "When does the colour change?"
+```
+
+OpenAI Astra (direct or via the `openai` credential-proxy profile) adds
+native client `video_read` for attached MP4/WebM:
+up to 30 seconds, 48 cropped/resized JPEGs and aligned WAV (8 MiB/read).
+ChatGPT uses sampled inspection: `mode: metadata`, then `mode: read` with
+`start_ms`, exclusive `end_ms`, `fps` and optional `include_audio` (12 JPEGs,
+12 seconds, 2 MiB). Set `fps: 0` for audio alone.
 
 ### Presenting existing media
 
@@ -145,7 +164,7 @@ browser never receives a source filesystem path.
 Telegram has a separate **50 MiB** upload cap. MP3/M4A use native audio uploads;
 confirmed Ogg Opus uses voice uploads. Ogg Vorbis, WAV, FLAC, and audio WebM are
 sent as documents. Failed native audio/voice/video uploads retry as documents.
-There is no transcoding or automatic audio input to the model. Explicit
+`show_media` neither transcodes nor sends audio to the model. Explicit
 `show_image` configurations remain compatible and image-only.
 
 ### Indirect image understanding for text-only models

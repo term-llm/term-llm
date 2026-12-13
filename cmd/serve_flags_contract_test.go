@@ -10,11 +10,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// These are the 17 distinct Changed bits read by serve startup/runtime and
+// These are the 19 distinct Changed bits read by serve startup/runtime and
 // serve mcp approval arbitration. Keep the aliases separate: they share a value,
 // not a Changed bit. Fresh bindings avoid leaking global Cobra state between rows.
 var serveContractFlags = []string{
-	"projects", "no-projects", "response-timeout", "auth", "no-auth", "allow-no-auth",
+	"default-agent", "default_agent", "projects", "no-projects", "response-timeout", "auth", "no-auth", "allow-no-auth",
 	"base-path", "title", "disable-location-sharing", "max-turns", "tools", "system",
 	"extensions", "enable-widgets", "approval", "auto", "yolo",
 }
@@ -203,5 +203,26 @@ func TestServeFlagParseErrorsContract(t *testing.T) {
 				t.Fatalf("flag error = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestServeDefaultAgentAliases(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		want    string
+		changed bool
+	}{
+		{},
+		{args: []string{"--default-agent=developer", "--agent=pinned"}, want: "developer", changed: true},
+		{args: []string{"--default_agent=helper", "--agent=pinned"}, want: "helper", changed: true},
+		{args: []string{"--default_agent=helper", "--default-agent="}, changed: true},
+	} {
+		cmd, opts := bindServeContractArgs(t, tc.args...)
+		if invocation := captureServeInvocation(cmd, opts); invocation.Flags.DefaultAgent != tc.changed || opts.DefaultAgent != tc.want {
+			t.Fatalf("%v parsed as default %q changed %v", tc.args, opts.DefaultAgent, invocation.Flags.DefaultAgent)
+		}
+		if len(tc.args) == 2 && tc.want != "" && opts.Agent != "pinned" {
+			t.Fatalf("%v changed the --agent pin: %q", tc.args, opts.Agent)
+		}
 	}
 }

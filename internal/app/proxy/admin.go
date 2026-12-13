@@ -266,6 +266,8 @@ func (s *Service) adminAPI(w http.ResponseWriter, r *http.Request, path string, 
 		s.changeProvider(w, r, strings.TrimPrefix(path, "providers/"))
 	case path == "defaults" && r.Method == http.MethodPut:
 		s.updateDefaults(w, r)
+	case path == "strip-request-headers" && r.Method == http.MethodPut:
+		s.updateStripRequestHeaders(w, r)
 	case path == "config" && r.Method == "PUT":
 		var in struct {
 			Revision           int64                `json:"revision"`
@@ -285,6 +287,7 @@ func (s *Service) adminAPI(w http.ResponseWriter, r *http.Request, path string, 
 			if in.Money != nil {
 				money = *in.Money
 			}
+			// Leave StripRequestHeaders nil to preserve the active list in commitConfig.
 			s.commitConfig(w, Config{Routes: in.Routes, Providers: in.Providers, Defaults: in.Defaults, Secrets: in.Secrets, Money: money}, in.Revision, in.ProviderConfigYAML)
 		}
 	case path == "import" && r.Method == "POST":
@@ -404,7 +407,7 @@ func (s *Service) state(w http.ResponseWriter, sess session) {
 		return
 	}
 	providers, routes := s.snap.adminProviders(accounts)
-	jsonReply(w, 200, map[string]any{"has_requests": hasRequests, "has_native_usage": s.nativeUsage.HasSources(), "accounts": accounts, "money": money, "mode": mode, "auth": s.opts.Auth, "bearer": sess.bearer, "revision": s.snap.revision, "routes": routes, "providers": providers, "defaults": s.snap.config.Defaults, "secrets": secrets, "callers": callers, "admin_keys": adminKeys, "csrf": sess.csrf, "retention_days": s.opts.RetentionDays, "presets": routePresets})
+	jsonReply(w, 200, map[string]any{"has_requests": hasRequests, "has_native_usage": s.nativeUsage.HasSources(), "accounts": accounts, "money": money, "mode": mode, "auth": s.opts.Auth, "bearer": sess.bearer, "revision": s.snap.revision, "routes": routes, "providers": providers, "defaults": s.snap.config.Defaults, "strip_request_headers": s.snap.config.StripRequestHeaders, "secrets": secrets, "callers": callers, "admin_keys": adminKeys, "csrf": sess.csrf, "retention_days": s.opts.RetentionDays, "presets": routePresets})
 }
 func (s *Service) updateConfig(w http.ResponseWriter, c Config, revision int64) {
 	s.commitConfig(w, c, revision, nil)
@@ -414,7 +417,7 @@ func (s *Service) updateConfig(w http.ResponseWriter, c Config, revision int64) 
 func (s *Service) checkConfigEdit(w http.ResponseWriter, revision int64) bool {
 	switch {
 	case s.opts.ConfigFile != "":
-		fail(w, 409, "Routes are operator-managed; edit the mounted file and Reload")
+		fail(w, 409, "Configuration is operator-managed; edit the mounted file and Reload")
 	case revision != s.snap.revision:
 		fail(w, 409, "Configuration changed in another tab; refresh before saving")
 	default:
@@ -432,6 +435,10 @@ func (s *Service) commitConfig(w http.ResponseWriter, c Config, revision int64, 
 	defer s.mu.Unlock()
 	if !s.checkConfigEdit(w, revision) {
 		return
+	}
+	// Omission preserves the current policy; a present empty YAML list clears it.
+	if c.StripRequestHeaders == nil {
+		c.StripRequestHeaders = s.snap.config.StripRequestHeaders
 	}
 	pruneDeletedRoutes(&c, s.snap.config.Routes)
 	if err := mergeProviderConfigUpdates(c.Providers, providerUpdates); err != nil {

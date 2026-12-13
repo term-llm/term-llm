@@ -19,6 +19,7 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/live"
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/llm/mockprovider"
 )
 
@@ -624,9 +625,8 @@ func TestInlinePageToolRunner(t *testing.T) {
 	})
 }
 
-// Without declared page tools a delegated turn is exactly what it was: nothing
-// extra is offered, and a passthrough call it stops on is never sent to the
-// client.
+// The engine answers an undeclared tool locally and lets the model recover.
+// Neither turn may offer the invented tool or ask the device to run it.
 func TestLiveDelegationWithoutPageToolsNeverAsksTheClient(t *testing.T) {
 	for _, testCase := range []struct {
 		name  string
@@ -637,20 +637,23 @@ func TestLiveDelegationWithoutPageToolsNeverAsksTheClient(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			_, record, provider, delegator := newPageToolDelegation(t, "no-tools-"+strings.ReplaceAll(testCase.name, " ", "-"), testCase.tools...)
-			provider.AddTurn(mockprovider.MockTurn{Text: "Working on it.", ToolCalls: []core.ToolCall{pageToolCall("call_ping")}})
+			provider.AddTurn(mockprovider.MockTurn{Text: "Working on it.", ToolCalls: []core.ToolCall{pageToolCall("call_ping")}}).AddTextResponse("That tool is unavailable.")
 			done, speech := runPageToolDelegation(context.Background(), delegator, "ping my phone")
 			if err := waitForDelegationRun(t, done); err != nil {
 				t.Fatalf("Run = %v", err)
 			}
-			if !strings.Contains(speech.String(), "Working on it.") {
+			if !strings.Contains(speech.String(), "That tool is unavailable.") {
 				t.Fatalf("spoken answer = %q", speech.String())
 			}
 			if requested := requestedToolCalls(record); len(requested) != 0 {
 				t.Fatalf("published %d tool call requests", len(requested))
 			}
 			requests := provider.RecordedRequests()
-			if len(requests) != 1 || requestOffersTool(requests[0], "webmcp__ping") {
-				t.Fatalf("model turns = %d; offered undeclared tool = %v", len(requests), len(requests) > 0 && requestOffersTool(requests[0], "webmcp__ping"))
+			if len(requests) != 2 || requestOffersTool(requests[0], "webmcp__ping") || requestOffersTool(requests[1], "webmcp__ping") {
+				t.Fatalf("expected two turns without webmcp__ping, got %d turns", len(requests))
+			}
+			if result, ok := toolResultContent(requests[1], "call_ping"); !ok || !strings.Contains(result, "not registered") {
+				t.Fatalf("expected an unknown tool error, got %q", result)
 			}
 		})
 	}
@@ -924,5 +927,12 @@ func TestLivePageToolRoundsAreBounded(t *testing.T) {
 	}
 	if got := len(requestedToolCalls(record)); got != liveClientToolRoundLimit {
 		t.Fatalf("published rounds = %d, want %d", got, liveClientToolRoundLimit)
+	}
+}
+
+func TestStallGuardLiveDelegationExcludesTranscript(t *testing.T) {
+	m := core.ExpandedUserText("Check the build", live.DelegationPrompt("Check the build", "private voice context"))
+	if got, human := engine.StallGuardPrompt(m); !human || got != "Check the build" || !strings.Contains(core.MessageText(m), "private voice context") {
+		t.Fatalf("prompt = %q, human = %v; expected only delegation input for stall review", got, human)
 	}
 }

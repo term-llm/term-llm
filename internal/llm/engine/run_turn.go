@@ -70,10 +70,11 @@ type providerTurnFrame struct {
 }
 
 type providerTurnSyncTools struct {
-	ctx       context.Context
-	bridgeCtx context.Context
-	run       *providerTurnRunFrame
-	turn      *providerTurnFrame
+	stallGuard *stallGuardRunState
+	ctx        context.Context
+	bridgeCtx  context.Context
+	run        *providerTurnRunFrame
+	turn       *providerTurnFrame
 }
 
 func (s *providerTurnSyncTools) ensure() *syncToolSupervisor {
@@ -88,7 +89,9 @@ func (s *providerTurnSyncTools) absorb(outcomes []toolCallOutcome) {
 	for _, outcome := range outcomes {
 		s.turn.hasScriptObservation = s.turn.hasScriptObservation || outcome.scriptObservation
 		s.turn.syncToolCalls = append(s.turn.syncToolCalls, outcome.call)
-		s.turn.syncToolResults = append(s.turn.syncToolResults, outcome.message())
+		result := outcome.message()
+		s.stallGuard.observeToolResults(result)
+		s.turn.syncToolResults = append(s.turn.syncToolResults, result)
 		s.turn.finish = max(s.turn.finish, outcome.finish)
 	}
 }
@@ -288,6 +291,7 @@ type engineRunTurnContext struct {
 	providerInFlight         *bool
 	doneEvent                *core.Event
 	replayFollowup           bool
+	stallGuard               *stallGuardRunState
 	sendDone                 func() error
 }
 
@@ -346,7 +350,7 @@ func (e *Engine) runProviderTurn(state *engineRunTurnContext, attempt int) (retu
 	defer closeStream()
 	// Collect tool calls and model output for this provider attempt.
 	turn := &providerTurnFrame{}
-	syncTools := &providerTurnSyncTools{ctx: ctx, bridgeCtx: syncBridgeCtx, run: run, turn: turn}
+	syncTools := &providerTurnSyncTools{stallGuard: state.stallGuard, ctx: ctx, bridgeCtx: syncBridgeCtx, run: run, turn: turn}
 	capabilities := e.provider.Capabilities()
 	inlineToolLoop := capabilities.InlineToolLoop
 	preserveInlineToolOrder := inlineToolLoop && capabilities.OrderedInlineToolEvents
@@ -433,7 +437,7 @@ func (e *Engine) runProviderTurn(state *engineRunTurnContext, attempt int) (retu
 		reasoningItemID: &turn.reasoningItemID, reasoningEncryptedContent: &turn.reasoningEncryptedContent, reasoningKind: &turn.reasoningKind,
 		providerReplayParts: &turn.providerReplayParts, compaction: compaction, turnCallback: turnCallback, turnMetrics: &turn.turnMetrics,
 		runID: runID, modelSwitchOrdinal: &run.modelSwitchOrdinal, responseCallback: responseCallback,
-		finish: &turn.finish, recoveryCompleted: &turn.recoveryCompleted, sendDone: sendDone,
+		finish: &turn.finish, recoveryCompleted: &turn.recoveryCompleted, sendDone: sendDone, stallGuard: state.stallGuard,
 	}
 	defer syncTools.journalOnTerminalFailure(e, closeStream, &recovery, &returnErr)
 	retryState := engineUncommittedRetry{
@@ -518,7 +522,7 @@ func (e *Engine) runProviderTurn(state *engineRunTurnContext, attempt int) (retu
 		}
 		if event.Type == core.EventProviderReplay {
 			if event.ProviderReplay != nil && len(event.ProviderReplay.Raw) > 0 {
-				replay := &core.ProviderReplayItem{Raw: append(json.RawMessage(nil), event.ProviderReplay.Raw...)}
+				replay := core.CloneProviderReplayItem(event.ProviderReplay)
 				turn.providerReplayParts = append(turn.providerReplayParts, core.Part{Type: core.PartProviderReplay, ProviderReplay: replay})
 			}
 			continue
@@ -663,6 +667,7 @@ func (e *Engine) runProviderTurn(state *engineRunTurnContext, attempt int) (retu
 		originalToolChoice: originalToolChoice, originalTools: originalTools, turnCallback: turnCallback,
 		responseCallback: responseCallback, compaction: compaction, sendDone: sendDone, task: task,
 		hasFinalAnswer: state.doneEvent.HasFinalAnswer, replayFollowup: state.replayFollowup,
+		terminationReason: state.doneEvent.TerminationReason, stallGuard: state.stallGuard,
 		checkpointErr: state.checkpointErr, baseMessageCount: baseMessageCount, toolCalls: turn.toolCalls,
 		syncToolCalls: turn.syncToolCalls, syncToolResults: turn.syncToolResults, textBuilder: &turn.textBuilder,
 		reasoningBuilder: &turn.reasoningBuilder, reasoningSummaryParts: turn.reasoningSummaryParts,

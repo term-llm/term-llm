@@ -6,11 +6,21 @@ export type ActivityJobRun = { "job_id": string; "run_id": string; "title": stri
 
 export type AgentCatalogEntry = { "name": string; "description"?: string; "source": string; "provider"?: string; "model"?: string; };
 
-export type AgentCatalogResponse = { "agents": (AgentCatalogEntry)[] | null; };
+export type AgentCatalogResponse = { "agents": (AgentCatalogEntry)[] | null; "selectable"?: (string)[] | null; "approval_actions"?: Record<string, boolean>; };
 
 export type ChildRunProjection = SessionActivityMetrics & { "active"?: SessionActivityActiveTime; "model"?: string; "session_id": string; "parent_session_id": string; "parent_spawn_item_id"?: number; "parent_spawn_call_id"?: string; "title": string; "kind"?: string; "agent"?: string; "task_summary"?: string; "state": SessionSessionStatus; "attention": boolean; "response_id"?: string; "run_epoch"?: number; "live"?: boolean; "steerable"?: boolean; "child_run_id"?: string; "pending_asks"?: number; "revision": number; "started_at"?: number; "ended_at"?: number; "approximate_times"?: boolean; "cost_usd"?: number; "cost_partial"?: boolean; };
 
 export type CreateWebSessionRequest = { "provider"?: string; "model"?: string; "reasoning_effort"?: string; "reasoning_mode"?: string; "agent"?: string; "project_id"?: string; "worktree_dir"?: string; "no_project"?: boolean; "use_default_workspace"?: boolean; };
+
+export type ExtensionJob = { "id": string; "name": string; "enabled": boolean; "runner_type": JobsRunnerType; "agent"?: string; "trigger_type": JobsTriggerType; "cron_expression"?: string; "run_at"?: string; "timezone"?: string; "next_run_at"?: string; "last_run"?: ExtensionJobRunSummary; };
+
+export type ExtensionJobRun = ExtensionJobRunSummary & { "response"?: string; "stdout"?: string; "stderr"?: string; "error"?: string; "output_truncated": boolean; "output_unavailable": boolean; "session_id"?: string; };
+
+export type ExtensionJobRunSummary = { "id": string; "job_id": string; "attempt": number; "trigger": string; "scheduled_for": string; "status": JobsRunStatus; "started_at"?: string; "finished_at"?: string; "exit_code"?: number; "exit_reason"?: string; "truncated": boolean; "turn_count"?: number; "input_tokens"?: number; "output_tokens"?: number; "created_at": string; "updated_at": string; };
+
+export type ExtensionJobRunsPage = { "items": (ExtensionJobRunSummary)[] | null; "total": number; };
+
+export type ExtensionJobsPage = { "items": (ExtensionJob)[] | null; "total": number; };
 
 export type HubNodeDiagnostic = { "severity": string; "code": string; "message": string; };
 
@@ -36,7 +46,7 @@ export type LinkedDevicesStatus = { "state": LinkedDevicesState; "reason"?: stri
 
 export type ServeContextUsage = { "used_tokens": number; "input_limit"?: number; "cached_input_tokens"?: number; "estimated": boolean; "auto_compact_at"?: number; };
 
-export type ServeEvent = { "v": number; "sequence": number; "instance_id": string; "type": string; "occurred_at": number; "session_id"?: string; "response_id"?: string; "project_id"?: string; "parent_session_id"?: string; "transcript_rev"?: number; "run_epoch"?: number; "operation_id"?: string; "reason"?: string; };
+export type ServeEvent = { "v": number; "sequence": number; "instance_id": string; "type": string; "occurred_at": number; "session_id"?: string; "response_id"?: string; "project_id"?: string; "extension_id"?: string; "extension_revision"?: string; "extension_scope"?: string; "parent_session_id"?: string; "transcript_rev"?: number; "run_epoch"?: number; "operation_id"?: string; "reason"?: string; };
 
 export type ServeMentionModelItem = { "label": string; "description": string; "badge": string; "insert_text": string; "continues": boolean; };
 
@@ -92,11 +102,17 @@ export type WebPlanSummary = { "version": number; "step_count": number; "complet
 
 export type WebSelectedSessionEntry = WebSessionEntry & { "metrics"?: WebSessionMetrics; "file_change_summary": WebFileChangeSummary; "plan_summary": WebPlanSummary | null; "context_usage": ServeContextUsage | null; };
 
-export type WebSessionEntry = AuthorshipSessionFields & { "id": string; "number"?: number; "name"?: string; "short_title": string; "long_title": string; "mode"?: SessionSessionMode; "origin"?: SessionSessionOrigin; "provider"?: string; "model"?: string; "agent"?: string; "project_id"?: string; "project_name"?: string; "cwd"?: string; "worktree_dir"?: string; "archived": boolean; "pinned": boolean; "pin_order"?: number; "created_at": number; "last_message_at": number; "message_count": number; "attention_store_instance_id"?: string; "attention_seq"?: number; "attention_response_id"?: string; "attention_final_rev"?: number; "seen_through_seq"?: number; "seen_rev": number; "seen_source"?: string; "attention_unseen"?: boolean; "attention_outcome"?: SessionResponseRunState; "attention_terminal_at"?: number; "branch_parent_session_id"?: string; "branch_parent_number"?: number; "parent_session_id"?: string; "delegated"?: boolean; };
+export type WebSessionEntry = AuthorshipSessionFields & { "id": string; "number"?: number; "name"?: string; "short_title": string; "title_generated"?: boolean; "long_title": string; "mode"?: SessionSessionMode; "origin"?: SessionSessionOrigin; "provider"?: string; "model"?: string; "agent"?: string; "project_id"?: string; "project_name"?: string; "cwd"?: string; "worktree_dir"?: string; "archived": boolean; "pinned": boolean; "pin_order"?: number; "created_at": number; "last_message_at": number; "message_count": number; "attention_store_instance_id"?: string; "attention_seq"?: number; "attention_response_id"?: string; "attention_final_rev"?: number; "seen_through_seq"?: number; "seen_rev": number; "seen_source"?: string; "attention_unseen"?: boolean; "attention_outcome"?: SessionResponseRunState; "attention_terminal_at"?: number; "branch_parent_session_id"?: string; "branch_parent_number"?: number; "parent_session_id"?: string; "delegated"?: boolean; };
 
 export type WebSessionMetrics = SessionActivityMetrics;
 
 export type AuthorshipSessionFields = { "created_by"?: SessionAuthor; "participants"?: (SessionAuthor)[]; "participant_count"?: number; };
+
+export type JobsRunStatus = string;
+
+export type JobsRunnerType = string;
+
+export type JobsTriggerType = string;
 
 export type WirePathNotesCancellation = { "cancelled": boolean; "note_saved": boolean; "status"?: WirePathNotesStatus; };
 

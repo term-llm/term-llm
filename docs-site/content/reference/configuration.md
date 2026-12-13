@@ -108,6 +108,7 @@ The index below follows the canonical config schema. A dash means no default or 
 | `chat.terminal_title_format` | string | `""` | — |
 | `chat.terminal_progress` | boolean | `false` | — |
 | `commit.message_agent` | string | `commit-message` | — |
+| `commit.recovery_tests` | list of map | `[]` | Trusted checkout roots and fixed test commands for AI-assisted push recovery |
 | `lifecycle.enabled` | boolean | `true` | — |
 | `lifecycle.adapters` | list of string | `["auto"]` | — |
 | `lifecycle.osc` | string | `off` | — |
@@ -354,6 +355,11 @@ The index below follows the canonical config schema. A dash means no default or 
 | `tools.grep_rerank.threshold` | number | `0.5` | — |
 | `tools.grep_rerank.timeout_ms` | integer | `2000` | — |
 | `tools.grep_rerank.max_candidates` | integer | `150` | — |
+| `stall_guard.provider` | string | — | — |
+| `stall_guard.shadow` | boolean | `false` | — |
+| `stall_guard.timeout_ms` | integer | `2000` | — |
+| `stall_guard.threshold` | number | `0.2` | — |
+| `stall_guard.max_nudges` | integer | `1` | — |
 | `tool_discovery.mode` | string | `auto` | — |
 | `tool_discovery.strategy` | string | `auto` | — |
 | `tool_discovery.threshold` | integer | `24` | — |
@@ -404,6 +410,7 @@ The index below follows the canonical config schema. A dash means no default or 
 | `serve.web_push.subject` | string | — | — |
 | `serve.mcp.approval_mode` | string | — | — |
 | `serve.projects.enabled` | boolean | `true` | — |
+| `web.default_agent` | string | `""` | Agent a new Web UI conversation starts with outside projects. Empty starts a conversation without an agent. |
 | `web.project_default_agent` | string | `developer` | Agent a new Web UI conversation starts with when a project is selected. Must name an available agent while projects are enabled. |
 | `web.agent_picker.common` | list of string | `["developer","sysadmin","extension-builder","widget-builder"]` | Ordered agents shown above the alphabetical agent list in the Web UI new-chat picker; an explicit list replaces the stock set and [] removes the split. |
 | `file_tracking.enabled` | boolean | `true` | — |
@@ -450,7 +457,7 @@ classify:
 - **Images:** every provider accepts `classify --image`. For `typesafe`-type providers, `images` selects the wire format: `assets` (default) for TypeSafe's experimental assets map, with the `TypeSafe-Danger-Zone-Images` header added to image requests only, or `inline` for an `images` array of data URLs on compatible self-hosted servers. Other values, and `images` on other types, are rejected.
 - **Overrides:** `--provider/-p` replaces `classify.default_provider`; `--model`, `--base-url`, and `--timeout` override one run.
 
-Other commands call a classification provider only when `guardian.backend: classify` or `live.control_plane: classify` is set, or when the `grep` tool is called with its `intent` parameter and [intent reranking](/reference/built-in-tools/#intent-based-grep-reranking) is available. State and questions are sent to the configured endpoint; see the [privacy guidance](/guides/classify/#privacy).
+Other commands call a classification provider only when `guardian.backend: classify` or `live.control_plane: classify` is set, or when the `grep` tool is called with its `intent` parameter and [intent reranking](/reference/built-in-tools/#intent-based-grep-reranking) is available, or the [stall guard](#stall-guard) classifies an ambiguous stop. State and questions are sent to the configured endpoint; see the [privacy guidance](/guides/classify/#privacy).
 
 Grep intent reranking is controlled by `tools.grep_rerank` and is on by default, but it only takes effect when the selected classify provider has usable credentials:
 
@@ -465,6 +472,40 @@ tools:
 ```
 
 An unknown `provider` name does not fail config loading; it leaves reranking unavailable. Out-of-range numeric values are rejected.
+
+### Stall guard
+
+The stall guard is off by default. Opt in for a provider or individual model to recover turns that stop without an answer or promise another action after doing tool work. It never nudges a first reply without tool work, an explicitly final empty answer, or a response that ends by asking the user a question. A notice asks the model to continue only if it already intended to; it conveys no user approval or new permission. The guard needs room for another tool call and its follow-up, and it will not nudge twice without tool work in between.
+
+```yaml
+stall_guard:           # shared settings; this block does not enable anything
+  provider: ""         # classify provider; empty uses classify.default_provider
+  shadow: false        # true logs what would happen without nudging
+  timeout_ms: 2000     # classifier deadline (1–10000 ms)
+  threshold: 0.2       # nudge if the probability the turn is complete is at or below this (0–1)
+  max_nudges: 1        # per run (1–3)
+
+providers:
+  opencode-go:
+    stall_guard:
+      enabled: true    # models inherit this unless they opt out
+    models:
+      - id: kimi-k3.1-pro
+        stall_guard:
+          threshold: 0.35
+          max_nudges: 2
+      - id: glm-5.3
+        stall_guard:
+          enabled: false
+```
+
+Each setting resolves independently: model override, then provider override, then the shared default. Reasoning-effort variants (for example `gpt-5.2-high`) inherit the base model's entry unless an entry names the variant itself. The policy and limit come from the model that produced the stop, while the nudge count is shared across the run. Enabling the guard for a provider that runs its own tool loop, such as `claude-bin`, `grok-bin`, or `agy-bin`, has no effect yet.
+
+To observe decisions first, set `shadow: true` in the shared, provider or model block and enable the guard for the models to observe. Shadow mode still makes the same classifier requests, with the same privacy, latency and cost implications. It records `would_nudge` in the diagnostic log at info level, but never inserts a notice, spends nudge budget or advances the run. See [calibration](/guides/classify/#calibrating-the-stall-guard) for offline threshold comparisons.
+
+Independently of the guard, the engine returns an error result for an invented tool name and gives the model another turn within its normal turn limit. Declared client tools are still handed back to the client.
+
+If the classify provider is unknown or has no usable credentials, the guard can still nudge non-final turns with no visible text, but accepts ambiguous nonempty stops. Classifier errors and timeouts also accept the stop. The classify endpoint receives **excerpts of the user request and the assistant's stopping turn**, plus limited tool and plan metadata. Only enable this if sending that data to the endpoint is authorized. See [classification privacy](/guides/classify/#privacy).
 
 ## Provider model restrictions
 
@@ -816,6 +857,17 @@ This is a built-in safety limit rather than a config option today. It preserves 
 ## Native commit agent
 
 `commit.message_agent` defaults to `commit-message`. The value must be a safe exact agent registry lookup name. Normal precedence applies, so a user-global or explicitly configured search-path `commit-message` shadows the builtin; project agents are not auto-discovered. Setting another name selects that agent explicitly. Resolution errors are shown in `/commit` and leave manual message entry available—there is no silent builtin fallback. The workflow keeps the agent's style/model preferences but overlays read-only, host-owned scope and staged-message tools and always suppresses `on_complete`.
+
+For Web push recovery, `commit.recovery_tests` optionally associates a **trusted checkout** with a fixed test command. `root` must be the exact absolute, canonical path of the session checkout (not a parent directory). `command` is an argument list, not a shell string. For example:
+
+```yaml
+commit:
+  recovery_tests:
+    - root: /home/alex/src/my-app
+      command: [go, test, ./...]
+```
+
+The host checks the proposed replacements for conflict markers, then runs the configured command in a temporary checkout with a three-minute timeout. Tests are off by default. A temporary checkout isolates Git state, **not** program execution: enable this only for repositories where you trust incoming code and are willing to run tests on a proposed fix before approval. Untracked dependencies from your normal checkout are not copied. A nonzero exit, timeout, or change to tracked files prevents approval. The agent cannot choose the command or claim a successful test result.
 
 ## Chat terminal titles
 

@@ -22,14 +22,33 @@ const (
 // contain completed history; Pending contains only calls not yet dispatched.
 // Tool results in Messages are never fed back through the tool executor.
 type Continuation struct {
-	PendingMetrics   TurnMetrics
-	BaseMessageCount int
-	DiscardPartial   bool
-	Request          Request
-	Turn             int
-	Pending          []ToolCall
-	ProviderState    []byte
-	Interrupted      bool
+	// Private restart state only. Never deserialize execution grants from a tool call.
+	VideoReader         string                `json:",omitempty"`
+	PendingVideoUploads map[string]string     `json:",omitempty"`
+	PendingRecallTools  []string              `json:",omitempty"` // Names actually offered before suspension; not a scope grant.
+	StallGuard          *StallGuardCheckpoint `json:",omitempty"`
+	PendingMetrics      TurnMetrics
+	BaseMessageCount    int
+	DiscardPartial      bool
+	Request             Request
+	Turn                int
+	Pending             []ToolCall
+	ProviderState       []byte
+	Interrupted         bool
+}
+
+// StallGuardCheckpoint retains run evidence when compaction has removed the
+// original prompt, outcomes or notices from the active continuation history.
+type StallGuardCheckpoint struct {
+	// Older checkpoints stored the entire expanded message as UserRequest.
+	// Do not restore that field as classifier evidence on upgrade.
+	UserRequest         string `json:"PromptExcerpt"`
+	ToolsSinceUser      int
+	ToolsThisRun        int
+	LastToolName        string
+	LastToolError       bool
+	NudgesUsed          int
+	NudgedSinceLastTool bool
 }
 
 // CommittedText is the completed assistant prefix of this invocation, excluding

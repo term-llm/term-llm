@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/preact';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { StoreContext } from '../app/context';
 import { AppStore } from '../stores/app-store';
 import { testConfig, testSession } from '../stores/store-test-fixtures';
@@ -176,6 +176,61 @@ describe('new-chat agent picker', () => {
     expect(store.selectedAgent.value).toBe('developer');
     expect(localStorage.getItem(store.keys.selectedAgent)).toBe('developer');
     expect(store.agentAutomatic.value).toBe(false);
+  });
+
+  it('refreshes the open picker and draft approval metadata on another tab’s save event', async () => {
+    const store = draftStore({ defaultAgent: 'reviewer' });
+    const afterSave = [...config.agentNames, 'ada'];
+    store.endpoints.agents = vi
+      .fn()
+      .mockResolvedValueOnce({
+        agents: [],
+        selectable: config.agentNames,
+        approval_actions: config.agentApprovalActions,
+      })
+      .mockResolvedValue({
+        agents: [],
+        selectable: afterSave,
+        approval_actions: { reviewer: false },
+      });
+    const encoder = new TextEncoder();
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    store.endpoints.serverEventStream = vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              events = controller;
+              events.enqueue(
+                encoder.encode(
+                  'event: ready\ndata: {"v":1,"instance_id":"test","latest_sequence":0,"heartbeat_ms":10000,"replay_limit":2048}\n\n',
+                ),
+              );
+            },
+          }),
+        ),
+    );
+    store.startupDone.value = true;
+    await store.serverEventCoordinator.prepare();
+    render(
+      <StoreContext.Provider value={store}>
+        <Transcript />
+      </StoreContext.Provider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Choose agent for new chat' }));
+    expect(screen.queryByRole('option', { name: 'ada' })).toBeNull();
+    expect(store.draftApprovalActions.value).toBe(true);
+    events.enqueue(
+      encoder.encode(
+        'data: {"v":1,"sequence":1,"instance_id":"test","type":"agents.changed","occurred_at":1}\n\n',
+      ),
+    );
+    expect(await screen.findByRole('option', { name: 'ada' })).toBeVisible();
+    expect(store.draftApprovalActions.value).toBe(false);
+    expect(store.agentAutomatic.value).toBe(true);
+    await userEvent.click(screen.getByRole('option', { name: 'Chat' }));
+    expect(store.effectiveAgent.value).toBe('');
+    expect(store.agentChat.value).toBe(true);
   });
 
   it('shows a pinned server agent without offering a picker', () => {

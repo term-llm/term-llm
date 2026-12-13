@@ -1,3 +1,4 @@
+import { codeModeDisplayTool, isCodeModeTool } from './code-mode';
 import { publishedMediaKind } from './published-media';
 import { authorFrom } from './authors';
 import { responseContentParts, responseSubagentProgress } from './response';
@@ -5,7 +6,6 @@ import { parseSeenRev } from './attention-seen';
 import type {
   ApprovalMode,
   Attachment,
-  ContentPart,
   ContextUsage,
   DiffComment,
   GuardianReview,
@@ -87,6 +87,44 @@ const mediaArtifacts = (value: unknown, rebase: (value: string) => string): Medi
     })
     .filter((item): item is MediaArtifact => item !== null);
 };
+
+function hasOrderedImage(tool: ToolCall): boolean {
+  return Boolean(tool.contentParts?.some((part) => part.type === 'image' && part.url));
+}
+
+/** Keep ordered inspection output together inside the toggle, but leave generated artwork inline. */
+export function toolResultPresentation(tool: ToolCall) {
+  const codeMode = isCodeModeTool(tool.name);
+  const failed = tool.status === 'error' || tool.resultStatus === 'error';
+  const generatesImage = tool.name === 'image_generate' || tool.name === 'generate_image';
+  const outputInDetails =
+    codeMode ||
+    tool.name === 'view_image' ||
+    tool.name === 'show_image' ||
+    (!generatesImage && hasOrderedImage(tool));
+  const displayTool = codeModeDisplayTool(tool);
+  const textResult =
+    !displayTool.contentParts?.length &&
+    !failed &&
+    (tool.name !== 'ask_user' || !tool.askUserAnswer)
+      ? displayTool.result
+      : undefined;
+  const hasDetailsResult =
+    outputInDetails &&
+    Boolean(displayTool.contentParts?.length || displayTool.images?.length || textResult);
+  return { codeMode, failed, displayTool, outputInDetails, textResult, hasDetailsResult };
+}
+
+function mergeToolMedia(tool: ToolCall, images: string[], media: MediaArtifact[]) {
+  // Ordered images take precedence over their legacy aliases.
+  if (images.length && !hasOrderedImage(tool))
+    tool.images = [...new Set([...(tool.images || []), ...images])];
+  if (!media.length) return;
+  const byKey = new Map<string, MediaArtifact>();
+  for (const item of [...(tool.media || []), ...media])
+    byKey.set(item.reference ? `reference:${item.reference}` : `${item.type}\n${item.url}`, item);
+  tool.media = [...byKey.values()];
+}
 
 export interface ServerPart {
   path_note?: Message['provenance'];
@@ -734,29 +772,10 @@ export function convertServerMessages(
             ? 'success'
             : tool.resultStatus;
         tool.guardianReviews = guardianReviews(part.guardian_reviews) || tool.guardianReviews;
-        // Use legacy images only when no content_parts with images are present (avoids duplication).
-        const toolImages: string[] =
-          tool.contentParts && tool.contentParts.some((p: ContentPart) => p.type === 'image')
-            ? []
-            : Array.isArray(part.images)
-              ? part.images.map((url) => rebase(text(url))).filter(Boolean)
-              : [];
-        if (toolImages.length) tool.images = [...new Set([...(tool.images || []), ...toolImages])];
-        const media = mediaArtifacts(part.media, rebase);
-        if (media.length) {
-          const byKey = new Map(
-            (tool.media || []).map((item) => [
-              item.reference ? `reference:${item.reference}` : `${item.type}\n${item.url}`,
-              item,
-            ]),
-          );
-          for (const item of media)
-            byKey.set(
-              item.reference ? `reference:${item.reference}` : `${item.type}\n${item.url}`,
-              item,
-            );
-          tool.media = [...byKey.values()];
-        }
+        const images = Array.isArray(part.images)
+          ? part.images.map((url) => rebase(text(url))).filter(Boolean)
+          : [];
+        mergeToolMedia(tool, images, mediaArtifacts(part.media, rebase));
         continue;
       }
       if (part.type === 'tool_result') {
@@ -829,22 +848,7 @@ export function convertServerMessages(
           }
         tool.guardianReviews = reviews || tool.guardianReviews;
         if (askAnswer && tool.name === 'ask_user') tool.askUserAnswer = askAnswer;
-        if (images.length && !tool.contentParts?.some((p) => p.type === 'image'))
-          tool.images = [...new Set([...(tool.images || []), ...images])];
-        if (media.length) {
-          const byKey = new Map(
-            (tool.media || []).map((item) => [
-              item.reference ? `reference:${item.reference}` : `${item.type}\n${item.url}`,
-              item,
-            ]),
-          );
-          for (const item of media)
-            byKey.set(
-              item.reference ? `reference:${item.reference}` : `${item.type}\n${item.url}`,
-              item,
-            );
-          tool.media = [...byKey.values()];
-        }
+        mergeToolMedia(tool, images, media);
         const agentSessionIds = Array.isArray(part.agent_session_ids)
           ? part.agent_session_ids.filter((id): id is string => typeof id === 'string' && !!id)
           : [];
@@ -951,7 +955,11 @@ export function sanitizeSession(
           source.summary,
       ) || 'New chat',
     longTitle: text(source.long_title || source.longTitle || source.generated_long_title),
-    generatedShortTitle: text(source.generated_short_title || source.generatedShortTitle),
+    generatedShortTitle: text(
+      source.title_generated
+        ? source.short_title
+        : source.generated_short_title || source.generatedShortTitle,
+    ),
     generatedLongTitle: text(source.generated_long_title || source.generatedLongTitle),
     mode: text(source.mode) || 'chat',
     origin: text(source.origin) || 'web',

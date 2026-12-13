@@ -6,7 +6,6 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/term-llm/term-llm/internal/llm/core"
-	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/mcp"
 )
 
@@ -110,15 +109,20 @@ func (m *Model) handleStreamingSend() (tea.Model, tea.Cmd) {
 		m.setTextareaValue(strings.TrimSuffix(raw, "\\") + "\n")
 		return m, nil
 	}
-	if action, ok := engine.ClassifyInterruptImmediate(raw); ok && action == engine.InterruptCancel {
-		m.applyInterruptActionWithParts(m.nextPendingSteeringID(), raw, m.imagePartList(), action)
-		return m, nil
+	if isChatStopCommand(raw) {
+		return m.executeChatStop(raw)
+	}
+	if m.chatTransitionBusy() || m.isStreamCancelRequested() {
+		return m.showFooterWarning("Wait for the interruption to settle before sending.")
 	}
 	if strings.HasPrefix(raw, "/") {
 		if updated, cmd, handled := m.handleStreamingSkillCommand(raw); handled {
 			m.invalidateAltScreenStreamingViewportCache()
 			return updated, tea.Sequence(tea.ClearScreen, cmd)
 		}
+	}
+	if fields := strings.Fields(raw); len(fields) > 0 && strings.EqualFold(fields[0], "/persistent") {
+		return m.showFooterWarning("Persistent requires a new turn, not a steering message.")
 	}
 	if strings.HasPrefix(raw, "/") && isStreamingLocalSlashCommand(raw) {
 		m.setTextareaValue("")
@@ -151,7 +155,7 @@ func (m *Model) handleStreamingSend() (tea.Model, tea.Cmd) {
 	m.pasteChunks = nil
 
 	steeringID := m.nextPendingSteeringID()
-	m.applyInterruptActionWithParts(steeringID, content, parts, engine.InterruptSteer)
+	m.queueSteering(steeringID, core.UserPromptPart(raw, content), parts)
 	return m, nil
 }
 
@@ -270,6 +274,13 @@ func (m *Model) handleIdleSend() (tea.Model, tea.Cmd) {
 	rawInput := m.textarea.Value()
 	content := strings.TrimSpace(rawInput)
 
+	if isChatStopCommand(content) {
+		return m.executeChatStop(content)
+	}
+	if m.chatTransitionBusy() {
+		return m.showFooterWarning("Wait for the interruption to settle before sending.")
+	}
+
 	if m.directShellRun != nil {
 		return m.showFooterWarning("Wait for the shell command to finish or press Esc to cancel it.")
 	}
@@ -290,12 +301,13 @@ func (m *Model) handleIdleSend() (tea.Model, tea.Cmd) {
 	if strings.HasPrefix(content, "/") && m.isSlashCommandLike(content) {
 		return m.handleSlashCommand(content)
 	}
-	if m.branchContextInFlight() && (content != "" || len(m.images) > 0) {
+	hasInput := content != "" || len(m.images) > 0 || len(m.files) > 0
+	if m.branchContextInFlight() && hasInput {
 		return m.queueBranchMessage(content)
 	}
 	// sendMessage expands collapsed paste placeholders only after deriving
 	// delegation intent from the deliberately visible composer text.
-	if content != "" || len(m.images) > 0 {
+	if hasInput {
 		return m.sendMessage(content)
 	}
 	return m, nil

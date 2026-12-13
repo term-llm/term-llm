@@ -9,6 +9,8 @@ import (
 
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
+	"github.com/term-llm/term-llm/internal/session/compactiondb"
+	"github.com/term-llm/term-llm/internal/session/transcriptprefix"
 )
 
 // HasCompactionBoundary reports whether a session has an explicit persisted
@@ -130,6 +132,12 @@ func LoadScrollbackWithBoundary(ctx context.Context, store Store, sess *Session)
 // pre-compaction token counts. The full argument is the caller's scrollback
 // snapshot and may be nil for non-UI owners that only need persistence.
 func ApplyCompaction(ctx context.Context, store Store, sess *Session, full []Message, result *engine.CompactionResult) ([]Message, int, *Session, error) {
+	return applyCompaction(ctx, store, sess, full, result, true, func(ctx context.Context, target *Session, rows []Message, routing string) error {
+		return compactMessagesWithCacheRoutingID(ctx, store, target.ID, rows, routing)
+	})
+}
+
+func applyCompaction(ctx context.Context, store Store, sess *Session, full []Message, result *engine.CompactionResult, resetEstimate bool, write func(context.Context, *Session, []Message, string) error) ([]Message, int, *Session, error) {
 	activeStart := len(full)
 	if result == nil {
 		return full, activeStart, sess, nil
@@ -140,7 +148,7 @@ func ApplyCompaction(ctx context.Context, store Store, sess *Session, full []Mes
 	if sess != nil {
 		sessionID = sess.ID
 	}
-	for _, msg := range dropLeadingCompactionSystemMessages(result.NewMessages) {
+	for _, msg := range compactiondb.DropLeadingSystem(result.NewMessages) {
 		newSessionMsgs = append(newSessionMsgs, *NewMessage(sessionID, msg, -1))
 	}
 	markNewCompactionTailRows(newSessionMsgs)
@@ -152,7 +160,7 @@ func ApplyCompaction(ctx context.Context, store Store, sess *Session, full []Mes
 		refreshed = &copy
 	}
 	if store != nil && sess != nil {
-		if err := compactMessagesWithCacheRoutingID(ctx, store, sess.ID, newSessionMsgs, routingID); err != nil {
+		if err := write(ctx, refreshed, newSessionMsgs, routingID); err != nil {
 			return full, activeStart, sess, err
 		}
 		// Once CompactMessages succeeds, the persistence boundary has moved. Treat
@@ -160,7 +168,11 @@ func ApplyCompaction(ctx context.Context, store Store, sess *Session, full []Mes
 		// still update their active in-memory context and don't diverge from the DB.
 		bestEffortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_ = ResetContextEstimate(bestEffortCtx, store, refreshed)
+		if resetEstimate {
+			_ = ResetContextEstimate(bestEffortCtx, store, refreshed)
+		} else { // Already committed by the guarded writer.
+			refreshed.LastTotalTokens, refreshed.LastMessageCount, refreshed.LastContextWindow = 0, 0, 0
+		}
 		if got, err := store.Get(bestEffortCtx, sess.ID); err == nil && got != nil {
 			refreshed = got
 		}
@@ -171,20 +183,6 @@ func ApplyCompaction(ctx context.Context, store Store, sess *Session, full []Mes
 	}
 	updated := append(append([]Message(nil), full...), newSessionMsgs...)
 	return updated, activeStart, refreshed, nil
-}
-
-func dropLeadingCompactionSystemMessages(messages []core.Message) []core.Message {
-	start := 0
-	for start < len(messages) && messages[start].Role == core.RoleSystem {
-		start++
-	}
-	// A compaction result should always include a summary row after any system
-	// prompt. If it somehow does not, preserve the original result instead of
-	// creating an empty persisted boundary.
-	if start >= len(messages) {
-		return messages
-	}
-	return messages[start:]
 }
 
 func markNewCompactionTailRows(messages []Message) {
@@ -292,46 +290,11 @@ func compactionDuplicateTailRange(messages []Message, fingerprints []string, sum
 		if after := len(messages) - start; after < maxLen {
 			maxLen = after
 		}
-		if overlap := messageFingerprintSuffixPrefixOverlap(fingerprints[:summaryIdx], fingerprints[start:start+maxLen]); overlap > bestLen {
+		if overlap := transcriptprefix.SuffixPrefixOverlap(fingerprints[:summaryIdx], fingerprints[start:start+maxLen]); overlap > bestLen {
 			bestStart, bestLen = start, overlap
 		}
 	}
 	return bestStart, bestLen
-}
-
-type fingerprintToken struct {
-	value string
-	sep   bool
-}
-
-// messageFingerprintSuffixPrefixOverlap returns the longest prefix of right
-// that matches a suffix of left using a single prefix-function scan.
-func messageFingerprintSuffixPrefixOverlap(left, right []string) int {
-	if len(left) == 0 || len(right) == 0 {
-		return 0
-	}
-
-	combined := make([]fingerprintToken, 0, len(right)+1+len(left))
-	for _, fingerprint := range right {
-		combined = append(combined, fingerprintToken{value: fingerprint})
-	}
-	combined = append(combined, fingerprintToken{sep: true})
-	for _, fingerprint := range left {
-		combined = append(combined, fingerprintToken{value: fingerprint})
-	}
-
-	prefix := make([]int, len(combined))
-	for i := 1; i < len(combined); i++ {
-		j := prefix[i-1]
-		for j > 0 && combined[i] != combined[j] {
-			j = prefix[j-1]
-		}
-		if combined[i] == combined[j] {
-			j++
-		}
-		prefix[i] = j
-	}
-	return prefix[len(prefix)-1]
 }
 
 // syntheticCompactionAckText mirrors the acknowledgement the engine inserts

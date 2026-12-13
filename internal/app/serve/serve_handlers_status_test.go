@@ -390,7 +390,8 @@ func TestHandleSessionsStatusAlwaysIncludesSelectedActiveAndUnresolvedSessions(t
 // projection field.
 var sessionsStatusEntryKeys = map[string]bool{
 	"activity": true, "id": true, "number": true, "project_id": true, "project_name": true,
-	"short_title": true, "long_title": true, "pinned": true, "active_run": true,
+	"name": true, "short_title": true, "long_title": true, "title_generated": true,
+	"pinned": true, "active_run": true,
 	"active_response_id": true, "run_epoch": true, "started_rev": true, "started_at": true,
 	"client_message_id": true, "anchor_row_id": true, "transcript_rev": true, "message_count": true,
 	"last_message_at": true, "transcript_updated_at": true, "attention_store_instance_id": true,
@@ -479,7 +480,7 @@ func TestSessionsStatusRunningProjectionMatchesRunningSessionIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 		listed[id] = true
-		for _, required := range []string{"id", "short_title", "long_title", "transcript_rev", "message_count", "last_message_at", "transcript_updated_at", "interaction_required"} {
+		for _, required := range []string{"id", "short_title", "long_title", "title_generated", "transcript_rev", "message_count", "last_message_at", "transcript_updated_at", "interaction_required"} {
 			if _, ok := entry[required]; !ok {
 				t.Fatalf("session %s lost required field %q: %s", id, required, entry[required])
 			}
@@ -512,7 +513,38 @@ func TestSessionsStatusRunningProjectionMatchesRunningSessionIDs(t *testing.T) {
 	}
 }
 
+// A remote rename and a generated title must remain distinguishable even if
+// their visible text is identical. A preview counts as neither.
+func TestSessionsStatusTitleProvenance(t *testing.T) {
+	const id = "status-title"
+	ctx := context.Background()
+	store := newServeAutoTitleTestStore(t, id)
+	check := func(name string, generated bool) {
+		t.Helper()
+		got := readStatusEntryForSession(t, store, id)
+		if got.Name != name || got.TitleGenerated != generated {
+			t.Fatalf("name %q, generated %t; want %q, %t", got.Name, got.TitleGenerated, name, generated)
+		}
+	}
+	check("", false)
+	if err := store.UpdateGeneratedTitle(ctx, id, "Train times", "Find trains from the museum", time.Now(), 1); err != nil {
+		t.Fatal(err)
+	}
+	check("", true)
+	row, err := store.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Name = "Train times"
+	if err := store.Update(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	check("Train times", false)
+}
+
 type sessionsStatusTestEntry struct {
+	Name                string `json:"name"`
+	TitleGenerated      bool   `json:"title_generated"`
 	ID                  string `json:"id"`
 	Number              int64  `json:"number"`
 	Pinned              bool   `json:"pinned"`

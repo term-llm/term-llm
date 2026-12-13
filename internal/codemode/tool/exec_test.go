@@ -158,6 +158,41 @@ func TestWaitAndCancelRender(t *testing.T) {
 	}
 }
 
+func TestControlRecallOutputIsInternalMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		tool core.Tool
+		args json.RawMessage
+	}{
+		{NewExec(), json.RawMessage(`{"code":"text('session_read')"}`)},
+		{NewWait(), json.RawMessage(`{"cell_id":"cm_1"}`)},
+		{NewCancel(), json.RawMessage(`{"cell_id":"cm_1"}`)},
+	} {
+		t.Run(tc.tool.Spec().Name, func(t *testing.T) {
+			fake := &controlFake{execResult: core.CodeModeCallResult{CellID: "cm_1", Status: "completed", RecallOutput: true}}
+			// No nested audit is drained with this observation.
+			output, err := tc.tool.Execute(controlContext(fake), tc.args)
+			if err != nil || !output.RecallOutput || len(output.ChildCalls) != 0 {
+				t.Fatalf("marked observation = %+v, err = %v", output, err)
+			}
+			if _, ok := decodeEnvelope(t, output)["recall_output"]; ok {
+				t.Fatal("internal marker leaked into the model-facing envelope")
+			}
+			for _, value := range []any{fake.execResult, output} {
+				raw, err := json.Marshal(value)
+				if err != nil || strings.Contains(strings.ToLower(string(raw)), "recalloutput") || strings.Contains(string(raw), "recall_output") {
+					t.Fatalf("internal marker leaked into %T JSON: %s, err = %v", value, raw, err)
+				}
+			}
+			fake.execResult.RecallOutput = false
+			fake.execResult.Calls = []core.CodeModeCallOutcome{{Name: core.SessionReadToolName}}
+			output, err = tc.tool.Execute(controlContext(fake), tc.args)
+			if err != nil || output.RecallOutput {
+				t.Fatalf("unmarked observation = %+v, err = %v", output, err)
+			}
+		})
+	}
+}
+
 func TestControlMaxWait(t *testing.T) {
 	for _, tool := range []core.Tool{NewExec(), NewWait()} {
 		t.Run(tool.Spec().Name, func(t *testing.T) {

@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/testutil/mediafixture"
 )
 
 func TestReferenceRoundTripAndRestart(t *testing.T) {
@@ -81,7 +84,7 @@ func TestReferenceRejectsCorruptionAndForgedPaths(t *testing.T) {
 			}
 		}},
 		{"metadata too large", func(t *testing.T, _, _, metadata string) {
-			mustWriteReferenceTest(t, metadata, bytes.Repeat([]byte(" "), maxMetadataBytes+1))
+			mustWriteReferenceTest(t, metadata, bytes.Repeat([]byte(" "), 8<<10))
 		}},
 		{"metadata forged path", func(t *testing.T, _, _, metadata string) {
 			raw, _ := os.ReadFile(metadata)
@@ -259,4 +262,30 @@ func (r *publicationFailureReader) Read(b []byte) (int, error) {
 	}
 	mustWriteReferenceTest(r.t, metadata, []byte("metadata directory unavailable"))
 	return copy(b, []byte("complete original")), nil
+}
+
+func TestVideoReferenceAndInlineKeepOnlyLocalOriginal(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	raw := mediafixture.WebM(1, 2)
+	ref, err := StoreReference(t.Context(), "clip.webm", "video/webm", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := json.Marshal(ref.UploadID)
+	fromRef, err := ParseReferencePart(map[string]json.RawMessage{"upload_id": id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromInline, err := ParseUploadedFilePart("movie.webm", "video/webm", base64.StdEncoding.EncodeToString(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []*core.ToolFileData{fromRef.FileData, fromInline.FileData} {
+		if file == nil || !IsReferenceID(file.UploadID) || file.Base64 != "" || file.MediaType != "video/webm" {
+			t.Fatalf("invalid video attachment: %+v", file)
+		}
+	}
+	if fromRef.FileData.UploadID != ref.UploadID {
+		t.Fatal("saved another copy of a reference")
+	}
 }

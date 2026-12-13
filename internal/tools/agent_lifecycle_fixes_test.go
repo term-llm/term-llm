@@ -95,6 +95,9 @@ func TestInterruptAgentsForParentStopsOnlyThatParentsChildren(t *testing.T) {
 		other := core.ContextWithSessionID(context.Background(), "other-parent")
 		victim := lifecycleResult(t, lifecycleCall(t, spawn, stopped, `{"agent_name":"developer","prompt":"a","wait":0}`))
 		survivor := lifecycleResult(t, lifecycleCall(t, spawn, other, `{"agent_name":"developer","prompt":"b","wait":0}`))
+		// Entries own bubble-local channels. Never expose them to later runs.
+		defer processAgentEntries.Delete(victim.AgentID)
+		defer processAgentEntries.Delete(survivor.AgentID)
 		<-runner.entered
 		<-runner.entered
 

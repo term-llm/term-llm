@@ -174,7 +174,7 @@ func TestExtensionRoutesRequireAuth(t *testing.T) {
 	s := &serveServer{cfg: serveServerConfig{requireAuth: true, token: "secret"}, extensions: extensionFixture(t)}
 	mux := http.NewServeMux()
 	s.registerExtensionRoutes(mux)
-	for _, path := range []string{"/admin/extensions/status", "/admin/extensions/config", "/admin/extensions/activate", "/extensions/test/dracula/style.css"} {
+	for _, path := range []string{"/admin/extensions/db", "/admin/extensions/status", "/admin/extensions/config", "/admin/extensions/activate", "/extensions/test/dracula/style.css"} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 401 {

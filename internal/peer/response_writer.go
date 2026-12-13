@@ -24,6 +24,7 @@ type responseWriter struct {
 	status  int
 	started bool
 	ended   bool
+	release func()
 	buf     []byte
 	err     error
 	bytes   uint64
@@ -272,15 +273,18 @@ func (w *responseWriter) endLocked(errMsg string) {
 		// Cancelled by the requester or the channel: nothing more is sent.
 		return
 	}
-	if err := w.conn.send(w.ctx, &Frame{Type: TypeResponseEnd, ID: w.id, Error: errMsg}); err != nil && w.err == nil {
+	if err := w.conn.sendWithCommit(w.ctx, &Frame{Type: TypeResponseEnd, ID: w.id, Error: errMsg}, w.release); err != nil && w.err == nil {
 		w.err = err
 	}
 	w.queueDiagnosticLocked(w.trace.terminal(w.status, w.bytes, w.err, errMsg != "", nil))
 }
 
 // finish completes a response after the handler returns.
-func (w *responseWriter) finish(errMsg string) {
+func (w *responseWriter) finish(errMsg string, release func()) {
 	w.mu.Lock()
+	// Only hand off the slot once the handler has returned. Oversized headers
+	// can end a response from Write or Flush while the handler is still running.
+	w.release = release
 	if w.startLocked() == nil {
 		_ = w.flushLocked()
 	}
@@ -294,7 +298,7 @@ func (w *responseWriter) finish(errMsg string) {
 
 // abort ends a response after a handler panic: a 500 if nothing was sent
 // yet, otherwise a failed response_end so the truncation is visible.
-func (w *responseWriter) abort(errMsg string) {
+func (w *responseWriter) abort(errMsg string, release func()) {
 	w.mu.Lock()
 	if !w.started {
 		w.status = http.StatusInternalServerError
@@ -302,5 +306,5 @@ func (w *responseWriter) abort(errMsg string) {
 		w.buf = nil
 	}
 	w.mu.Unlock()
-	w.finish(errMsg)
+	w.finish(errMsg, release)
 }

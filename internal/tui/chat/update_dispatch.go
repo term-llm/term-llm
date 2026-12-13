@@ -274,6 +274,9 @@ func (m *Model) dispatchConversationUpdate(message tea.Msg, cmds *[]tea.Cmd, flu
 		return m, m.initialAutoSendCmd(), true
 
 	case autoSendMsg:
+		if !m.autoSendPending && m.currentChatStop() != nil {
+			return m, nil, true
+		}
 		m.autoSendPending = false
 		// Auto-send has no editable recovery loop. Fail fast and retain the queued
 		// input instead of silently dropping it and waiting forever for a stream.

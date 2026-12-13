@@ -59,7 +59,7 @@ func resolveChatGPTContext(provider string, info ModelInfo) ModelInfo {
 		// Bundled maxima from Codex models.json. For other models, retain the
 		// established budget but do not allow unverified upward overrides.
 		switch base {
-		case "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna":
+		case Astra63, "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna":
 			maximum = 872_000
 		case "gpt-5.4":
 			maximum = 1_000_000
@@ -68,7 +68,9 @@ func resolveChatGPTContext(provider string, info ModelInfo) ModelInfo {
 		}
 	}
 	target := info.InputLimit
-	if known {
+	if base == Astra63 {
+		target = firstNonZero(target, info.BackendContext, fallback.InputLimit)
+	} else if known {
 		target = fallback.InputLimit
 	}
 	if target <= 0 {

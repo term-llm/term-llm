@@ -306,7 +306,7 @@ func ClonePart(part Part) (Part, bool) {
 		if part.ProviderReplay == nil || len(part.ProviderReplay.Raw) == 0 {
 			return Part{}, false
 		}
-		cloned.ProviderReplay = &ProviderReplayItem{Raw: append(json.RawMessage(nil), part.ProviderReplay.Raw...)}
+		cloned.ProviderReplay = CloneProviderReplayItem(part.ProviderReplay)
 
 	case PartDiscoveryCall:
 		if part.DiscoveryCall == nil {
@@ -356,6 +356,10 @@ func CloneToolContentParts(parts []ToolContentPart) []ToolContentPart {
 		if part.ImageData != nil {
 			imageCopy := *part.ImageData
 			copyPart.ImageData = &imageCopy
+		}
+		if part.AudioData != nil {
+			audioCopy := *part.AudioData
+			copyPart.AudioData = &audioCopy
 		}
 		cloned = append(cloned, copyPart)
 	}

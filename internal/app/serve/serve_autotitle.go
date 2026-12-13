@@ -12,21 +12,9 @@ import (
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/modelpolicy"
-	"github.com/term-llm/term-llm/internal/restart"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/sessiontitle"
 )
-
-const (
-	serveAutoTitleTimeout     = 35 * time.Second
-	serveAutoTitleMaxAttempts = 2
-	serveAutoTitleConcurrency = 2
-)
-
-type serveAutoTitleAttempt struct {
-	basisSeq int
-	count    int
-}
 
 // scheduleAutoTitle starts a best-effort title request after a successful,
 // persisted serve run. It never delays or changes the response run itself.
@@ -36,53 +24,7 @@ func (s *serveServer) scheduleAutoTitle(sessionID, providerKey string) {
 		return
 	}
 
-	workCtx, release, err := restart.Default.Root(context.Background())
-	if err != nil {
-		return
-	}
-	defer release()
-	s.autoTitleMu.Lock()
-	if s.autoTitleStopping {
-		s.autoTitleMu.Unlock()
-		return
-	}
-	if _, running := s.autoTitleFlights[sessionID]; running {
-		s.autoTitleMu.Unlock()
-		return
-	}
-	if s.autoTitleAttempts[sessionID].count >= serveAutoTitleMaxAttempts {
-		s.autoTitleMu.Unlock()
-		return
-	}
-	if s.autoTitleFlights == nil {
-		s.autoTitleFlights = make(map[string]struct{})
-	}
-	if s.autoTitleAttempts == nil {
-		s.autoTitleAttempts = make(map[string]serveAutoTitleAttempt)
-	}
-	if s.autoTitleSlots == nil {
-		s.autoTitleSlots = make(chan struct{}, serveAutoTitleConcurrency)
-	}
-	if s.autoTitleCtx == nil {
-		s.autoTitleCtx, s.autoTitleCancel = context.WithCancel(context.Background())
-	}
-	baseCtx := s.autoTitleCtx
-	s.autoTitleFlights[sessionID] = struct{}{}
-	s.autoTitleWG.Add(1)
-	s.autoTitleMu.Unlock()
-
-	_ = restart.Default.Go(workCtx, func(workCtx context.Context) {
-		defer s.autoTitleWG.Done()
-		defer func() {
-			s.autoTitleMu.Lock()
-			delete(s.autoTitleFlights, sessionID)
-			s.autoTitleMu.Unlock()
-		}()
-
-		ctx, cancel := context.WithTimeout(workCtx, serveAutoTitleTimeout)
-		stopCancel := context.AfterFunc(baseCtx, cancel)
-		defer stopCancel()
-		defer cancel()
+	s.autoTitles.Schedule(sessionID, func(ctx context.Context) {
 		s.runAutoTitle(ctx, sessionID, providerKey)
 	})
 }
@@ -98,36 +40,13 @@ func (s *serveServer) runAutoTitle(ctx context.Context, sessionID, providerKey s
 	}
 	basisSeq := messages[len(messages)-1].Sequence
 
-	s.autoTitleMu.Lock()
-	attempt := s.autoTitleAttempts[sessionID]
-	if attempt.count >= serveAutoTitleMaxAttempts || (attempt.count > 0 && basisSeq <= attempt.basisSeq) {
-		s.autoTitleMu.Unlock()
+	release := s.autoTitles.Acquire(ctx, sessionID, basisSeq, "")
+	if release == nil {
 		return
 	}
-	attempt.count++
-	attempt.basisSeq = basisSeq
-	s.autoTitleAttempts[sessionID] = attempt
-	slots := s.autoTitleSlots
-	s.autoTitleMu.Unlock()
+	defer release()
 
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-ctx.Done():
-		return
-	}
-
-	policy, err := s.sessionModelPolicy(sess)
-	if err != nil {
-		log.Printf("[serve] auto-title policy unavailable for %s: %v", sessionID, err)
-		return
-	}
-	var provider core.Provider
-	if !policy.Restricted() {
-		provider, err = s.newAutoTitleProvider(providerKey)
-	} else {
-		provider, err = appruntime.AuxProviderForPolicy(s.cfgRef, policy, appruntime.ModelSelection{Provider: appruntime.ResolveSessionProviderKey(s.cfgRef, sess), Model: sess.Model}, providerKey, s.cfgRef.DefaultProvider)
-	}
+	provider, err := s.autoTitleProvider(sess, providerKey)
 	if err != nil || provider == nil {
 		return
 	}
@@ -159,6 +78,10 @@ func (s *serveServer) runAutoTitle(ctx context.Context, sessionID, providerKey s
 	if latest.TitleSource != session.TitleSourceUser && strings.TrimSpace(latest.Name) == "" {
 		latest.TitleSource = session.TitleSourceGenerated
 	}
+	s.publishGeneratedTitle(sessionID, latest)
+}
+
+func (s *serveServer) publishGeneratedTitle(sessionID string, latest *session.Session) {
 	if s.sessionMgr != nil {
 		if runtime, ok := s.sessionMgr.Get(sessionID); ok {
 			trySyncRuntimeSessionMetadata(runtime, latest)
@@ -172,6 +95,18 @@ func serveSessionNeedsAutoTitle(sess *session.Session) bool {
 		strings.TrimSpace(sess.Name) == "" &&
 		strings.TrimSpace(sess.GeneratedShortTitle) == "" &&
 		strings.TrimSpace(sess.GeneratedLongTitle) == ""
+}
+
+func (s *serveServer) autoTitleProvider(sess *session.Session, providerKey string) (core.Provider, error) {
+	policy, err := s.sessionModelPolicy(sess)
+	if err != nil {
+		log.Printf("[serve] auto-title policy unavailable for %s: %v", sess.ID, err)
+		return nil, err
+	}
+	if !policy.Restricted() {
+		return s.newAutoTitleProvider(providerKey)
+	}
+	return appruntime.AuxProviderForPolicy(s.cfgRef, policy, appruntime.ModelSelection{Provider: appruntime.ResolveSessionProviderKey(s.cfgRef, sess), Model: sess.Model}, providerKey, s.cfgRef.DefaultProvider)
 }
 
 func (s *serveServer) newAutoTitleProvider(providerKey string) (core.Provider, error) {
@@ -219,13 +154,7 @@ func (s *serveServer) stopAutoTitles() {
 	if s == nil {
 		return
 	}
-	s.autoTitleMu.Lock()
-	s.autoTitleStopping = true
-	if s.autoTitleCancel != nil {
-		s.autoTitleCancel()
-	}
-	s.autoTitleMu.Unlock()
-	s.autoTitleWG.Wait()
+	s.autoTitles.Stop()
 }
 
 func (s *serveServer) sessionModelPolicy(sess *session.Session) (modelpolicy.Policy, error) {

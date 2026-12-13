@@ -317,10 +317,8 @@ func appendStatsActivitySections(out *serveStatsResponse, meta *session.Session,
 		}
 	}
 	if rt != nil {
-		rt.sideQuestion.mu.Lock()
-		successful := len(rt.sideQuestion.history)
-		running := rt.sideQuestion.running
-		rt.sideQuestion.mu.Unlock()
+		successful := rt.sideQuestion.HistoryLen()
+		running := rt.sideQuestion.Running()
 		if successful > 0 || running {
 			out.Sections = append(out.Sections, serveStatsSection{"Private Side-Question History", []serveStatsRow{statsRow("Successful history", successful), statsRow("Running", running)}})
 		}

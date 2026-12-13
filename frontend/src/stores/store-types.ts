@@ -61,6 +61,17 @@ export interface RuntimeOption extends ModelOption {
   [key: string]: unknown;
 }
 
+export type SideAction = 'notify' | 'start';
+
+export interface SideReceipt {
+  generation?: number;
+  action: SideAction;
+  status: 'queued' | 'delivered' | 'removed' | 'failed' | 'started';
+  text: string;
+  session_id?: string;
+  steering_id?: string;
+}
+
 export interface SideQuestionState {
   sessionId: string;
   loading: boolean;
@@ -69,7 +80,7 @@ export interface SideQuestionState {
   question: string;
   response: string;
   error: string;
-  history: Array<{ question: string; response: string }>;
+  history: Array<{ question: string; response: string; receipt?: SideReceipt }>;
 }
 
 export interface DiffState {
@@ -102,11 +113,16 @@ export interface PendingSteering {
   id: string;
   sessionId: string;
   content: string;
-  state: 'sending' | 'pending' | 'committed' | 'failed';
+  state: 'sending' | 'pending' | 'committed' | 'failed' | 'unconfirmed' | 'removing';
 }
 
 export interface SendOptions {
+  /** A direct submission from the main composer, not a synthetic follow-up. */
+  fromComposer?: boolean;
   contentParts?: Record<string, unknown>[];
+  recoveredSteeringId?: string;
+  /** One explicit root message only; never stored in runtime preferences. */
+  persistent?: boolean;
   inputText?: string;
   displayContent?: string;
   preserveComposer?: boolean;

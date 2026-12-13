@@ -11,6 +11,7 @@ import (
 
 // FlagState captures every serve flag whose explicitness affects startup.
 type FlagState struct {
+	DefaultAgent           bool
 	Projects               bool
 	NoProjects             bool
 	ResponseTimeout        bool

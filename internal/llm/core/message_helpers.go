@@ -77,3 +77,35 @@ func InsertRequestContext(messages []Message, contextMessage Message, userTurn i
 	out = append(out, contextMessage)
 	return append(out, messages[insertAt:]...)
 }
+
+// StallGuardTextCap is the maximum length in runes of each classifier excerpt.
+const StallGuardTextCap = 1500
+
+// UserPromptPart keeps model-facing text intact while recording only the
+// bounded original request when a frontend expands it with additional context.
+func UserPromptPart(original, expanded string) Part {
+	part := Part{Type: PartText, Text: expanded}
+	if original != expanded {
+		part.PromptExcerpt = new(PromptExcerpt(original))
+	}
+	return part
+}
+
+// ExpandedUserText retains the visible prompt independently of the text
+// augmented for the model, including on session reload.
+func ExpandedUserText(original, expanded string) Message {
+	return Message{Role: RoleUser, DisplayText: original, Parts: []Part{UserPromptPart(original, expanded)}}
+}
+
+// PromptExcerpt limits the request before persistence, without retaining a
+// reference to the rest of a potentially large prompt.
+func PromptExcerpt(text string) string {
+	left := StallGuardTextCap
+	for i := range text {
+		if left == 0 {
+			return strings.Clone(text[:i])
+		}
+		left--
+	}
+	return text
+}

@@ -229,6 +229,24 @@ describe('commit publishing endpoints', () => {
       { policy: 'idempotent-mutation', auth: 'session', retries: 2, timeoutMs: 0 },
     );
   });
+
+  it('polls without caching conflict text and cancels through the same operation URL', async () => {
+    const json = vi.fn(async () => ({}));
+    const routes = endpoints({ json } as unknown as APIClient);
+    const path = '/v1/sessions/session%2Fone/commit-operations/operation%2Fone';
+    await routes.commitOperation('session/one', 'operation/one');
+    expect(json).toHaveBeenLastCalledWith(
+      path,
+      { signal: undefined, cache: 'no-store' },
+      { policy: 'safe-read', auth: 'session' },
+    );
+    await routes.cancelCommitOperation('session/one', 'operation/one');
+    expect(json).toHaveBeenLastCalledWith(
+      path,
+      { method: 'DELETE', cache: 'no-store', headers: { 'X-Term-LLM-Session-ID': 'session/one' } },
+      { policy: 'idempotent-mutation', auth: 'session' },
+    );
+  });
 });
 
 describe('shell endpoints', () => {

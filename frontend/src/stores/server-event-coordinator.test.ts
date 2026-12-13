@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppStoreServices } from './app-store-services';
+import type { ServerEvent } from '../platform/server-events';
 import { ServerEventCoordinator, type ServerEventHost } from './server-event-coordinator';
 
 function harness() {
@@ -8,6 +9,7 @@ function harness() {
   const activeSessionId = signal('s1');
   const calls = {
     catalog: vi.fn(async () => undefined),
+    agents: vi.fn(),
     status: vi.fn(async () => undefined),
     active: vi.fn(async () => undefined),
     files: vi.fn(async () => undefined),
@@ -19,6 +21,7 @@ function harness() {
     startupDone,
     activeSessionId,
     reconcileCatalog: calls.catalog,
+    agentsChanged: calls.agents,
     reconcileStatus: calls.status,
     reconcileActiveSession: calls.active,
     reconcileFiles: calls.files,
@@ -77,6 +80,7 @@ function harness() {
   } as unknown as AppStoreServices;
   return {
     coordinator: new ServerEventCoordinator(services, host),
+    startupDone,
     services,
     host,
     endpoints,
@@ -107,6 +111,8 @@ describe('ServerEventCoordinator', () => {
 
   it('reconnects SSE directly when interests change without reporting a poll fallback', async () => {
     const { coordinator, services, endpoints, diagnostics } = harness();
+    const dbChanged = vi.fn();
+    coordinator.extensionDBChanged = dbChanged;
     const ready = new TextEncoder().encode(
       `event: ready\ndata: ${JSON.stringify({
         v: 1,
@@ -137,10 +143,12 @@ describe('ServerEventCoordinator', () => {
     await coordinator.prepare();
     expect(coordinator.isHealthy()).toBe(true);
     expect(services.eventFeedHealthy.value).toBe(true);
+    expect(dbChanged).toHaveBeenCalledOnce();
     coordinator.updateInterest('s2');
     await vi.waitFor(() => expect(endpoints.serverEventStream).toHaveBeenCalledTimes(2));
     expect(endpoints.serverEventPoll).not.toHaveBeenCalled();
     expect(diagnostics).not.toContain('serverEventPollFallbacks');
+    await vi.waitFor(() => expect(dbChanged).toHaveBeenCalledTimes(2));
     coordinator.dispose();
     expect(services.eventFeedHealthy.value).toBe(false);
   });
@@ -235,6 +243,33 @@ describe('ServerEventCoordinator', () => {
     finishRecovery();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(endpoints.serverEventPoll).toHaveBeenCalledOnce();
+    coordinator.dispose();
+  });
+
+  it('routes buffered DB events through the cursor without scheduling chat reconciliation', async () => {
+    vi.useFakeTimers();
+    const { coordinator, startupDone, calls } = harness();
+    const onDBChange = vi.fn();
+    coordinator.extensionDBChanged = onDBChange;
+    const internals = coordinator as unknown as { accept(event: ServerEvent): Promise<void> };
+    const event: ServerEvent = {
+      v: 1,
+      sequence: 1,
+      instanceId: 'evt_test',
+      type: 'extension.db_changed',
+      occurredAt: 1,
+      extensionId: 'task-board',
+      extensionRevision: 'epoch:1',
+      extensionScope: 'roster',
+    };
+    await internals.accept(event);
+    expect(onDBChange).not.toHaveBeenCalled();
+    startupDone.value = true;
+    coordinator.flushBuffered();
+    await internals.accept(event); // duplicate on replay
+    expect(onDBChange).toHaveBeenCalledExactlyOnceWith('task-board', 'epoch:1', 'roster');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(calls.catalog).not.toHaveBeenCalled();
     coordinator.dispose();
   });
 

@@ -1,2 +1,2 @@
-// Package agentcatalog lists discoverable agents for the Web UI's /agents catalog.
+// Package agentcatalog exposes native agent summaries and source file operations to the Web UI.
 package agentcatalog

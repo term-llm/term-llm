@@ -140,21 +140,28 @@ In terminal chat and the web composer, type `:` at the start of the draft, after
 
 ### Steering a running conversation
 
-While a resumable conversation is running, **Enter queues steering** for the next safe boundary instead of starting a separate turn. Ordinary steering does not cancel model generation or tools, and the composer label changes from **Type a message…** to **Steer conversation…** without touching your draft.
+**Enter** queues guidance for the next safe boundary without cancelling generation or tools. The composer says **Steer conversation…**. Messages stay visible until consumed, in acceptance order. From an empty composer, press `Up` to select a pending row, `Delete` or `Backspace` to remove it, and `Down` past the last row to return.
 
-Accepted guidance stays visible until the engine consumes it. `Up` from an empty composer selects a pending row, `Delete` or `Backspace` removes that row, and `Down` past the last row returns to the composer. Selection never changes delivery order: guidance is always delivered in the order it was accepted.
+With accepted guidance, **Esc** interrupts the conversation and starts one replacement after work settles. It delivers every unconsumed message in order, not just the selected one. Completion menus, dialogs and editors take precedence.
 
-To skip the wait, the pending footer offers **Esc to steer right away**, or **Esc to steer all N right away** when several messages are queued. This captures every accepted, unconsumed message, interrupts the current run, waits for it to settle, and starts one replacement run carrying the original messages. Unsent text and attachments stay in the composer, and a message already consumed is not sent twice.
+**Stop** (`Ctrl+C`, `/stop`, `/cancel`, or `Esc` without pending guidance or during a handoff) interrupts without restarting. Both controls pause the goal and interrupt tools, detached scripts and child agents, including earlier turns’ work. Child results remain available but cannot automatically restart the parent. Independent jobs continue. Cancellation cannot undo completed effects or guarantee remote work stopped.
 
-Completion menus, dialogs, and editor Escape handling take precedence over that shortcut, and Escape during a handoff belongs to the handoff. Use `/stop` or `/cancel` to stop automatic continuation. The interface reports **Interrupting…**, then **Starting steered run…**.
-
-Steering right away cancels the current run, and cancellation does not roll back side effects: shell commands that already ran are not undone and independent background jobs keep running. The replacement run is told to inspect partial effects before repeating work.
+Stopped guidance stays **unsent**, separate from your current draft and attachments. Use `/unsent` to list it and `/unsent 1` to restore the first item to an empty composer. Review it before pressing Enter. Without session storage, recovery lasts only while the session is open.
 
 ### TUI attachments
 
-In `term-llm chat`, `/file <path>` attaches a local text file to the next message. Globs are supported by `/file`, and `/file clear` removes pending file attachments. The TUI reads file contents into the prompt as text, rejects binary files, and accepts text files up to 20 MB. Embedded file contents are wrapped in explicit begin/end markers so the model can tell where each attachment starts and ends. Very large text files can still exceed a model's context window or cost more tokens.
+In `term-llm chat`, `/file <path>` attaches text, audio or MP4/WebM to your
+next message (20 MiB each). Globs work; `/file clear` removes pending files.
+Delimited text counts against context. Paste clipboard images directly where
+supported. Other binaries are rejected.
 
-Pasting an image from the clipboard attaches it as an image when the terminal/clipboard integration exposes image data. Pasted images use the same 20 MB decoded limit as web/API uploads.
+For Astra 6.3 analysis, attach via `/file`, `ask -f` or web upload, not
+dictation. [Video inspection](/reference/built-in-tools/#inspecting-local-media)
+requires `inspect_media`. Recordings go to the provider; originals stay local
+for replay. PCM/float WAV works directly; MP3, M4A, Ogg and audio-only WebM
+require FFmpeg. Audio limits: 20 minutes/recording, 64 MiB decoded/request
+including tools. Current audio takes priority. Unsupported or omitted audio
+becomes a notice, not a transcript.
 
 #### Project, agent, and model `@` mentions
 
@@ -183,7 +190,7 @@ Set `TERM_LLM_AT_MENTIONS=0` to disable `@` autocomplete and submit-time textual
 | `/ultrafast` | Toggle the Ultrafast service tier when the current ChatGPT model advertises it |
 | `/mcp` | Manage MCP servers |
 | `/goal` | Set, edit, pause, resume, clear, or show the persistent session goal |
-| `/side <question>` | Ask a private, tool-less one-turn question without interrupting or changing the main conversation |
+| `/side <question>` | Ask a private question about the current conversation; the web overlay also offers explicit side actions |
 | `/commit [intent]` | Review, stage, draft, and create a Git commit in the active checkout |
 | `/share [new] [raw] [noimages] [notools] [public\|unlisted\|private]` | Share the complete session through the configured provider; `raw` explicitly opts into privacy-sensitive raw reasoning, `noimages` omits images, and `notools` omits tool calls and output |
 | `/quit` | Exit chat |
@@ -210,11 +217,26 @@ The message agent drafts from `git diff --cached` only. Its result is editable; 
 
 In the Web UI, the completed commit dialog offers **Push** and **Make PR** alongside **Done**. **Push** starts immediately with one click; **Make PR** opens the PR editor. Push publishes only the reviewed commit and its branch history, without force-pushing, tags, other branches, or uncommitted changes. The destination uses the branch's push remote, `remote.pushDefault`, tracking remote, or an unambiguous default remote; ambiguous or multi-URL destinations require configuring Git first.
 
-**Make PR** lets you edit the head branch, base, title, description, and draft status. It pushes first and uses authenticated `gh` to create a PR in the push repository, or returns an existing open PR for the same head/base. On the default branch it suggests a new remote PR branch; this does **not** switch or reset your local branch. If you have already pushed the commit to the base branch, there may be nothing left to propose. Fork-to-upstream PRs are not configured by this dialog; use `gh` directly for that workflow. Publishing runs in the background with reconnectable operation IDs. Push/PR errors never undo the local commit, and partial push success is shown separately from PR creation failure.
+If **Push** is rejected because the destination has new commits, the dialog shows how far each branch has advanced. Choose **Rebase & push** to replay your local commits in a temporary checkout and retry once. This is for a clean checkout and linear local history; the workflow doesn't auto-stash changes or flatten merge commits. If a patch is already upstream, you must approve before pushing a replay that would add an empty commit.
+
+If the changes overlap, the app sends the conflicting text, nearby lines and commit context to the conversation's AI provider for a proposed fix. You'll see an English summary, any reported trade-offs and the test status. Answer any questions, tell the agent what to change, or use **View diff** for manual edits. Each revision is checked again. **Approve & push** applies the whole proposal and pushes the reviewed commit. **Don’t push** leaves your original checkout alone. If the provider can't produce a structured result, use the manual editor. Conflicts such as binary changes and delete/modify conflicts may require resolving outside the app.
+
+If you have Git commit signing enabled (`commit.gpgSign`), Git signs each replayed commit using your checkout’s settings just before updating your branch. Conflict previews stay unsigned until you choose **Approve & push**. If signing fails, your branch stays unchanged and nothing is pushed. If your local commits are signed but automatic signing is off, rebase manually to avoid losing signatures.
+
+You can cancel preparation or close the dialog. `/commit` always prioritizes new changes. If there’s nothing to commit, choose **Resume push** to return to an unfinished recovery. Approval rechecks the checkout and destination. If the final push fails after the local update, your rebased commit stays local. [Configure a test command](/reference/configuration/#native-commit-agent) to run project tests in the temporary checkout. Without a command the app reports that tests didn't run; a failed check blocks approval.
+
+**Make PR** lets you edit the head branch, base, title, description, and draft status. It pushes first and uses authenticated `gh` to create a PR in the push repository, or returns an existing open PR for the same head/base. On the default branch it suggests a new remote PR branch; this does **not** switch or reset your local branch. After **Push** succeeds, only **Done** remains unless Git can see changes to propose from a different branch against the push remote’s locally tracked default branch. Fork-to-upstream PRs are not configured by this dialog; use `gh` directly for that workflow. Publishing runs in the background with reconnectable operation IDs. Push/PR errors never undo the local commit, and partial push success is shown separately from PR creation failure.
 
 ### Side questions
 
-`/side <question>` opens an overlay over the current TUI or web conversation and sends immediately. `/side` alone opens or reopens the overlay with its dedicated `Ask a follow-up…` composer focused. The main answer keeps running and remains visible. Each send is an independent one-turn provider request with no local tools, MCP, search, approvals, attachments, model picker, slash commands, queue, or subagents. It forks from the current completed provider boundary, including complete tool-call/result cycles already produced during the active main turn while excluding the pending assistant response. Existing cache anchors are preserved so the shared main prefix remains cacheable. Up to 20 successful side exchanges are kept only in the active runtime's memory. Side questions are never added to the transcript, resume state, exports, search index, compaction input, title input, or session message count.
+`/side <question>` opens an overlay over the current TUI or web conversation and sends immediately. `/side` alone opens or reopens the overlay with its dedicated `Ask a follow-up…` composer focused. The main answer keeps running and remains visible. Each ordinary question is an independent one-turn provider request with no local tools, MCP, search, approvals, attachments, model picker, slash commands, queue, or subagents. It forks from the current completed provider boundary, including complete tool-call/result cycles already produced during the active main turn while excluding the pending assistant response. Existing cache anchors are preserved so the shared main prefix remains cacheable. Up to 20 successful side exchanges are kept only in the active runtime's memory. Side questions are never added to the transcript, resume state, exports, search index, compaction input, title input, or session message count.
+
+In the web overlay, use **+** to choose an action for **one message**. Type your instruction before or after choosing. Press `Esc` or click the chip’s × to clear the action without losing your draft. You can also give a direct instruction, such as “Tell main to add that test” or “Start a new session to explore XLSX”.
+
+- **Notify main session** queues a concise message for the current run without stopping it. The receipt shows what was sent and whether it was delivered. You can remove pending messages from the main steering queue. A notification never follows a replacement run.
+- **Start new session** starts independent work in the same project. Only the composed opening prompt is sent, not the side conversation. This starts another model run. Follow the receipt link when you want to switch sessions.
+
+These actions are unavailable to linked devices. The terminal overlay remains private and tool-free.
 
 Side exchanges appear chronologically in one compact scrollable transcript, using the same user-message and Markdown assistant styling as the main conversation without redundant role labels. After an answer completes, the pinned single-line side composer accepts a follow-up with Enter. While answering, the composer is unavailable and `Esc` cancels only the side request while leaving the overlay open. When idle, `Esc` first clears a non-empty side draft, then closes the overlay when the draft is empty. In the TUI, PageUp/PageDown or Ctrl+Up/Ctrl+Down scroll the transcript, mouse drag selects visible overlay text, Ctrl+C closes the overlay unless text is selected (in which case it copies the selection), and Ctrl+X twice clears history. In the web overlay, text uses native browser selection and the close button cancels an active side request before closing. Main composer draft, session, transcript position, and main cancellation remain independent.
 

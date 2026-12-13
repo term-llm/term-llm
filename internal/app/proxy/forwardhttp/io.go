@@ -23,10 +23,34 @@ func HasConnectionToken(h http.Header, token string) bool {
 	return false
 }
 
+// NonReplayableBody gives even empty safe-method requests a body, preventing
+// Transport's stale-connection retries.
+func NonReplayableBody(body io.ReadCloser) io.ReadCloser {
+	if body == nil || body == http.NoBody {
+		return io.NopCloser(strings.NewReader(""))
+	}
+	return body
+}
+
 type CountingBody struct {
 	io.ReadCloser
-	N                atomic.Int64
-	Source, Trailers http.Header
+	N        atomic.Int64
+	source   http.Header
+	Trailers http.Header
+}
+
+// NewCountingBody keeps only safe, declared trailers, then copies their values
+// at EOF. source must be the incoming request's map, before Request.Clone.
+func NewCountingBody(body io.ReadCloser, source, fixed http.Header, strip func(http.Header)) *CountingBody {
+	trailers := source.Clone()
+	strip(trailers)
+	for key := range fixed {
+		trailers.Del(key)
+	}
+	for key := range trailers {
+		trailers[key] = nil
+	}
+	return &CountingBody{ReadCloser: body, source: source, Trailers: trailers}
 }
 
 func (b *CountingBody) Read(p []byte) (int, error) {
@@ -34,7 +58,7 @@ func (b *CountingBody) Read(p []byte) (int, error) {
 	b.N.Add(int64(n))
 	if err == io.EOF {
 		for key := range b.Trailers {
-			b.Trailers[key] = append([]string(nil), b.Source.Values(key)...)
+			b.Trailers[key] = append([]string(nil), b.source.Values(key)...)
 		}
 	}
 	return n, err
@@ -98,7 +122,7 @@ func (w *ResponseStats) Flush() {
 	_ = http.NewResponseController(w.ResponseWriter).Flush()
 }
 func (w *ResponseStats) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-func StripHeaders(h http.Header, auth string) {
+func StripHeaders(h http.Header, auth string, siblingCredentials ...string) {
 	h.Del(auth)
 	for key := range h {
 		lower := strings.ToLower(key)
@@ -106,4 +130,17 @@ func StripHeaders(h http.Header, auth string) {
 			h.Del(key)
 		}
 	}
+	for _, key := range siblingCredentials {
+		h.Del(key)
+	}
+}
+
+// DuplicateFixedHeaders checks incoming headers in configured substitution slots.
+func DuplicateFixedHeaders(h, fixed http.Header) bool {
+	for key := range fixed {
+		if len(h.Values(key)) > 1 {
+			return true
+		}
+	}
+	return false
 }

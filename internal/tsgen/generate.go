@@ -28,6 +28,7 @@ var Registry = []string{
 	"internal/app/serve.sessionMessagesResponse",
 	"internal/app/serve/agentcatalog.Response",
 	"internal/app/serve.serveSessionActivity",
+	"internal/app/serve/jobs.InspectorJobsPage", "internal/app/serve/jobs.InspectorRunsPage", "internal/app/serve/jobs.InspectorRun",
 	"internal/linkeddevices.Status",
 }
 
@@ -143,6 +144,11 @@ var wireNames = map[string]string{
 	"internal/app/serve/sessionactivity.WebSessionMetrics":       "SessionActivityMetrics",
 	"internal/app/serve/sessionactivity.ActiveTime":              "SessionActivityActiveTime",
 	"internal/app/serve/sessionactivity.LiveActiveTime":          "SessionActivityLiveActiveTime",
+	"internal/app/serve/jobs.InspectorJobsPage":                  "ExtensionJobsPage",
+	"internal/app/serve/jobs.InspectorRunsPage":                  "ExtensionJobRunsPage",
+	"internal/app/serve/jobs.InspectorJob":                       "ExtensionJob",
+	"internal/app/serve/jobs.InspectorRunSummary":                "ExtensionJobRunSummary",
+	"internal/app/serve/jobs.InspectorRun":                       "ExtensionJobRun",
 	"internal/app/serve/jobs.RunEvent":                           "JobsV2RunEvent",
 	"internal/linkeddevices.AuthorityStatement":                  "LinkedDevicesAuthorityStatement",
 	"internal/linkeddevices.DeviceStatus":                        "LinkedDevicesDeviceStatus",

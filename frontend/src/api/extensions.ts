@@ -1,9 +1,9 @@
 import type { AppStore } from '../stores/app-store';
 import { syncDetachedIcons } from '../components/Icon';
 import { iconOverrides, iconOverridesFrom, type IconSprite } from '../components/icon-overrides';
-import { extensionHost, extensionRuntime, type ExtensionStatus } from '../stores/extension-runtime';
+import { extensionRuntime, type ExtensionStatus } from '../stores/extension-runtime';
 
-async function activationTimeout<T>(promise: Promise<T>): Promise<T> {
+export async function activationTimeout<T>(promise: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -161,9 +161,14 @@ async function loadEnabledExtensions(
         });
       }
       if (entry.js) {
-        const module = await activationTimeout(import(/* @vite-ignore */ base + entry.js));
-        if (typeof module.activate === 'function')
-          await activationTimeout(Promise.resolve(module.activate(extensionHost(store, id))));
+        // No script host or project actions on stock or CSS-only pages.
+        const [module, { activateExtension }] = await activationTimeout(
+          Promise.all([
+            import(/* @vite-ignore */ base + entry.js),
+            import('../stores/extension-host'),
+          ]),
+        );
+        await activateExtension(store, entry, status.generation, module);
       }
       extensionRuntime.loaded.value = [...extensionRuntime.loaded.peek(), id];
     } catch (error) {

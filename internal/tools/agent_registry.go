@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -605,9 +607,7 @@ func (m *agentManager) outstandingIDs() []string {
 	defer m.mu.Unlock()
 	var ids []string
 	for id, e := range m.agents {
-		select {
-		case <-e.done:
-		default:
+		if !e.finished() {
 			ids = append(ids, id)
 		}
 	}
@@ -618,11 +618,12 @@ func (m *agentManager) outstandingIDs() []string {
 func (m *agentManager) Drain(ctx context.Context) error {
 	m.mu.Lock()
 	m.draining = true
-	var entries []*agentEntry
-	for _, e := range m.agents {
-		entries = append(entries, e)
-	}
+	entries := slices.Collect(maps.Values(m.agents))
 	m.mu.Unlock()
+	return waitAgents(ctx, entries)
+}
+
+func waitAgents(ctx context.Context, entries []*agentEntry) error {
 	for _, e := range entries {
 		select {
 		case <-e.done:
@@ -631,23 +632,6 @@ func (m *agentManager) Drain(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-func (m *agentManager) gracefulWait(ctx context.Context, entries []*agentEntry, grace time.Duration) {
-	if len(entries) == 0 {
-		return
-	}
-	timer := time.NewTimer(grace)
-	defer timer.Stop()
-	for _, e := range entries {
-		select {
-		case <-e.done:
-		case <-timer.C:
-			return
-		case <-ctx.Done():
-			return
-		}
-	}
 }
 
 // Shutdown cancels queued work first, then active children, and waits for their
@@ -662,10 +646,8 @@ func (m *agentManager) shutdown(ctx context.Context, interrupted bool) error {
 	m.draining = true
 	var queued, running []*agentEntry
 	for _, e := range m.agents {
-		select {
-		case <-e.done:
+		if e.finished() {
 			continue
-		default:
 		}
 		if e.queued {
 			queued = append(queued, e)
@@ -674,43 +656,36 @@ func (m *agentManager) shutdown(ctx context.Context, interrupted bool) error {
 		}
 	}
 	m.mu.Unlock()
-	for _, e := range queued {
-		e.manager.mu.Lock()
-		e.shutdown = interrupted
-		e.manager.mu.Unlock()
-		if interrupted && e.interrupt != nil {
-			e.interrupt()
-		} else {
-			e.cancel()
+	stop := func(entries []*agentEntry) {
+		for _, e := range entries {
+			m.mu.Lock()
+			if !e.finished() {
+				e.shutdown = interrupted
+			}
+			m.mu.Unlock()
+			if interrupted && e.interrupt != nil {
+				e.interrupt()
+			} else {
+				e.cancel()
+			}
 		}
 	}
-	// Give active children a short chance to finish naturally; queued work never
-	// acquires a slot during shutdown.
-	m.gracefulWait(ctx, running, 250*time.Millisecond)
-	m.mu.Lock()
-	for _, e := range running {
-		select {
-		case <-e.done:
-		default:
-			e.shutdown = interrupted
-		}
+	stop(queued)
+	// Only active children get a grace period to finish naturally.
+	grace, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	_ = waitAgents(grace, running)
+	cancel()
+	stop(running)
+	return waitAgents(ctx, append(queued, running...))
+}
+
+func (e *agentEntry) finished() bool {
+	select {
+	case <-e.done:
+		return true
+	default:
+		return false
 	}
-	m.mu.Unlock()
-	for _, e := range running {
-		if interrupted && e.interrupt != nil {
-			e.interrupt()
-		} else {
-			e.cancel()
-		}
-	}
-	for _, e := range append(queued, running...) {
-		select {
-		case <-e.done:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return nil
 }
 
 // collect marks a terminal run as delivered to its parent. Delivery happens
@@ -767,52 +742,66 @@ func StopAgentsForParent(parent string) func(context.Context) []string {
 	return interruptAgentsForParent(parent, true)
 }
 
-func interruptAgentsForParent(parent string, suppressWake bool) func(context.Context) []string {
+// Snapshot parentage without nesting manager locks. A detached grandchild can
+// outlive its parent's tool call. Never cross into a sibling conversation.
+func agentChildren(parent string, recursive bool) []*agentEntry {
 	if parent == "" {
-		return func(context.Context) []string { return nil }
+		return nil
 	}
-	var entries []*agentEntry
-	processAgentEntries.Range(func(_, value any) bool {
-		e := value.(*agentEntry)
+	children := make(map[string][]*agentEntry)
+	processAgentEntries.Range(func(_, v any) bool {
+		e := v.(*agentEntry)
 		e.manager.mu.Lock()
-		match := e.record.ParentSessionID == parent
-		if match && suppressWake && e.record.NotifiedAt.IsZero() && e.record.CollectedAt.IsZero() {
-			// Suppress already-terminal offered events as well, including hosts
-			// without a durable store. Keep outputs available for wait_agent.
-			e.record.WakeSuppressed = true
+		id := e.record.ParentSessionID
+		e.manager.mu.Unlock()
+		if id != "" {
+			children[id] = append(children[id], e)
 		}
-		select {
-		case <-e.done:
+		return true
+	})
+	queue := children[parent]
+	if recursive {
+		delete(children, parent)
+		for i := 0; i < len(queue); i++ {
+			e := queue[i]
+			e.manager.mu.Lock()
+			id := e.record.ID
 			e.manager.mu.Unlock()
-			return true
-		default:
+			queue = append(queue, children[id]...)
+			delete(children, id)
 		}
-		if match {
+	}
+	return queue
+}
+
+func HasRunningAgents(parent string) bool {
+	return slices.ContainsFunc(agentChildren(parent, true), func(e *agentEntry) bool { return !e.finished() })
+}
+
+func interruptAgentsForParent(parent string, suppressWake bool) func(context.Context) []string {
+	var ids []string
+	var entries []*agentEntry
+	for _, e := range agentChildren(parent, suppressWake) {
+		e.manager.mu.Lock()
+		if suppressWake && e.record.NotifiedAt.IsZero() && e.record.CollectedAt.IsZero() {
+			e.record.WakeSuppressed = true // retain terminal results for wait_agent
+		}
+		if !e.finished() {
 			e.shutdown = true
 			if suppressWake {
 				e.stopReason = "parent_stopped"
 			}
+			entries = append(entries, e)
+			ids = append(ids, e.record.ID)
 		}
 		e.manager.mu.Unlock()
-		if match {
-			entries = append(entries, e)
-		}
-		return true
-	})
-	ids := make([]string, 0, len(entries))
+	}
 	for _, e := range entries {
-		ids = append(ids, e.record.ID)
 		e.interrupt()
 	}
 	sort.Strings(ids)
 	return func(ctx context.Context) []string {
-		for _, e := range entries {
-			select {
-			case <-e.done:
-			case <-ctx.Done():
-				return ids
-			}
-		}
+		_ = waitAgents(ctx, entries)
 		return ids
 	}
 }

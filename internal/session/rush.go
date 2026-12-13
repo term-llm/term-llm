@@ -53,7 +53,6 @@ type RushOperation struct {
 }
 
 type RushStore interface {
-	ReleaseRush(context.Context, *RushOperation) error
 	AdmitRush(context.Context, RushOperation, []PendingSteering) (*RushOperation, error)
 	GetRush(context.Context, string, string) (*RushOperation, error)
 	ActiveRush(context.Context, string) (*RushOperation, error)
@@ -102,11 +101,7 @@ func (s *SQLiteStore) AdmitRush(ctx context.Context, op RushOperation, entries [
 		entries = nil
 		op.ReplacementResponseID = ""
 	}
-	var replacement any
-	if op.ReplacementResponseID != "" {
-		replacement = op.ReplacementResponseID
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO session_rush_operations(session_id,request_id,source_response_id,source_epoch,status,replacement_response_id,owner_fence) VALUES (?,?,?,?,?,?,?)`, op.SessionID, op.RequestID, op.SourceResponseID, op.SourceEpoch, op.Status, replacement, op.Fence)
+	_, err = tx.ExecContext(ctx, `INSERT INTO session_rush_operations(session_id,request_id,source_response_id,source_epoch,status,replacement_response_id,owner_fence) VALUES (?,?,?,?,?,NULLIF(?,''),?)`, op.SessionID, op.RequestID, op.SourceResponseID, op.SourceEpoch, op.Status, op.ReplacementResponseID, op.Fence)
 	if err != nil {
 		return nil, fmt.Errorf("admit rush: %w", err)
 	}
@@ -155,16 +150,30 @@ func (s *SQLiteStore) AdmitRush(ctx context.Context, op RushOperation, entries [
 	return s.GetRush(ctx, op.SessionID, op.RequestID)
 }
 
-func (s *SQLiteStore) GetRush(ctx context.Context, sessionID, requestID string) (*RushOperation, error) {
-	op := &RushOperation{SessionID: sessionID, RequestID: requestID}
-	err := s.queryDB().QueryRowContext(ctx, `SELECT source_response_id,source_epoch,status,revision,COALESCE(replacement_response_id,''),owner_fence,reason,created_at,updated_at FROM session_rush_operations WHERE session_id=? AND request_id=?`, sessionID, requestID).Scan(&op.SourceResponseID, &op.SourceEpoch, &op.Status, &op.Revision, &op.ReplacementResponseID, &op.Fence, &op.Reason, &op.CreatedAt, &op.UpdatedAt)
+const selectRush = `SELECT request_id,source_response_id,source_epoch,status,revision,COALESCE(replacement_response_id,''),owner_fence,reason,created_at,updated_at FROM session_rush_operations WHERE session_id=?`
+
+func (s *SQLiteStore) GetRush(ctx context.Context, sid, id string) (*RushOperation, error) {
+	return s.readRush(ctx, sid, s.queryDB().QueryRowContext(ctx, selectRush+` AND request_id=?`, sid, id))
+}
+
+func (s *SQLiteStore) ActiveRush(ctx context.Context, sid string) (*RushOperation, error) {
+	return s.readRush(ctx, sid, s.queryDB().QueryRowContext(ctx, selectRush+` AND status IN ('interrupting','waiting_for_settlement','starting')`, sid))
+}
+
+func (s *SQLiteStore) LatestRush(ctx context.Context, sid string) (*RushOperation, error) {
+	return s.readRush(ctx, sid, s.queryDB().QueryRowContext(ctx, selectRush+` ORDER BY rowid DESC LIMIT 1`, sid))
+}
+
+func (s *SQLiteStore) readRush(ctx context.Context, sessionID string, row *sql.Row) (*RushOperation, error) {
+	op := &RushOperation{SessionID: sessionID}
+	err := row.Scan(&op.RequestID, &op.SourceResponseID, &op.SourceEpoch, &op.Status, &op.Revision, &op.ReplacementResponseID, &op.Fence, &op.Reason, &op.CreatedAt, &op.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.queryDB().QueryContext(ctx, `SELECT payload,disposition FROM session_rush_entries WHERE session_id=? AND request_id=? ORDER BY acceptance_sequence`, sessionID, requestID)
+	rows, err := s.queryDB().QueryContext(ctx, `SELECT payload,disposition FROM session_rush_entries WHERE session_id=? AND request_id=? ORDER BY acceptance_sequence`, sessionID, op.RequestID)
 	if err != nil {
 		return nil, err
 	}
@@ -183,17 +192,7 @@ func (s *SQLiteStore) GetRush(ctx context.Context, sessionID, requestID string) 
 	}
 	return op, rows.Err()
 }
-func (s *SQLiteStore) ActiveRush(ctx context.Context, sessionID string) (*RushOperation, error) {
-	var id string
-	err := s.queryDB().QueryRowContext(ctx, `SELECT request_id FROM session_rush_operations WHERE session_id=? AND status IN ('interrupting','waiting_for_settlement','starting')`, sessionID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.GetRush(ctx, sessionID, id)
-}
+
 func (s *SQLiteStore) AdvanceRush(ctx context.Context, op *RushOperation, status RushStatus, reason string) (*RushOperation, error) {
 	if op == nil || !op.Status.Active() {
 		return nil, ErrSteeringConflict
@@ -212,13 +211,26 @@ func (s *SQLiteStore) AdvanceRush(ctx context.Context, op *RushOperation, status
 		return nil, ErrSteeringConflict // started is owned only by atomic input commit
 	}
 
-	result, err := s.db.ExecContext(ctx, `UPDATE session_rush_operations SET status=?,reason=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE session_id=? AND request_id=? AND revision=? AND owner_fence=? AND status=?`, status, reason, op.SessionID, op.RequestID, op.Revision, op.Fence, op.Status)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE session_rush_operations SET status=?,reason=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE session_id=? AND request_id=? AND revision=? AND owner_fence=? AND status=?`, status, reason, op.SessionID, op.RequestID, op.Revision, op.Fence, op.Status)
 	if err != nil {
 		return nil, err
 	}
 	n, _ := result.RowsAffected()
 	if n != 1 {
 		return nil, ErrSteeringConflict
+	}
+	if !status.Active() && status != RushNoop {
+		if err := parkRushTx(ctx, tx, op); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return s.GetRush(ctx, op.SessionID, op.RequestID)
 }
@@ -262,17 +274,5 @@ func (s *SQLiteStore) CommitRushInitialInput(ctx context.Context, op *RushOperat
 		return 0, ErrSteeringConflict
 	}
 
-	return s.appendMessagesWithRush(ctx, op.SessionID, messages, op)
-}
-
-func (s *SQLiteStore) LatestRush(ctx context.Context, sessionID string) (*RushOperation, error) {
-	var id string
-	err := s.queryDB().QueryRowContext(ctx, `SELECT request_id FROM session_rush_operations WHERE session_id=? ORDER BY rowid DESC LIMIT 1`, sessionID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.GetRush(ctx, sessionID, id)
+	return s.appendMessagesWithRush(ctx, op.SessionID, messages, op, nil)
 }

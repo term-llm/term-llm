@@ -215,7 +215,6 @@ func (s *serveServer) streamFailedResponseRun(ctx context.Context, w http.Respon
 	}
 
 	cleanup := func() {
-		mgr.delete(respID)
 	}
 	createdResponse := map[string]any{
 		"id":      respID,
@@ -243,23 +242,6 @@ func (s *serveServer) streamFailedResponseRun(ctx context.Context, w http.Respon
 	}
 	mgr.scheduleCleanup(respID)
 	s.streamResponseRunEvents(ctx, w, run, 0)
-}
-
-func (s *serveServer) discardPendingSteeringForResponseRun(run *responseRun) {
-	if s == nil || s.sessionMgr == nil || run == nil {
-		return
-	}
-	sessionID := strings.TrimSpace(run.sessionID)
-	if sessionID == "" {
-		return
-	}
-	rt, ok := s.sessionMgr.Get(sessionID)
-	if !ok || rt == nil || rt.engine == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rt.discardPendingSteering(ctx, sessionID)
 }
 
 func (s *serveServer) handleResponseByID(w http.ResponseWriter, r *http.Request) {
@@ -329,58 +311,7 @@ func (s *serveServer) handleResponseByID(w http.ResponseWriter, r *http.Request)
 			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
 			return
 		}
-		if transition := s.ensureResponseRuns().steeringTransition(run.sessionID); transition != nil && (runID == transition.source.id || runID == transition.replacementID) {
-			if store, ok := session.AsRushStore(s.store); ok {
-				op, err := s.cancelSteeringRush(r.Context(), store, run.sessionID, transition.owner.OperationID)
-				if err != nil {
-					writeOpenAIError(w, 409, "rush_conflict", err.Error())
-					return
-				}
-				writeJSON(w, 200, map[string]any{"id": runID, "status": "cancelling", "rush": op})
-				return
-			}
-		}
-
-		if !s.notifications.RetireTurn(s, r.Context(), runID) {
-			writeOpenAIError(w, 500, "server_error", "failed to cancel notification turn")
-			return
-		}
-		cancel, accepted := run.requestCancel()
-		if !accepted {
-			snapshot := run.snapshot()
-			writeJSON(w, http.StatusOK, map[string]any{
-				"id":       runID,
-				"object":   "response.cancel",
-				"status":   snapshot["status"],
-				"replayed": true,
-			})
-			return
-		}
-		// Record user intent here, not in requestCancel: shutdown and reload
-		// cancel responses too, but must not be reported as a human Stop.
-		if cancel != nil {
-			s.ensureChildRuns().lookup(run.sessionID).recordUserCancellation()
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"id":       runID,
-			"object":   "response.cancel",
-			"status":   "cancelling",
-			"replayed": false,
-		})
-		// The cancellation request is accepted once it is recorded above. Provider,
-		// tool, and steering cleanup can wind down without holding the HTTP
-		// acknowledgement open.
-		_ = restart.Default.Go(r.Context(), func(context.Context) {
-			if s.sessionMgr != nil {
-				if rt, ok := s.sessionMgr.Get(run.sessionID); ok && rt != nil {
-					rt.engine.InterruptCodeModeSession(run.sessionID)
-				}
-			}
-			if cancel != nil {
-				cancel()
-			}
-			s.discardPendingSteeringForResponseRun(run)
-		})
+		s.handleStop(w, r, run.sessionID, stopTarget{ResponseID: run.id, Epoch: run.runEpoch})
 		return
 	}
 
@@ -631,23 +562,25 @@ func admitResponseRunError(err error) error {
 }
 
 func (s *serveServer) startResponseRun(runtime *serveRuntime, stateful bool, replaceHistory bool, inputMessages []core.Message, llmReq core.Request, sessionID string, options startResponseRunOptions) (*responseRun, error) {
+	// Until launch, this stack owns every claim, including admission failures
+	// before a run exists. After launch executeResponseRun releases them.
+	launched := false
+	defer func() {
+		if !launched && options.onDone != nil {
+			options.onDone()
+		}
+	}()
 	// Borrowed child runtimes are already pinned by attachBorrowedRuntime for
 	// the entire response. Pinning again would reject a stateful continuation
 	// because that existing reservation holds the session operation lock.
 	if stateful && options.onRuntimeDone == nil && s.sessionMgr != nil && sessionID != "" {
 		release, err := s.sessionMgr.pinCurrentRuntime(sessionID, runtime)
 		if err != nil {
-			if options.onDone != nil {
-				options.onDone()
-			}
 			return nil, err
 		}
 		defer release()
 	}
 	if runtime.compacting.Load() {
-		if options.onDone != nil {
-			options.onDone()
-		}
 		return nil, errServeSessionBusy
 	}
 	mgr := s.ensureResponseRuns()
@@ -703,17 +636,14 @@ func (s *serveServer) startResponseRun(runtime *serveRuntime, stateful bool, rep
 		runTimer.stop()
 		return nil, reloadErr
 	}
-	launched := false
-	defer func() {
-		if !launched {
-			releaseReload()
-		}
-	}()
 	cancel := runTimer.stop
 	run := newResponseRun(respID, sessionID, options.previousResponseID, model, created, cancel)
 	run.linkedDeviceID = options.linkedDeviceID
-	if options.resume != nil {
-		run = restoreWebRun(options.resume, cancel)
+	run.ownerWeb = options.ownerWeb
+	run.idleContextPolicy = options.idleContextPolicy
+	if saved := options.resume; saved != nil {
+		run = restoreWebRun(saved, cancel)
+		run.ownerWeb = s.ownerWebHistory(runCtx, saved.OwnerWeb && saved.Stateful && saved.LinkedDeviceID == "")
 		created = run.created
 	}
 	run.activeNow = s.responseActiveNow
@@ -722,16 +652,22 @@ func (s *serveServer) startResponseRun(runtime *serveRuntime, stateful bool, rep
 		runCtx, closeTask = restart.Default.NewTask(runCtx)
 		restart.CurrentTask(runCtx).SetSuspendAllowed(func() bool { return options.parentContext == nil })
 	}
+	run.settled = make(chan struct{})
 	defer func() {
 		if !launched {
+			// Stop may already have observed the reserved slot while durable
+			// admission was in flight. No run goroutine will settle it now.
+			runTimer.stop()
+			close(run.settled)
 			closeTask()
+			releaseReload()
 		}
 	}()
 	run.agentEvents = append([]session.AgentRun(nil), options.agentEvents...)
 	run.recoverableNotification = options.agentCompletion
-	run.settled = make(chan struct{})
-	run.rushStateful = stateful && !replaceHistory
+	run.rushStateful = stateful && (options.firstParty || !replaceHistory)
 	run.rushRequest = llmReq
+	run.recoverUnsent = options.recoverUnsent
 	if options.rush != nil {
 		runCtx = context.WithValue(runCtx, rushContextKey{}, options.rush)
 		if options.onInitialInput != nil {
@@ -763,35 +699,22 @@ func (s *serveServer) startResponseRun(runtime *serveRuntime, stateful bool, rep
 		createdRun, duplicate, err = mgr.createOrGetByIdempotency(run, options.idempotencyKey)
 	}
 	if err != nil {
-		cancel()
-		if options.onDone != nil {
-			options.onDone()
-		}
 		return nil, err
 	}
 	if duplicate {
-		cancel()
-		if options.onDone != nil {
-			options.onDone()
-		}
 		return createdRun, nil
 	}
-	if s.commitFeature().ActiveForSession(context.Background(), sessionID) {
-		cancel()
-		mgr.delete(respID)
-		if options.onDone != nil {
-			options.onDone()
+	defer func() {
+		if !launched {
+			mgr.delete(respID)
 		}
+	}()
+	if s.commitFeature().ActiveForSession(context.Background(), sessionID) {
 		return nil, fmt.Errorf("%w: commit workflow is active for this session or checkout", errServeSessionBusy)
 	}
 	// Reserve the source/replacement slot before durable admission. A losing
 	// start must never enter runOnce merely because the old runtime unlocks.
 	if sessionID != "" && !mgr.trySetActiveRunIf(sessionID, respID, options.admissionCheck) {
-		cancel()
-		mgr.delete(respID)
-		if options.onDone != nil {
-			options.onDone()
-		}
 		return nil, errServeSessionBusy
 	}
 
@@ -823,11 +746,6 @@ func (s *serveServer) startResponseRun(runtime *serveRuntime, stateful bool, rep
 		}
 		admitCancel()
 		if admitErr != nil {
-			cancel()
-			mgr.delete(respID)
-			if options.onDone != nil {
-				options.onDone()
-			}
 			return nil, admitResponseRunError(admitErr)
 		}
 		s.attentionDiagnostics.LifecycleAdmissions.Add(1)
@@ -859,25 +777,12 @@ func (s *serveServer) startResponseRun(runtime *serveRuntime, stateful bool, rep
 		createdErr = run.appendEvent("response.created", map[string]any{"response": createdResponse})
 	}
 	if err := createdErr; err != nil {
-		cancel()
-		mgr.clearActiveRun(sessionID, respID)
-		mgr.delete(respID)
-		if options.onDone != nil {
-			options.onDone()
-		}
 		return nil, err
 	}
 
 	if err := mgr.start(func() {
 		s.executeResponseRun(runCtx, releaseReload, closeTask, cancel, runTimer, mgr, runtime, run, stateful, replaceHistory, inputMessages, llmReq, sessionID, respID, model, created, options)
-
 	}); err != nil {
-		cancel()
-		mgr.clearActiveRun(sessionID, respID)
-		mgr.delete(respID)
-		if options.onDone != nil {
-			options.onDone()
-		}
 		return nil, err
 	}
 

@@ -1,3 +1,4 @@
+import type { SessionStopTarget } from '../domain/steering';
 import type { SessionInspect, SessionInspectBodies } from '../domain/inspect';
 import type {
   CreateWebSessionRequest,
@@ -142,6 +143,7 @@ export interface SessionChildrenResponse {
   __notModified?: boolean;
 }
 
+import type { SideAction } from '../stores/store-types';
 import type { ExtensionStatus } from '../stores/extension-runtime';
 import type { APIClient, RequestControls } from './client';
 import type { LiveEndpoints } from './live-endpoints';
@@ -244,13 +246,6 @@ const authorQuery = (createdBy: string) => (createdBy === 'me' ? '&created_by=me
 export const endpoints = (api: APIClient) => ({
   extensionsStatus: () =>
     api.get<ExtensionStatus>('/admin/extensions/status', undefined, { retries: 0 }),
-  extensionsReload: () =>
-    api.json<ExtensionStatus>('/admin/extensions/reload', { method: 'POST', body: '{}' }),
-  extensionsSave: (enabled: string[], revision: string) =>
-    api.json<ExtensionStatus>('/admin/extensions/config', {
-      method: 'POST',
-      body: JSON.stringify({ enabled, revision }),
-    }),
   uploadAttachment: (blob: Blob, filename: string, controls?: import('./client').UploadControls) =>
     attachmentAPI().then(({ uploadAttachment }) => uploadAttachment(api, blob, filename, controls)),
   uploadLinkedAttachment: (
@@ -264,7 +259,8 @@ export const endpoints = (api: APIClient) => ({
   capabilities: () => api.get<Record<string, unknown>>('/v1/capabilities'),
   sharingCapabilities: () => api.get<SharingCapabilitiesResponse>('/v1/sharing/capabilities'),
   providers: () => api.get<Record<string, unknown>>('/v1/providers'),
-  agents: (signal?: AbortSignal) => api.get<AgentCatalogResponse>('/v1/agents', signal),
+  agents: (signal?: AbortSignal, view?: 'choices') =>
+    api.get<AgentCatalogResponse>(view ? '/v1/agents?view=choices' : '/v1/agents', signal),
   verifyToken: (token: string) =>
     api.json<Record<string, unknown>>(
       '/v1/providers',
@@ -464,9 +460,16 @@ export const endpoints = (api: APIClient) => ({
       { policy: 'idempotent-mutation', auth: 'session', retries: 2, timeoutMs: 0 },
     ),
   commitOperation: (id: string, operationId: string, signal?: AbortSignal) =>
-    api.get<Record<string, unknown>>(
+    api.json<Record<string, unknown>>(
       `/v1/sessions/${encoded(id)}/commit-operations/${encoded(operationId)}`,
-      signal,
+      { signal, cache: 'no-store' },
+      { policy: 'safe-read', auth: 'session' },
+    ),
+  cancelCommitOperation: (id: string, operationId: string) =>
+    api.json<Record<string, unknown>>(
+      `/v1/sessions/${encoded(id)}/commit-operations/${encoded(operationId)}`,
+      { method: 'DELETE', headers: sessionHeaders(id), cache: 'no-store' },
+      { policy: 'idempotent-mutation', auth: 'session' },
     ),
   markAttentionSeen: (
     id: string,
@@ -634,10 +637,12 @@ export const endpoints = (api: APIClient) => ({
     steeringAPI().then(({ steer }) => steer(api, sessionId, body, steeringId, canonical)),
   rush: (sessionId: string, body: Record<string, unknown>) =>
     steeringAPI().then(({ rush }) => rush(api, sessionId, body)),
-  rushState: (sessionId: string, id: string) =>
-    steeringAPI().then(({ rushState }) => rushState(api, sessionId, id)),
-  cancelRush: (sessionId: string, id: string) =>
-    steeringAPI().then(({ cancelRush }) => cancelRush(api, sessionId, id)),
+  stopSession: (sessionId: string, body: SessionStopTarget = {}) =>
+    steeringAPI().then(({ stopSession }) => stopSession(api, sessionId, body)),
+  recoverUnsent: (sessionId: string, id: string) =>
+    steeringAPI().then(({ recoverUnsent }) => recoverUnsent(api, sessionId, id)),
+  discardUnsent: (sessionId: string, id: string) =>
+    steeringAPI().then(({ discardUnsent }) => discardUnsent(api, sessionId, id)),
   deleteInterrupt: (
     sessionId: string,
     id: string,
@@ -730,15 +735,25 @@ export const endpoints = (api: APIClient) => ({
     }),
   sideQuestionState: (id: string) =>
     api.get<Record<string, unknown>>(`/api/sessions/${encoded(id)}/side-question`),
-  startSideQuestion: (id: string, question: string) =>
+  startSideQuestion: (
+    id: string,
+    question: string,
+    action?: SideAction,
+    expectedResponseId?: string,
+    signal?: AbortSignal,
+  ) =>
     api.request(
       `/api/sessions/${encoded(id)}/side-question`,
-      { method: 'POST', body: JSON.stringify({ question }) },
+      {
+        method: 'POST',
+        signal,
+        body: JSON.stringify({ question, action, expected_response_id: expectedResponseId }),
+      },
       { policy: 'mutation', timeoutMs: 0, auth: 'session' },
     ),
-  cancelSideQuestion: (id: string) =>
+  cancelSideQuestion: (id: string, generation?: number) =>
     api.request(
-      `/api/sessions/${encoded(id)}/side-question/active`,
+      `/api/sessions/${encoded(id)}/side-question/active${generation ? `?generation=${generation}` : ''}`,
       { method: 'DELETE' },
       'idempotent-mutation',
     ),

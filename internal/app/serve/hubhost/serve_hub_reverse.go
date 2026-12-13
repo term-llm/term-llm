@@ -70,6 +70,10 @@ type hubReversePending struct {
 	err         error
 	pipe        *io.PipeWriter
 	slot        appserver.ReverseSlot
+	flow        bool
+	delivered   uint64
+	ack         atomic.Uint64
+	stall       *time.Timer
 }
 
 type hubReverseConnection struct {
@@ -83,6 +87,7 @@ type hubReverseConnection struct {
 	ioOnce      sync.Once
 	closeOnce   sync.Once
 	writeGate   chan struct{}
+	ackReady    chan struct{}
 	active      chan struct{}
 	waiting     chan struct{}
 	streams     chan struct{}
@@ -259,6 +264,9 @@ func (m *hubReverseManager) attach(node hub.Node, conn *websocket.Conn) error {
 		pending:     map[string]*hubReversePending{},
 	}
 	c.initIO()
+	if conn.Subprotocol() == reverseFlowProtocol {
+		c.ackReady = make(chan struct{}, 1)
+	}
 	c.detach = func() {
 		m.mu.Lock()
 		if m.conns[node.ID] == c {
@@ -279,6 +287,9 @@ func (m *hubReverseManager) attach(node hub.Node, conn *websocket.Conn) error {
 	if err != nil {
 		_ = conn.Close()
 		return err
+	}
+	if c.ackReady != nil {
+		go c.ackLoop()
 	}
 	go c.cancelLoop()
 	go c.readLoop()
@@ -484,6 +495,7 @@ func (c *hubReverseConnection) buildHTTPResponseFromReverseFrame(ctx context.Con
 	}
 	pr, pw := io.Pipe()
 	pending.setPipeWriter(pw)
+	pending.flow = c.ackReady != nil && !resp.StartsEventStream()
 	// Cancellation must close the pipe independently of the copying goroutine:
 	// that goroutine may be blocked inside pw.Write on an undrained client.
 	stop := context.AfterFunc(ctx, func() { c.abortPending(id, pending, ctx.Err(), true) })
@@ -534,7 +546,8 @@ func (c *hubReverseConnection) copyReverseResponseBody(ctx context.Context, id s
 		switch resp.Type {
 		case hubReverseFrameResponseBody:
 			if len(resp.Body) > 0 {
-				if _, err := pw.Write(resp.Body); err != nil {
+				if err := c.writeBody(id, pending, pw, resp.Body); err != nil {
+					_ = pw.CloseWithError(err)
 					c.cancelPending(id, err)
 					return
 				}
@@ -578,7 +591,10 @@ func (s *hubServer) handleReverseConnect(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	restart.Passive(r.Context()) // registration socket is passive; forwarded operations have their own owner
-	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	upgrader := websocket.Upgrader{
+		Subprotocols: []string{reverseFlowProtocol},
+		CheckOrigin:  func(r *http.Request) bool { return true },
+	}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return

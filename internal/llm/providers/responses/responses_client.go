@@ -33,13 +33,13 @@ func readResponsesAPIErrorBody(resp *http.Response) []byte {
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponsesAPIErrorBodyBytes+1))
 	if len(body) <= maxResponsesAPIErrorBodyBytes {
-		return body
+		return redactResponsesAudioBytes(body)
 	}
 
 	truncated := make([]byte, 0, maxResponsesAPIErrorBodyBytes+len(truncatedResponsesAPIErrorBodySuffix))
 	truncated = append(truncated, body[:maxResponsesAPIErrorBodyBytes]...)
 	truncated = append(truncated, truncatedResponsesAPIErrorBodySuffix...)
-	return truncated
+	return redactResponsesAudioBytes(truncated)
 }
 
 func (c *ResponsesClient) responseState() (lastResponseID string, generation uint64, sessionID string) {
@@ -133,40 +133,26 @@ func cloneResponsesClient(c *ResponsesClient) *ResponsesClient {
 }
 
 // Stream makes a streaming request to the Responses API and returns events via a Stream
-func (c *ResponsesClient) Stream(ctx context.Context, req ResponsesRequest, debugRaw bool) (Stream, error) {
-	fullInput := req.Input
-	fullInputBuilt := req.Input != nil
-	buildFullInput := func() []ResponsesInputItem {
-		if fullInputBuilt {
-			return fullInput
-		}
-		if req.ExtractInstructionsFromMessages {
-			_, fullInput = BuildResponsesInputWithInstructionsAndFilePolicy(req.Messages, req.FileUploadPolicy)
-		} else {
-			fullInput = BuildResponsesInputWithFilePolicy(req.Messages, req.FileUploadPolicy)
-		}
-		fullInputBuilt = true
-		return fullInput
+func (c *ResponsesClient) Stream(ctx context.Context, req ResponsesRequest, debugRaw bool) (openedStream Stream, openErr error) {
+	req.stripUnsupportedVideo()
+	if req.video != nil && c.DisableServerState {
+		req.Store = boolPtr(false)
 	}
-
-	continuationInput := []ResponsesInputItem(nil)
-	continuationBuilt := false
-	buildContinuationInput := func() []ResponsesInputItem {
-		if continuationBuilt {
-			return continuationInput
-		}
-		if len(req.Messages) > 0 {
-			continuationInput = buildResponsesContinuationInputWithFilePolicy(req.Messages, req.FileUploadPolicy, req.IncludeDeveloperInContinuation)
-			continuationInput = trimResponsesContinuationToDiscoveryOutput(continuationInput)
-		} else {
-			continuationInput = filterToNewInput(buildFullInput())
-		}
-		continuationBuilt = true
-		return continuationInput
+	audioPresent, err := prepareResponsesAudio(ctx, &req)
+	if err != nil {
+		return nil, err
 	}
+	if req.video != nil && !videoMediaFits(req.Messages, 512<<20) {
+		return nil, errors.New("video request exceeds the 512 MiB inline media limit; compact or start a new session")
+	}
+	// Neither request dumps nor raw events should contain recording bytes.
+	debugRaw = debugRaw && !audioPresent && req.video == nil
+	defer addResponsesAudioNotice(&openedStream, req)
+	req.preparePersistentReplay()
+	buildFullInput, buildContinuationInput := responsesRequestInputBuilders(req)
 
 	lastResponseID, responseStateGeneration, responseStateSessionID := c.responseState()
-	if lastResponseID != "" && responseStateSessionID != req.SessionID {
+	if responseStateSessionID != req.SessionID || req.withoutAudioContinuation || req.omittedVideo {
 		lastResponseID = ""
 	}
 
@@ -181,7 +167,7 @@ func (c *ResponsesClient) Stream(ctx context.Context, req ResponsesRequest, debu
 		} else {
 			wsReq.Input = buildFullInput()
 		}
-		if !c.DisableServerState {
+		if httpPayload.httpResponseStateAllowed(c) {
 			httpPayload.PreviousResponseID = lastResponseID
 			httpPayload.Input = buildContinuationInput()
 		} else {
@@ -194,6 +180,14 @@ func (c *ResponsesClient) Stream(ctx context.Context, req ResponsesRequest, debu
 		httpPayload.Input = buildFullInput()
 	}
 
+	if req.Persistent != nil {
+		return c.streamPersistentPrepared(ctx, wsReq, httpPayload, buildContinuationInput, buildFullInput, debugRaw, responseStateGeneration)
+	}
+	return c.streamWithFallbacks(ctx, wsReq, httpPayload, buildContinuationInput, buildFullInput, debugRaw, responseStateGeneration)
+}
+
+func (c *ResponsesClient) streamWithFallbacks(ctx context.Context, wsReq, httpPayload ResponsesRequest, buildContinuationInput, buildFullInput func() []ResponsesInputItem, debugRaw bool, responseStateGeneration uint64) (Stream, error) {
+	req := wsReq
 	if c.UseWebSocket && !c.websocketDisabled && !req.ForceHTTP {
 		buildWebSocketFallbacks := func(nextAttempt int) []responsesWebSocketFallback {
 			fallbacks := make([]responsesWebSocketFallback, 0, responsesWebSocketMaxAttempts-nextAttempt+2)
@@ -288,6 +282,42 @@ func (c *ResponsesClient) Stream(ctx context.Context, req ResponsesRequest, debu
 	}
 
 	return c.streamHTTPPrepared(ctx, httpPayload, buildFullInput, responseStateGeneration, debugRaw)
+}
+
+func responsesRequestInputBuilders(req ResponsesRequest) (buildFull, buildContinuation func() []ResponsesInputItem) {
+	options := responsesInputOptions{policy: req.FileUploadPolicy, audioInput: req.AudioInput, video: req.video}
+	fullInput := req.Input
+	fullInputBuilt := req.Input != nil
+	buildFullInput := func() []ResponsesInputItem {
+		if fullInputBuilt {
+			return fullInput
+		}
+		if req.ExtractInstructionsFromMessages {
+			_, fullInput = buildResponsesInputWithInstructions(req.Messages, options)
+		} else {
+			fullInput = buildResponsesInput(req.Messages, options)
+		}
+		fullInputBuilt = true
+		return fullInput
+	}
+
+	continuationInput := []ResponsesInputItem(nil)
+	continuationBuilt := false
+	buildContinuationInput := func() []ResponsesInputItem {
+		if continuationBuilt {
+			return continuationInput
+		}
+		if len(req.Messages) > 0 {
+			continuationInput = buildResponsesContinuationInput(req.Messages, options, req.IncludeDeveloperInContinuation)
+			continuationInput = trimResponsesContinuationToDiscoveryOutput(continuationInput)
+		} else {
+			continuationInput = filterToNewInput(buildFullInput())
+		}
+		continuationBuilt = true
+		return continuationInput
+	}
+
+	return buildFullInput, buildContinuationInput
 }
 
 func (c *ResponsesClient) streamHTTPPrepared(ctx context.Context, httpPayload ResponsesRequest, buildFullInput func() []ResponsesInputItem, responseStateGeneration uint64, debugRaw bool) (Stream, error) {
@@ -413,8 +443,9 @@ func (c *ResponsesClient) streamHTTPPrepared(ctx context.Context, httpPayload Re
 
 		var lastEventType string
 		var eventData []byte
-		handler := newResponsesStreamEventHandler(client, responseStateGeneration, debugRaw, "Responses API SSE", !client.DisableServerState, httpPayload.SessionID, httpPayload.suppressReasoningSummaryDeltas())
+		handler := newResponsesStreamEventHandler(client, responseStateGeneration, debugRaw, "Responses API SSE", httpPayload.httpResponseStateAllowed(client), httpPayload.SessionID, httpPayload.suppressReasoningSummaryDeltas())
 		handler.diagnosticText = providerhttp.NewDiagnosticRedactor(client.directConfiguredHeaders())
+		handler.ordered = httpPayload.orderedOutput()
 		sawTerminal := false
 
 		flushEvent := func() (bool, error) {
@@ -720,7 +751,7 @@ func (c *ResponsesClient) websocketServerStateEnabled() bool {
 func trimResponsesContinuationToDiscoveryOutput(input []ResponsesInputItem) []ResponsesInputItem {
 	lastOutput := -1
 	for i, item := range input {
-		if len(item.Raw) == 0 {
+		if len(item.Raw) == 0 || videoOutputType(item.Type) {
 			continue
 		}
 		var ref struct {
@@ -751,7 +782,7 @@ func filterToNewInput(input []ResponsesInputItem) []ResponsesInputItem {
 			start--
 			continue
 		}
-		if item.Type == "function_call_output" {
+		if item.Type == "function_call_output" || videoOutputType(item.Type) {
 			sawToolOutput = true
 			start--
 			continue

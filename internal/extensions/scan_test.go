@@ -16,6 +16,7 @@ func TestStaticCheckFlagsRiskyPatterns(t *testing.T) {
 	cases := []struct {
 		name, file, code, rule string
 	}{
+		{"project chat", "main.js", "await ui.sessions.create({ projectId, agent })", "session-create"},
 		{"fetch", "main.js", "fetch('/x')", "network"},
 		{"beacon", "main.js", "navigator.sendBeacon(u, d)", "network"},
 		{"websocket", "main.js", "const s = new WebSocket(u)", "network"},

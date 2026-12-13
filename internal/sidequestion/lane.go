@@ -84,6 +84,8 @@ type Lane struct {
 // TurnRequest is everything one lane turn needs. Both the TUI and the web
 // runtime build this instead of repeating the provider/budget/request prelude.
 type TurnRequest struct {
+	// Action requests a proposal only. The caller owns authorization and dispatch.
+	Action          Action
 	Question        string
 	Anchor          Anchor
 	History         []Entry
@@ -119,6 +121,7 @@ type TurnRequest struct {
 
 // Turn is one prepared lane turn.
 type Turn struct {
+	action   Action
 	lane     *Lane
 	mode     TurnMode
 	provider core.Provider
@@ -248,7 +251,10 @@ func (l *Lane) Close() {
 			// A running turn is no longer the lane's current turn, so its own
 			// completion releases the provider. Releasing here too would clean up
 			// an in-flight process twice.
-			provider = nil
+			// A standalone action, however, owns a different provider.
+			if pending.mode != TurnReplay {
+				provider = nil
+			}
 		} else if !pending.released {
 			// A turn prepared but never started has no completion to wait for, so
 			// its provider would otherwise leak.
@@ -317,13 +323,23 @@ func (l *Lane) PrepareTurn(request TurnRequest) (*Turn, error) {
 		if request.PrepareReplayAnchor != nil {
 			replayAnchor = request.PrepareReplayAnchor(CloneMessages(replayAnchor))
 		}
-		messages, err := BuildMessagesWithByteBudget(replayAnchor, request.History, question,
-			request.ProviderKey, request.Model, request.InputLimit, llm.HelperPromptByteBudget(provider))
+		req, err := buildReplayRequest(request, provider, replayAnchor, question)
 		if err != nil {
 			cleanupProvider(provider)
 			return nil, core.Request{}, err
 		}
-		return provider, buildTurnRequest(request, messages, request.Anchor.Provider.WorkingDir, request.SessionID), nil
+		return provider, req, nil
+	}
+
+	// An action borrows the pending slot, never the branch or its resume state.
+	if request.Action != "" {
+		provider, req, err := replay()
+		if err != nil {
+			return nil, err
+		}
+		turn := l.startTurnLocked(TurnReplay, provider, req, nil, nil)
+		turn.action = request.Action
+		return turn, nil
 	}
 
 	if l.canContinueLocked(request) {
@@ -439,6 +455,9 @@ func (t *Turn) Run(ctx context.Context, emit func(core.Event)) (result Result, e
 	// finishTurn must run even if the gate callback, the replay fallback or the
 	// provider panics, or the lane stays wedged on a turn that never completes.
 	defer func() { t.lane.finishTurn(t, result, err) }()
+	if t.action != "" {
+		return t.runAction(ctx)
+	}
 	t.downgradeStaleFork()
 	if t.failure != nil {
 		return Result{}, t.failure
@@ -483,7 +502,7 @@ func (t *Turn) claim() bool {
 	l := t.lane
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if t.cancelled {
+	if t.cancelled || (t.action != "" && (t.started || t.released)) {
 		return false
 	}
 	t.started = true

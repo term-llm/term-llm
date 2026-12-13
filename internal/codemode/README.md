@@ -55,8 +55,9 @@ and the before/after arithmetic are in the code-mode guide.
 
 Four nested executing tools per session and sixteen per process remain shared,
 not multiplied by cell count. Human prompts and prompt-mutex waiters park shared execution permits until
-they can resume safely. Normal turn completion preserves cells, explicit Stop
-cancels the entire session, and reset/teardown cancel owned machines. Eight recent
+they can resume safely. Normal turn completion preserves cells except those that
+used session recall. Explicit Stop cancels the entire session, and reset/teardown
+cancel owned machines. Eight recent
 terminal records/session retain bounded output (drained receipts expire first, otherwise oldest); undelivered images share a
 32 MiB/session cap. New cells read snapshots; successful explicit set/delete write
 sets merge atomically, with last-successful-committer wins on the same key.
@@ -71,6 +72,11 @@ Script exposure is independent of permission kind. Concrete tools declare
 lives in tool descriptors, while the engine enforces finishing and script-lifecycle
 invariants, admitted identity and live permission narrowing for every call.
 `Object.keys(tools)` enumerates the cell ceiling, not every directly callable tool.
+
+Session recall is available to `spawn_script` only for tools offered in its
+originating run. A cell that uses recall cannot commit its write set or carry
+unread output into another run. Mark every subsequent observation for omission
+from compaction, including waits that no longer carry the nested call audit.
 
 Configured agent lifecycle services must retain the original runner and child
 registry; controls must not be reconstructed before spawn exists. Plan updates use

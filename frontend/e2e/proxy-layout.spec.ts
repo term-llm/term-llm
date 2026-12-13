@@ -198,6 +198,74 @@ test('proxy mobile layout keeps navigation and the preset picker usable at narro
   }
 });
 
+test('Admin request header presets edit a draft before a keyboard save', async ({
+  page,
+}, testInfo) => {
+  let rules = ['X-Employee'];
+  let revision = snapshot.revision;
+  await page.route('http://proxy.test/_proxy/api/state', (route) =>
+    route.fulfill({ json: { ...snapshot, revision, strip_request_headers: rules } }),
+  );
+  await page.route('http://proxy.test/_proxy/api/strip-request-headers', (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('PUT');
+    expect(request.headers()['x-csrf-token']).toBe(snapshot.csrf);
+    expect(request.postDataJSON().revision).toBe(revision);
+    rules = request.postDataJSON().strip_request_headers;
+    return route.fulfill({ json: { revision: ++revision } });
+  });
+  await page.goto('http://proxy.test/_proxy/?tab=admin');
+  const editor = page.getByRole('textbox', { name: 'Headers to remove' });
+  const save = page.getByRole('button', { name: 'Save header rules' });
+  await expect(editor).toHaveValue('X-Employee');
+  await expect(save).toBeDisabled();
+  const cloudflare = page.getByRole('button', { name: 'Cloudflare Tunnel', exact: true });
+  await cloudflare.focus();
+  await page.keyboard.press('Enter');
+  await expect(editor).toHaveValue('X-Employee\nCF-*\nX-CF-*\nTrue-Client-IP');
+  await expect(page.getByRole('group', { name: 'Add a preset' }).getByRole('status')).toHaveText(
+    'Added 3 Cloudflare Tunnel rules. CF-* also removes Cloudflare AI Gateway headers. Review before saving.',
+  );
+  expect(await editor.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await expect(save).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Discard changes' })).toBeEnabled();
+  expect(revision).toBe(snapshot.revision);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: testInfo.outputPath('admin-request-headers.png'), fullPage: true });
+  await editor.fill('X-Employee\nCF-Access-*');
+  await save.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Request headers', exact: true })).toBeFocused();
+  expect(rules).toEqual(['X-Employee', 'CF-Access-*']);
+  expect(revision).toBe(snapshot.revision + 1);
+  await page.reload();
+  await expect(editor).toHaveValue('X-Employee\nCF-Access-*');
+  await expect(save).toBeDisabled();
+});
+
+test('Admin shows file-managed request headers read-only on narrow screens', async ({
+  page,
+}, testInfo) => {
+  const rules = ['X-Employee', `X-${'a'.repeat(126)}`];
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.route('http://proxy.test/_proxy/api/state', (route) =>
+    route.fulfill({ json: { ...snapshot, mode: 'file', strip_request_headers: rules } }),
+  );
+  await page.goto('http://proxy.test/_proxy/?tab=admin');
+  await expect(page.getByText(rules[1], { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reload file' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save header rules' })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Add a preset' })).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('admin-file-headers.png'), fullPage: true });
+});
+
 test('Admin separates configuration download from replacement without nested disclosures', async ({
   page,
 }, testInfo) => {
@@ -225,7 +293,7 @@ test('Admin separates configuration download from replacement without nested dis
   expect(download.suggestedFilename()).toBe('routes.yaml');
   expect(readFileSync((await download.path())!, 'utf8')).toBe(yaml);
   await expect(page.locator('.toast-region').getByRole('status')).toContainText(
-    'Route configuration downloaded',
+    'Configuration downloaded',
   );
   await page.getByLabel('Import source', { exact: true }).selectOption('paste');
   await expect(page.getByLabel('Route configuration YAML')).toBeVisible();
@@ -245,7 +313,7 @@ test('Admin separates configuration download from replacement without nested dis
   await page.getByRole('button', { name: 'Replace routes from YAML' }).click();
   expect((await replacement).postDataJSON()).toEqual({ revision: 1, yaml });
   await expect(page.locator('#proxy-app > [role="status"]')).toContainText(
-    'Route configuration replaced',
+    'Configuration imported',
   );
 });
 

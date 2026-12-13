@@ -14,6 +14,7 @@ import (
 	planpkg "github.com/term-llm/term-llm/internal/plan"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 	"github.com/term-llm/term-llm/internal/session/modelevidence"
+	"github.com/term-llm/term-llm/internal/session/titledb"
 )
 
 func (s *SQLiteStore) Create(ctx context.Context, sess *Session) error {
@@ -367,6 +368,32 @@ func (s *SQLiteStore) UpdateGeneratedTitle(ctx context.Context, id, shortTitle, 
 		return fmt.Errorf("session not found %s: %w", id, ErrNotFound)
 	}
 	return nil
+}
+
+func titleRefreshArgs(sess *Session, responseID string) []any {
+	return []any{sess.ID, sess.Agent, sess.ProjectID, sess.TitleBasisMsgSeq, sess.GeneratedShortTitle, sess.GeneratedLongTitle, responseID}
+}
+
+func (s *SQLiteStore) TitleRefreshMessages(ctx context.Context, sess *Session, responseID string, limit int) ([]Message, error) {
+	if s.cfg.ReadOnly {
+		return nil, nil
+	}
+	query := titledb.Excerpt(s.messageSelectCols(), trimmedMessageTextSQL("m"))
+	args := append(titleRefreshArgs(sess, responseID), limit, syntheticCompactionAckText)
+	return queryMessages(ctx, s.queryDB(), "load recent title messages", query, args...)
+}
+
+func (s *SQLiteStore) RefreshGeneratedTitle(ctx context.Context, sess *Session, responseID, short, long string, basis int) (bool, error) {
+	if s.cfg.ReadOnly {
+		return false, nil
+	}
+	var updated bool
+	err := retryOnBusy(ctx, 5, func() error {
+		var err error
+		updated, err = titledb.Save(ctx, s.db, titleRefreshArgs(sess, responseID), short, long, basis)
+		return err
+	})
+	return updated, err
 }
 
 // MarkTitleSkipped sets title_skipped_at on a session without bumping updated_at.

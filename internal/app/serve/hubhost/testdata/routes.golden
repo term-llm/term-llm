@@ -1,5 +1,6 @@
 extensions * /admin/extensions/activate serve-auth wrappers=auth(cors(h))
 extensions * /admin/extensions/config serve-auth wrappers=auth(cors(h))
+extensions * /admin/extensions/db serve-auth wrappers=auth(cors(h))
 extensions * /admin/extensions/reload serve-auth wrappers=auth(cors(h))
 extensions * /admin/extensions/status serve-auth wrappers=auth(cors(h))
 extensions * /extensions/ serve-auth wrappers=auth(h)
@@ -47,6 +48,8 @@ passkey * /auth/recover outer-admits=anon,hub-bearer,node-missing,node-bad,node-
 passkey * /auth/setup outer-admits=anon,hub-bearer,node-missing,node-bad,node-good,node-unknown,registration,OPTIONS,session wrappers=h
 web * / public wrappers=cors(h)
 web * / public wrappers=cors(h)
+web * /admin/agents/files serve-auth wrappers=auth(cors(h))
+web * /admin/memory serve-auth wrappers=auth(cors(h))
 web * /api/sessions/ serve-auth wrappers=auth(cors(h))
 web * /auth/security public wrappers=h
 web * /dist/hub.css public wrappers=h
@@ -103,6 +106,7 @@ web * /v2/jobs serve-auth wrappers=auth(cors(h))
 web * /v2/jobs/ serve-auth wrappers=auth(cors(h))
 web * /v2/runs serve-auth wrappers=auth(cors(h))
 web * /v2/runs/ serve-auth wrappers=auth(cors(h))
+web GET /admin/jobs serve-auth wrappers=auth(cors(h))
 web GET /v1/live/sessions/{liveID}/audio serve-auth wrappers=auth(h)
 web POST /v1/linked-uploads serve-auth wrappers=auth(h)
 widgets * /admin/widgets/ serve-auth wrappers=auth(cors(h))

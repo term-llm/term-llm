@@ -53,6 +53,12 @@ func WithImmediateMigrationTx(ctx context.Context, db *sql.DB, fn func(Executor)
 		return fmt.Errorf("get migration connection: %w", err)
 	}
 	defer conn.Close()
+	return WithImmediateConnTx(ctx, conn, func() error { return fn(connExecutor{ctx: ctx, conn: conn}) })
+}
+
+// WithImmediateConnTx runs fn in a write transaction on a connection owned by
+// the caller. Use this when the operation also needs connection-local policy.
+func WithImmediateConnTx(ctx context.Context, conn *sql.Conn, fn func() error) (err error) {
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return fmt.Errorf("begin immediate migration transaction: retryable SQLite lock acquisition failed (configured busy_timeout may have expired): %w", err)
 	}
@@ -74,7 +80,7 @@ func WithImmediateMigrationTx(ctx context.Context, db *sql.DB, fn func(Executor)
 		}
 	}()
 
-	if callbackErr := fn(connExecutor{ctx: ctx, conn: conn}); callbackErr != nil {
+	if callbackErr := fn(); callbackErr != nil {
 		return callbackErr
 	}
 	if err := ctx.Err(); err != nil {

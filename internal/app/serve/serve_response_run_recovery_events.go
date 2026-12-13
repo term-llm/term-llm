@@ -92,7 +92,7 @@ func (r *responseRun) applyRecoveryResponseGuardianReview(event string, payload 
 
 func (r *responseRun) applyRecoveryResponseSteering(event string, payload map[string]any) {
 	text := stringValue(payload["text"])
-	attachments := attachmentsFromPayload(payload["attachments"])
+	attachments := cloneRecoveryMaps(payload["attachments"])
 	explicitID := stringValue(payload["client_message_id"])
 	if text == "" && len(attachments) == 0 && explicitID == "" {
 		return
@@ -324,6 +324,7 @@ func (r *responseRun) applyRecoveryResponseToolExecEnd(event string, payload map
 					group.Tools[i].Status = "error"
 					group.Tools[i].ResultStatus = "error"
 				}
+				group.Tools[i].ContentParts = cloneRecoveryMaps(payload["content_parts"])
 				group.Tools[i].Images = appendUniqueStrings(group.Tools[i].Images, images...)
 				group.Tools[i].Media = appendUniqueWebMedia(group.Tools[i].Media, media...)
 				if succeeded && callID != "" && group.Tools[i].Name == tools.AskUserToolName && askUserAnswer != "" {
@@ -384,7 +385,7 @@ func (r *responseRun) applyRecoveryResponseFailed(event string, payload map[stri
 	})
 	r.currentAssistant = -1
 }
-func attachmentsFromPayload(v any) []map[string]any {
+func cloneRecoveryMaps(v any) []map[string]any {
 	switch items := v.(type) {
 	case []map[string]any:
 		out := make([]map[string]any, 0, len(items))

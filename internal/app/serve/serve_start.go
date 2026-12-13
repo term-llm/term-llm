@@ -213,7 +213,7 @@ func runServeWith(parentCtx context.Context, deps serveDeps, opts *Options, args
 		return err
 	}
 
-	webAgentSettings, err := webagents.Resolve(cfg, agentName, availableAgentNames, projectsEnabled, hasWeb, opts.Tools, deps.Flags.Tools)
+	webAgentSettings, err := webagents.Resolve(cfg, agentName, availableAgentNames, projectsEnabled, hasWeb, webDefaultAgentOverride(opts, deps.Flags))
 	if err != nil {
 		return err
 	}
@@ -330,10 +330,9 @@ func runServeWith(parentCtx context.Context, deps serveDeps, opts *Options, args
 				locationSharingDisabled: locationSharingDisabled,
 				sidebarSessions:         append([]string(nil), sidebarSessions...),
 				agentName:               agentName,
-				agentNames:              append([]string(nil), availableAgentNames...),
-				projectDefaultAgent:     webAgentSettings.ProjectDefaultAgent,
-				agentPickerCommon:       append([]string{}, webAgentSettings.PickerCommon...),
-				agentApprovalActions:    webAgentSettings.ApprovalActions,
+				webAgents:               webAgentSettings,
+				agentTools:              opts.Tools,
+				agentToolsSet:           deps.Flags.Tools,
 				corsOrigins:             append([]string(nil), opts.CORSOrigins...),
 				filesDir:                resolveFilesDir(opts.FilesDir, cfg),
 				writeDirs:               resolveServeWriteDirs(opts.WriteDirs, cfg),
@@ -368,6 +367,7 @@ func runServeWith(parentCtx context.Context, deps serveDeps, opts *Options, args
 				return getErr == nil && sess != nil
 			})),
 		}
+		s.installAgentChoices(availableAgentNames)
 		s.authors.Initialize(ctx, store)
 		if s.linkedDevices, err = linkeddevices.NewServeHost(hasWeb, ctx, store, agentName, opts.BasePath, requireAuth || browserAuth != nil, s.cfg.nodeLabel(), resolvedApproval.Mode.String(), cfg, authorship.PairingApprover); err != nil {
 			return err
@@ -377,6 +377,7 @@ func runServeWith(parentCtx context.Context, deps serveDeps, opts *Options, args
 			if err != nil {
 				return fmt.Errorf("extensions: %w", err)
 			}
+			defer s.extensions.closeDatabases()
 		}
 		if hasJobs {
 			jobsV2, err = newServeJobsV2Manager(cfg, opts.JobsWorkers, resolvedApproval, s.notifyJobsV2RunDone, deps.SessionStore, deps.MemoryPaths, *opts, deps.DebugRaw)

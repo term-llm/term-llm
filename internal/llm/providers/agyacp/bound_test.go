@@ -42,7 +42,10 @@ func TestBoundACPLaunches(t *testing.T) {
 	}
 	if os.Getenv("TERM_LLM_TEST_BOUND_ACP") == "" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestBoundACPLaunches$")
-		cmd.Env = append(os.Environ(), "TERM_LLM_TEST_BOUND_ACP=1", "GODEBUG=x509usefallbackroots=1")
+		// Go 1.27.5 can stall GC for the entire ACP handshake while another
+		// goroutine is in Cmd.Wait (go.dev/issue/81759). Disable automatic GC
+		// only in this short-lived fixture until the go.dev/issue/83882 backport.
+		cmd.Env = append(os.Environ(), "TERM_LLM_TEST_BOUND_ACP=1", "GODEBUG=x509usefallbackroots=1", "GOGC=off")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("bound worker fixture: %v\n%s", err, out)
 		}

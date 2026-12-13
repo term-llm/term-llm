@@ -99,6 +99,7 @@ func estimateSingleMessageTokens(msg core.Message) int {
 	total := 0
 	for _, part := range msg.Parts {
 		total += EstimateTokens(part.Text)
+		total += core.EstimatePartAudioTokens(part)
 		total += estimateReasoningTextTokens(part)
 		if part.ToolCall != nil {
 			total += EstimateTokens(string(part.ToolCall.Arguments))
@@ -200,12 +201,13 @@ func filterCompactionControlMessages(messages []core.Message, skipBrief string) 
 		if msg.Role == core.RoleSystem || msg.Role == core.RoleDeveloper || msg.Role == core.RoleEvent {
 			continue
 		}
-		if isCompactionControlPromptText(core.MessageText(msg)) {
+		if core.IsStallGuardNudgeMessage(msg) || isCompactionControlPromptText(core.MessageText(msg)) {
 			continue
 		}
 		if i == skipBriefIndex {
 			continue
 		}
+		msg, _ = projectCompactionMessage(msg)
 		out = append(out, msg)
 	}
 	return out
@@ -520,6 +522,7 @@ func (e CompactionEnv) CompactionResultFromBriefPrepared(systemPrompt, brief str
 // compacted context from a <PREVIOUS_TURNS> block, the brief, and any bounded
 // raw suffix selected by the shared compaction split.
 func (e CompactionEnv) SoftCompact(ctx context.Context, provider core.Provider, model, systemPrompt string, messages []core.Message, config CompactionConfig) (*CompactionResult, error) {
+	ctx = withoutRecallAdmission(ctx)
 	if len(messages) == 0 {
 		return nil, fmt.Errorf("no messages to compact")
 	}
@@ -693,7 +696,7 @@ type renderedPreviousTurn struct {
 func previousTurnEntries(messages []core.Message) []previousTurnEntry {
 	latestUserIndex := -1
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == core.RoleUser && !isInternalCompactionSummaryMessage(messages[i]) && strings.TrimSpace(messageStaticText(messages[i])) != "" {
+		if messages[i].Role == core.RoleUser && !core.IsStallGuardNudgeMessage(messages[i]) && !isInternalCompactionSummaryMessage(messages[i]) && strings.TrimSpace(messageStaticText(messages[i])) != "" {
 			latestUserIndex = i
 			break
 		}
@@ -701,6 +704,9 @@ func previousTurnEntries(messages []core.Message) []previousTurnEntry {
 
 	entries := make([]previousTurnEntry, 0, len(messages))
 	for i, msg := range messages {
+		if core.IsStallGuardNudgeMessage(msg) {
+			continue // synthetic control text is not a user instruction to summarize
+		}
 		label := roleLabel(msg.Role)
 		internalCompaction := isInternalCompactionSummaryMessage(msg)
 		if internalCompaction {

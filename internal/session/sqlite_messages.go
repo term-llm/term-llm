@@ -13,6 +13,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	planpkg "github.com/term-llm/term-llm/internal/plan"
+	"github.com/term-llm/term-llm/internal/session/compactiondb"
 	"github.com/term-llm/term-llm/internal/session/modelevidence"
 	"github.com/term-llm/term-llm/internal/session/notificationdb"
 )
@@ -31,10 +32,10 @@ func (s *SQLiteStore) SupportsBatchTranscriptWriter() bool {
 // AppendMessagesWithTranscriptRev atomically appends messages in input order,
 // allocates consecutive sequences, and bumps transcript_rev once.
 func (s *SQLiteStore) AppendMessagesWithTranscriptRev(ctx context.Context, sessionID string, messages []*Message) (int64, error) {
-	return s.appendMessagesWithRush(ctx, sessionID, messages, nil)
+	return s.appendMessagesWithRush(ctx, sessionID, messages, nil, nil)
 }
 
-func (s *SQLiteStore) appendMessagesWithRush(ctx context.Context, sessionID string, messages []*Message, rush *RushOperation) (int64, error) {
+func (s *SQLiteStore) appendMessagesWithRush(ctx context.Context, sessionID string, messages []*Message, rush *RushOperation, idle *idleContextWrite) (int64, error) {
 	if len(messages) == 0 {
 		state, err := s.GetResponseRunStartState(ctx, sessionID)
 		return state.Rev, err
@@ -82,13 +83,12 @@ func (s *SQLiteStore) appendMessagesWithRush(ctx context.Context, sessionID stri
 				return ErrSteeringConflict
 			}
 		}
-		var maxSeq sql.NullInt64
-		if err := conn.QueryRowContext(ctx, `SELECT MAX(sequence) FROM messages WHERE session_id = ?`, sessionID).Scan(&maxSeq); err != nil {
-			return fmt.Errorf("get max sequence: %w", err)
+		firstSequence, err := compactiondb.NextAppendSequence(ctx, conn, sessionID)
+		if idle != nil && err == nil {
+			firstSequence, err = s.startIdleContextWrite(ctx, conn, sessionID, firstSequence, idle)
 		}
-		firstSequence := 0
-		if maxSeq.Valid {
-			firstSequence = int(maxSeq.Int64) + 1
+		if err != nil {
+			return err
 		}
 		ids := make([]int64, len(messages))
 		userTurns := 0
@@ -109,13 +109,8 @@ func (s *SQLiteStore) appendMessagesWithRush(ctx context.Context, sessionID stri
 			if msg.Role == "user" && !msg.CompactionTail {
 				userTurns++
 				lastUserActivity = msg.CreatedAt
-				if err := incorporateNotificationSteeringTx(ctx, conn, sessionID, msg); err != nil {
+				if err := consumeSteeringTx(ctx, conn, sessionID, msg.ClientMessageID); err != nil {
 					return err
-				}
-				if msg.ClientMessageID != "" {
-					if _, err := conn.ExecContext(ctx, `DELETE FROM session_pending_steering WHERE session_id = ? AND id = ?`, sessionID, msg.ClientMessageID); err != nil {
-						return fmt.Errorf("delete pending steering: %w", err)
-					}
 				}
 			}
 			if !msg.CompactionTail && (msg.Role == "user" || msg.Role == "assistant") {
@@ -545,8 +540,8 @@ func (s *SQLiteStore) replaceTranscript(ctx context.Context, sessionID string, m
 		}
 
 		startSeq := -1
-		if !reset {
-			if startSeq, err = s.activeContextStartSeq(ctx, tx, sessionID); err != nil {
+		if !reset && s.hasCompactionSeq {
+			if startSeq, err = compactiondb.ActiveStart(ctx, tx, sessionID, s.hasCompactionCount); err != nil {
 				return err
 			}
 		}
@@ -560,6 +555,13 @@ func (s *SQLiteStore) replaceTranscript(ctx context.Context, sessionID string, m
 		}
 		if err != nil {
 			return err
+		}
+
+		initial, _ := ctx.Value(initialSteeringKey{}).(initialSteering)
+		for _, id := range initial.ids {
+			if err := consumeSteeringTx(ctx, tx, sessionID, id); err != nil {
+				return err
+			}
 		}
 
 		// A whole-transcript rewrite clears any boundary: keeping a stale
@@ -643,7 +645,9 @@ func replaceActiveTailTx(ctx context.Context, tx *sql.Tx, sessionID string, star
 // insertReplacementMessagesTx inserts messages[from:] at sequence base+i.
 // Active-tail rows keep their compaction_tail marker; whole-transcript rows
 // have no boundary to be a tail of.
-func insertReplacementMessagesTx(ctx context.Context, tx *sql.Tx, sessionID string, messages []Message, partsJSON []string, from, base int, keepTailMarker bool) error {
+func insertReplacementMessagesTx(ctx context.Context, tx interface {
+	PrepareContext(context.Context, string) (*sql.Stmt, error)
+}, sessionID string, messages []Message, partsJSON []string, from, base int, keepTailMarker bool) error {
 	if from >= len(messages) {
 		return nil
 	}
@@ -669,85 +673,8 @@ func insertReplacementMessagesTx(ctx context.Context, tx *sql.Tx, sessionID stri
 	return nil
 }
 
-// activeContextStartSeq returns the first sequence of the active context, or
-// -1 when the whole transcript is active. It mirrors LoadActiveMessages: no
-// boundary (HasCompactionBoundary's rule) or a stale one with no rows at or
-// after it both mean the whole transcript, and the rewrite then clears it.
-func (s *SQLiteStore) activeContextStartSeq(ctx context.Context, tx *sql.Tx, sessionID string) (int, error) {
-	if !s.hasCompactionSeq {
-		return -1, nil
-	}
-	query := "SELECT compaction_seq, 0 FROM sessions WHERE id = ?"
-	if s.hasCompactionCount {
-		query = "SELECT compaction_seq, COALESCE(compaction_count, 0) FROM sessions WHERE id = ?"
-	}
-	var startSeq, compactionCount int
-	err := tx.QueryRowContext(ctx, query, sessionID).Scan(&startSeq, &compactionCount)
-	if errors.Is(err, sql.ErrNoRows) {
-		return -1, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("load compaction boundary: %w", err)
-	}
-	if startSeq < 0 || (startSeq == 0 && compactionCount <= 0) {
-		return -1, nil
-	}
-	var active bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ? AND sequence >= ?)", sessionID, startSeq).Scan(&active); err != nil {
-		return 0, fmt.Errorf("load active context: %w", err)
-	}
-	if !active {
-		return -1, nil
-	}
-	return startSeq, nil
-}
-
 func (s *SQLiteStore) updateReplaceMessagesSessionMetadata(ctx context.Context, tx *sql.Tx, sessionID string, now time.Time, clearCompactionBoundary bool) error {
-	setClauses := []string{
-		"updated_at = ?",
-	}
-	args := []any{now}
-	if clearCompactionBoundary {
-		setClauses = append(setClauses, "user_turns = (SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'user')")
-		args = append(args, sessionID)
-	}
-
-	if s.hasLastUserMessageAt {
-		// Preserve existing user-activity semantics: every persisted user row counts,
-		// including any internal context-summary user rows that ReplaceMessages is
-		// asked to make part of the complete transcript.
-		setClauses = append(setClauses, "last_user_message_at = (SELECT MAX(created_at) FROM messages WHERE session_id = ? AND role = 'user')")
-		args = append(args, sessionID)
-	}
-	if s.hasLastMessageAt {
-		// last_message_at drives visible conversation activity and matches
-		// insertMessageAndBumpSession: user/assistant rows count unless they are
-		// retained compaction-tail context.
-		visibleTailClause := ""
-		if s.hasMessageCompactionTail {
-			visibleTailClause = " AND COALESCE(compaction_tail, FALSE) = FALSE"
-		}
-		// The role/created_at index can scan messages from every session for the
-		// MAX with an IN predicate. Keep this work on the target session while
-		// the transaction holds SQLite's writer lock (index added by migration 21).
-		setClauses = append(setClauses, "last_message_at = (SELECT MAX(created_at) FROM messages INDEXED BY idx_messages_session_role WHERE session_id = ? AND role IN ('user', 'assistant')"+visibleTailClause+")")
-		args = append(args, sessionID)
-	}
-	if clearCompactionBoundary {
-		if s.hasCompactionSeq {
-			setClauses = append(setClauses, "compaction_seq = -1")
-		}
-		if s.hasCompactionCount {
-			setClauses = append(setClauses, "compaction_count = 0")
-		}
-	}
-
-	args = append(args, sessionID)
-	query := "UPDATE sessions SET " + strings.Join(setClauses, ", ") + " WHERE id = ?"
-	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-		return fmt.Errorf("update session replacement metadata: %w", err)
-	}
-	return nil
+	return compactiondb.UpdateReplacementMetadata(ctx, tx, sessionID, now, clearCompactionBoundary, compactiondb.ReplacementColumns{LastUserMessageAt: s.hasLastUserMessageAt, LastMessageAt: s.hasLastMessageAt, CompactionTail: s.hasMessageCompactionTail, Sequence: s.hasCompactionSeq, Count: s.hasCompactionCount})
 }
 
 func prepareReplacementMessageParts(messages []Message, stripImageBase64 bool) ([]string, error) {
@@ -775,6 +702,10 @@ func (s *SQLiteStore) CompactMessagesWithCacheRoutingID(ctx context.Context, ses
 	if routingID == "" {
 		routingID = NewID()
 	}
+	partsJSON, err := prepareReplacementMessageParts(messages, s.cfg.StripImageBase64)
+	if err != nil {
+		return err
+	}
 	return retryOnBusy(ctx, 5, func() error {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -782,71 +713,22 @@ func (s *SQLiteStore) CompactMessagesWithCacheRoutingID(ctx context.Context, ses
 		}
 		defer tx.Rollback()
 
-		// Find the current max sequence number
-		var maxSeq int
-		err = tx.QueryRowContext(ctx,
-			"SELECT COALESCE(MAX(sequence), -1) FROM messages WHERE session_id = ?",
-			sessionID).Scan(&maxSeq)
+		startSeq, err := compactiondb.Start(ctx, s.db, tx, sessionID, len(messages))
 		if err != nil {
-			return fmt.Errorf("get max sequence: %w", err)
-		}
-		startSeq := maxSeq + 1
-
-		insertStmt, err := tx.PrepareContext(ctx, `
-			INSERT INTO messages (session_id, role, parts, text_content, duration_ms, turn_index, created_at, sequence, compaction_tail, author_id, client_message_id, response_id, assistant_segment_ordinal, segment_start_sequence, segment_end_sequence)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return fmt.Errorf("prepare message insert: %w", err)
-		}
-		defer insertStmt.Close()
-
-		// Insert new messages starting after the existing ones
-		for i, msg := range messages {
-			msg.SessionID = sessionID
-			msg.Sequence = startSeq + i
-			if msg.CreatedAt.IsZero() {
-				msg.CreatedAt = time.Now()
-			}
-
-			partsJSON, err := msg.PartsJSONForStorage(s.cfg.StripImageBase64)
-			if err != nil {
-				return fmt.Errorf("serialize parts for message %d: %w", i, err)
-			}
-
-			_, err = insertStmt.ExecContext(ctx,
-				sessionID, string(msg.Role), partsJSON, msg.TextContent, msg.DurationMs, msg.TurnIndex, msg.CreatedAt, msg.Sequence, msg.CompactionTail,
-				userAuthorID(msg.Role, msg.AuthorID), msg.ClientMessageID, msg.ResponseID, msg.AssistantSegmentOrdinal, msg.SegmentStartSequence, msg.SegmentEndSequence)
-			if err != nil {
-				return fmt.Errorf("insert message %d: %w", i, err)
-			}
+			return err
 		}
 
-		// The active context boundary and its cache routing ID must become visible together.
-		set := []string{"compaction_seq = ?", "updated_at = ?"}
-		args := []any{startSeq, time.Now()}
-		if s.hasCompactionCount {
-			set = append(set, "compaction_count = COALESCE(compaction_count, 0) + 1")
+		if err := insertReplacementMessagesTx(ctx, tx, sessionID, messages, partsJSON, 0, startSeq, true); err != nil {
+			return err
 		}
-		if s.hasCacheRoutingID {
-			set = append(set, "cache_routing_id = ?")
-			args = append(args, routingID)
-		}
-		query := "UPDATE sessions SET " + strings.Join(set, ", ") + " WHERE id = ?"
-		if _, err := tx.ExecContext(ctx, query, append(args, sessionID)...); err != nil {
-			return fmt.Errorf("update compaction metadata: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM session_provider_state WHERE session_id = ?`, sessionID); err != nil {
-			return fmt.Errorf("reset provider state for compaction: %w", err)
+		if err := compactiondb.Advance(ctx, tx, sessionID, startSeq, routingID, s.hasCompactionCount, s.hasCacheRoutingID); err != nil {
+			return err
 		}
 		rev, err := s.bumpTranscriptRev(ctx, tx, sessionID)
 		if err != nil {
 			return err
 		}
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		s.noteOwnTranscriptRev(sessionID, rev)
-		return nil
+		return s.commitWithOwnTranscriptRev(tx, sessionID, rev)
 	})
 }
 
@@ -1142,7 +1024,7 @@ func (s *SQLiteStore) UndoLastUserTurn(ctx context.Context, sessionID string, ex
 	var targetID int64
 	var targetSeq int
 	var userText string
-	realUserPredicate := realUserMessageSQL("", s.hasMessageCompactionTail)
+	realUserPredicate := realUserMessageSQL("", s.hasMessageCompactionTail) + " AND " + notStallGuardNudgeSQL("")
 	err = conn.QueryRowContext(ctx, `
 		SELECT id, sequence FROM messages
 		WHERE session_id = ? AND sequence >= ? AND `+realUserPredicate+`
@@ -1345,7 +1227,7 @@ func transcriptRowHasDisplayBody(role core.Role, parts []core.Part, planToolCall
 				return true
 			}
 		case core.PartToolResult:
-			if part.ToolResult != nil && (part.ToolResult.IsError || len(part.ToolResult.Images) > 0 || len(part.ToolResult.Media) > 0 || len(part.ToolResult.GuardianReviews) > 0 || part.ToolResult.Name == "update_plan" || part.ToolResult.Name == "ask_user" || planToolCalls[part.ToolResult.ID]) {
+			if part.ToolResult != nil && (part.ToolResult.IsError || core.ToolResultHasDisplayMedia(part.ToolResult) || len(part.ToolResult.GuardianReviews) > 0 || part.ToolResult.Name == "update_plan" || part.ToolResult.Name == "ask_user" || planToolCalls[part.ToolResult.ID]) {
 				return true
 			}
 		}
@@ -1812,7 +1694,7 @@ func (s *SQLiteStore) GetLatestVisibleMessageID(ctx context.Context, sessionID s
 	err := s.queryDB().QueryRowContext(ctx, `
 		SELECT id
 		FROM messages
-		WHERE session_id = ? AND role IN (?, ?)`+compactionTailClause+`
+		WHERE session_id = ? AND role IN (?, ?) AND `+notStallGuardNudgeSQL("")+compactionTailClause+`
 		ORDER BY sequence DESC, id DESC
 		LIMIT 1`, sessionID, string(core.RoleUser), string(core.RoleAssistant)).Scan(&msgID)
 	if errors.Is(err, sql.ErrNoRows) {

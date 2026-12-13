@@ -78,6 +78,17 @@ func CallIDFromContext(ctx context.Context) string {
 	return ""
 }
 
+type videoUploadKey struct{}
+
+func ContextWithVideoUpload(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, videoUploadKey{}, id)
+}
+
+func VideoUploadFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(videoUploadKey{}).(string)
+	return id
+}
+
 // sessionIDKey is the context key for the current session ID.
 const sessionIDKey contextKey = "session_id"
 
@@ -165,6 +176,12 @@ type Provider interface {
 	Stream(ctx context.Context, req Request) (Stream, error)
 }
 
+// ConfiguredProvider identifies a provider by its factory config key. Name is
+// still the display label and can include a model or other runtime metadata.
+type ConfiguredProvider interface {
+	ConfiguredProviderKey() string
+}
+
 // ProviderStateExporter is implemented by stateful providers that can persist
 // opaque conversation transport state outside the user-visible transcript.
 // The returned bytes must be safe to store in the session database.
@@ -248,7 +265,8 @@ func (o ResponsesOptions) IsZero() bool {
 
 // Request represents a single model turn.
 type Request struct {
-	Resume     *Continuation `json:"-"` // Internal same-invocation execution checkpoint.
+	Resume     *Continuation   `json:"-"` // Internal same-invocation execution checkpoint.
+	Persistent *PersistentTurn `json:"-"` // Explicit, single-use root-turn opt-in.
 	Model      string
 	SessionID  string // Optional session ID for provider-side continuity/caching hints
 	WorkingDir string // Optional working directory for local subprocess providers
@@ -340,6 +358,7 @@ const (
 	PartPathNote          PartType = "path_note"          // Persisted branch-context provenance; adjacent text is sent as developer context.
 	PartDiffComment       PartType = "diff_comment"       // Persisted inline-diff anchor metadata; never sent to providers.
 	PartGoalSteering      PartType = "goal_steering"      // Persisted marker for synthetic active-goal user prompts; adjacent text is sent to providers but hidden from human transcripts.
+	PartStallGuardNudge   PartType = "stall_guard_nudge"  // Persisted marker for synthetic stall-guard prompts; the marker and text are hidden from human transcripts.
 	PartJobNotification   PartType = "job_notification"   // Persisted marker for queued-job completion notices; adjacent text is sent to providers, the marker is not.
 	PartConversationStart PartType = "conversation_start" // Persisted immutable time anchor for the conversation; marker is never sent to providers.
 	PartDisplayText       PartType = "display_text"       // Persistence-only visible text; never sent to providers.
@@ -445,6 +464,7 @@ func IsEncryptedReasoningDelta(event Event) bool {
 type Part struct {
 	Type                      PartType
 	Text                      string
+	PromptExcerpt             *string           `json:",omitempty"` // Pre-expansion user text for stall review only. Explicit empty excludes the whole text part.
 	CreatedAt                 int64             `json:",omitempty"` // Display-only first-observed Unix milliseconds for an ordered inline part.
 	ReasoningDisplay          *ReasoningDisplay `json:",omitempty"` // Ordered display-only burst; never provider replay.
 	ReasoningReplayOnly       bool              `json:",omitempty"` // Aggregate reasoning fields are replay-only; display ReasoningDisplay instead.
@@ -564,6 +584,10 @@ func CloneToolActivity(activity *ToolActivity) *ToolActivity {
 // Raw is persisted for provider continuation but omitted from display and exports.
 type ProviderReplayItem struct {
 	Raw json.RawMessage `json:"raw"`
+	// PersistentTurn scopes timing items to their originating live run. The
+	// original wire item is durable, but the authority to replay it is not.
+	PersistentTurn     *PersistentTurn `json:"-"`
+	PersistentDeadline bool            `json:"-"`
 }
 
 // NativeToolDiscoveryRequest is provider-neutral orchestration metadata. Search
@@ -630,6 +654,8 @@ func CloneToolDiscoveryOutput(output *ToolDiscoveryOutput) *ToolDiscoveryOutput 
 // maps returned from registries may be shared across calls; provider code that
 // needs to rewrite a schema must copy it first.
 type ToolSpec struct {
+	// ClientVideo marks the built-in attachment reader, not a same-named client function.
+	ClientVideo bool `json:"-"`
 	Name        string
 	Description string
 	Schema      map[string]interface{}
@@ -664,8 +690,10 @@ type ToolChoice struct {
 
 // ToolCall is a model-requested tool invocation.
 type ToolCall struct {
-	ID   string
-	Name string // Canonical executable name after engine routing.
+	// VideoUploadID binds a live native read to an attached original. It cannot be supplied by tool arguments or restored from history.
+	VideoUploadID string `json:"-"`
+	ID            string
+	Name          string // Canonical executable name after engine routing.
 	// Namespace and ChildName preserve an explicit native provider identity.
 	// They are never reconstructed by splitting Name.
 	Namespace  string `json:",omitempty"`

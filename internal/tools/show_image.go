@@ -135,6 +135,6 @@ func (t *ShowImageTool) Execute(ctx context.Context, args json.RawMessage) (core
 	}
 	return core.ToolOutput{
 		Content: sb.String(),
-		Images:  []string{a.FilePath},
+		Images:  []string{resolvedPath},
 	}, nil
 }

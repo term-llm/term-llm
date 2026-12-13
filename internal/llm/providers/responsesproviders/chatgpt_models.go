@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,7 +31,7 @@ const (
 	// Keep this aligned with the latest stable OpenAI Codex release:
 	// https://github.com/openai/codex/releases/latest
 	// Older client versions receive an older catalog even with a forced refresh.
-	chatGPTModelsClientVersion = "0.167.0"
+	chatGPTModelsClientVersion = "0.177.1"
 	// ChatGPTModelsClientVersion lets the credential proxy request the same catalog.
 	ChatGPTModelsClientVersion = chatGPTModelsClientVersion
 	chatGPTModelsCacheFile     = "chatgpt_models_cache_v2.json"
@@ -78,6 +79,13 @@ func (l *chatGPTReasoningLevels) UnmarshalJSON(data []byte) error {
 }
 
 type chatGPTModelInfo struct {
+	InputModalities []string `json:"input_modalities"`
+	ModelMessages   struct {
+		PersistentTurnBudget struct {
+			Seconds        int `json:"budget_seconds"`
+			RefreshSeconds int `json:"refresh_interval_seconds"`
+		} `json:"persistent_turn_budget"`
+	} `json:"model_messages"`
 	Slug                     string                 `json:"slug"`
 	ID                       string                 `json:"id"`
 	Name                     string                 `json:"name"`
@@ -327,10 +335,11 @@ func (m chatGPTModelInfo) toModelInfo() ModelInfo {
 		outputLimit = fallback.OutputLimit
 	}
 	reasoningEfforts := chatGPTWireReasoningEfforts(m.SupportedReasoningLevels)
-	if len(reasoningEfforts) == 0 && hasFallback {
+	if len(m.SupportedReasoningLevels) == 0 && hasFallback {
 		reasoningEfforts = append([]string(nil), fallback.ReasoningEfforts...)
 	}
-	return ModelInfo{
+	info := ModelInfo{
+		InputModalities:        slices.Clone(m.InputModalities),
 		ID:                     id,
 		DisplayName:            firstNonEmpty(m.DisplayName, m.Title, m.Name),
 		InputLimit:             inputLimit,
@@ -344,6 +353,15 @@ func (m chatGPTModelInfo) toModelInfo() ModelInfo {
 		ReasoningEfforts:       reasoningEfforts,
 		DefaultReasoningEffort: chatGPTWireReasoningEffort(firstNonEmpty(m.DefaultReasoningEffort, m.DefaultReasoningLevel)),
 	}
+	// Codex advertises Persistent alongside efforts, but it is a turn mode.
+	// Keep numeric limits only. Catalog prompts don't belong in user sessions.
+	budget := m.ModelMessages.PersistentTurnBudget
+	if id == Astra63 && slices.Contains(m.SupportedReasoningLevels, "persistent") && budget.Seconds >= 86400 {
+		info.ReasoningModes = []string{"persistent"}
+		info.PersistentBudgetSeconds = budget.Seconds
+		info.PersistentRefreshSeconds = budget.RefreshSeconds
+	}
+	return info
 }
 
 // Ultra is a Codex product mode that combines max effort with subagents. It is
@@ -351,6 +369,9 @@ func (m chatGPTModelInfo) toModelInfo() ModelInfo {
 // effort-only selectors instead.
 func chatGPTWireReasoningEffort(effort string) string {
 	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "persistent" || effort == "disabled" {
+		return ""
+	}
 	if effort == "ultra" {
 		return "max"
 	}
@@ -526,10 +547,7 @@ func loadChatGPTModelsCacheFile(file, expectedVersion, expectedAccountID string)
 	if len(cache.Models) == 0 {
 		return chatGPTModelsCache{}, fmt.Errorf("cached ChatGPT model metadata is empty")
 	}
-	for i := range cache.Models {
-		cache.Models[i].ReasoningEfforts = chatGPTWireReasoningEfforts(cache.Models[i].ReasoningEfforts)
-		cache.Models[i].DefaultReasoningEffort = chatGPTWireReasoningEffort(cache.Models[i].DefaultReasoningEffort)
-	}
+	cache.normalize()
 	return cache, nil
 }
 

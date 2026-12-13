@@ -207,7 +207,7 @@ func (m *Model) suspendForReload(saved *core.Continuation) (tea.Model, tea.Cmd) 
 }
 
 func (m *Model) resumeAfterReload() (tea.Model, tea.Cmd) {
-	if m.reloadContinuation == nil || m.streaming {
+	if m.reloadContinuation == nil || m.streaming || m.chatTurnStopped() || m.chatTransitionBusy() {
 		return m, nil
 	}
 	m.beginMainStreamEpoch()

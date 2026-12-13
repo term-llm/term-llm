@@ -73,13 +73,15 @@ Reports `git`, `sh`, `rg`, `ffprobe`, and `node`, plus the CLI required by each 
 
 ## Exercise automatic compaction locally
 
-The `debug:compaction` provider is a hermetic, zero-cost TUI scenario with a 20k context window. Its deterministic first-turn usage crosses the default compaction threshold; the next turn emits a short internal brief and continues from the compacted context. Start it, send any seed message, then send a second message:
+The `debug:compaction` provider runs locally without credentials or a model. If you don't have a `config.yaml` yet, `chat` still starts first-time setup. Use the temporary config in the smoke test below to skip setup.
+
+The first turn crosses the default compaction threshold in a 20k context window. The next turn produces a short internal brief and continues from the compacted context. To try it interactively, start chat and send two messages:
 
 ```bash
 term-llm chat --provider debug:compaction
 ```
 
-The second turn's status line should progress through the compaction phases. Normal chat should retain a `Context compacted` boundary immediately before the continuation; `Ctrl+O` shows the summary and retained-tail details. No provider credentials, local model, or special configuration are required.
+The second turn's status line should progress through the compaction phases. Normal chat should retain a `Context compacted` boundary immediately before the continuation; `Ctrl+O` shows the summary and retained-tail details.
 
 To exercise tool ordering across the boundary in one agent turn, enable the harmless `glob` tool and send exactly `run the tool compaction probe`:
 
@@ -89,13 +91,23 @@ term-llm chat --provider debug:compaction --tools glob
 
 The deterministic sequence is three `glob` calls, automatic compaction, three more `glob` calls, then a completion message. This is intended for live TUI recordings and regression tests of tool/compaction placement.
 
-For a non-interactive smoke test, use:
+For a non-interactive smoke test, run this in Bash. It uses a temporary config, removes it on exit, and leaves no chat in your session history:
 
 ```bash
-term-llm chat --provider debug:compaction \
-  --auto-send "seed the compaction probe" \
-  --auto-send "continue after compaction"
+(
+  set -e
+  config_home=$(mktemp -d)
+  trap 'rm -rf "$config_home"' EXIT
+  mkdir -p "$config_home/term-llm"
+  printf '%s\n' 'default_provider: debug' > "$config_home/term-llm/config.yaml"
+
+  XDG_CONFIG_HOME="$config_home" term-llm --no-session chat --text --provider debug:compaction \
+    --auto-send "seed the compaction probe" \
+    --auto-send "continue after compaction"
+)
 ```
+
+Look for `Compaction probe continuation complete.` in the second response.
 
 ## Audit CLI provider wire traffic
 

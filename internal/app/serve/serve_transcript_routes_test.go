@@ -626,6 +626,60 @@ func TestHandleSessionMessages_OmitsToolResults(t *testing.T) {
 	}
 }
 
+func TestTranscriptReloadPreservesImageToolOutput(t *testing.T) {
+	for _, name := range []string{tools.ViewImageToolName, tools.ShowImageToolName} {
+		t.Run(name, func(t *testing.T) {
+			srv, store, sess := newTranscriptHandlerServer(t)
+			dir := t.TempDir()
+			srv.cfgRef = &config.Config{Image: config.ImageConfig{OutputDir: dir}}
+			data := makeOrientation6JPEG(t, 8, 4)
+			if err := os.WriteFile(filepath.Join(dir, "sample.jpg"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := &tools.ToolConfig{BaseDir: dir}
+			var tool core.Tool = tools.NewViewImageTool(nil, cfg)
+			if name == tools.ShowImageToolName {
+				tool = tools.NewShowImageTool(nil, cfg)
+			}
+			out, err := tool.Execute(t.Context(), json.RawMessage(`{"file_path":"sample.jpg"}`))
+			if err != nil || out.IsError {
+				t.Fatalf("execute: %v, %s", err, out.Content)
+			}
+			msg := session.NewMessage(sess.ID, core.ToolResultMessageFromOutput("img", name, out, nil), -1)
+			if err := store.AddMessage(t.Context(), sess.ID, msg); err != nil {
+				t.Fatal(err)
+			}
+			_, items, err := store.(session.TranscriptIndexer).GetTranscriptIndex(t.Context(), sess.ID)
+			if err != nil || len(items) != 1 || items[0].Flags&session.TranscriptFlagEmptyBody != 0 {
+				t.Errorf("expected a visible image result in the index: %+v, %v", items, err)
+			}
+			messages, err := store.GetMessages(t.Context(), sess.ID, 0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries := srv.sessionMessageEntries(messages)
+			if len(entries) != 1 || len(entries[0].Parts) != 1 {
+				t.Fatalf("missing image result after reload: %+v", entries)
+			}
+			part := entries[0].Parts[0]
+			var url string
+			if name == tools.ViewImageToolName && len(part.ContentParts) == 2 {
+				url, _ = part.ContentParts[1]["url"].(string)
+			} else if name == tools.ShowImageToolName && len(part.Images) == 1 {
+				url = part.Images[0]
+			}
+			if !strings.HasPrefix(url, "/images/") {
+				t.Fatalf("missing image URL: %+v", part)
+			}
+			rr := httptest.NewRecorder()
+			srv.handleImage(rr, httptest.NewRequest(http.MethodGet, url, nil))
+			if rr.Code != http.StatusOK || !bytes.Equal(rr.Body.Bytes(), data) {
+				t.Fatalf("GET %s: status %d, expected original image", url, rr.Code)
+			}
+		})
+	}
+}
+
 func TestHandleSessionMessages_IncludesToolResultImages(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "sessions.db")
 	store, err := session.NewStore(session.Config{Enabled: true, Path: dbPath})

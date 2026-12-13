@@ -507,7 +507,7 @@ func (p *CursorBinProvider) runCursorCommand(ctx context.Context, args []string,
 	if dispatchErr != nil {
 		cancel()
 	}
-	scanErr := awaitCLIScanner(scanErrCh, runCtx.Done(), owned)
+	scanErr := awaitCLIScanner(scanErrCh, runCtx.Done(), owned, stdout)
 	if scanErr != nil {
 		cancel()
 	}

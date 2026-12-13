@@ -1,7 +1,5 @@
 package chat
 
-import "context"
-
 // Stop records human intent for the targeted execution, unlike generic Cancel.
 // A stale view cannot mark or cancel a replacement.
 func (m *MainRunManager) Stop(sessionID, runID string) bool {
@@ -31,9 +29,6 @@ func (m *MainRunManager) cancelRun(sessionID, runID string, human bool) bool {
 		run.mu.Unlock()
 	}
 	coordinator := m.steeringCoordinator(sessionID)
-	if coordinator != nil {
-		coordinator.cancelled.Store(true)
-	}
 	m.mu.Unlock()
 	if run == nil {
 		return false
@@ -41,13 +36,7 @@ func (m *MainRunManager) cancelRun(sessionID, runID string, human bool) bool {
 	cancelMainRunPendingUI(run)
 	run.cancel()
 	if coordinator != nil {
-		go func() {
-			select {
-			case <-coordinator.admitted:
-				m.releaseFailedSteering(sessionID, coordinator, context.Canceled)
-			case <-m.ctx.Done():
-			}
-		}()
+		coordinator.Cancel()
 	}
 	return true
 }

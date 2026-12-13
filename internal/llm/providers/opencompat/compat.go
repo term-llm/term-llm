@@ -1,6 +1,7 @@
 package opencompat
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -92,6 +93,43 @@ func (e *OutputLimitError) Error() string {
 // DebugFields preserves the provider reason on output-limit error events.
 func (e *OutputLimitError) DebugFields() map[string]any {
 	return map[string]any{"termination_reason": "length"}
+}
+
+// ChatTermination keeps the raw finish reason for errors and limit checks.
+// A refusal can arrive in fragments well before a final finish_reason of "stop".
+type ChatTermination struct {
+	raw        string
+	sawLength  bool
+	sawRefusal bool
+}
+
+// ObserveFinish records a streamed choice finish reason.
+func (s *ChatTermination) ObserveFinish(reason string) {
+	if reason != "" {
+		s.raw = reason
+	}
+	s.sawLength = s.sawLength || reason == "length"
+}
+
+// ObserveMessage records refusals and returns visible and reasoning deltas.
+func (s *ChatTermination) ObserveMessage(m *OAIMessage) (text, reasoning string) {
+	text, _ = m.Content.(string)
+	if m.Refusal != "" {
+		s.sawRefusal = true
+		// Some gateways mirror the refusal into content. Render it only once.
+		if m.Refusal != text {
+			text += m.Refusal
+		}
+	}
+	return text, cmp.Or(m.Reasoning, m.ReasoningContent)
+}
+
+// Reason returns the terminal reason, preferring an explicit refusal.
+func (s ChatTermination) Reason() string {
+	if s.sawRefusal {
+		return "refusal"
+	}
+	return s.raw
 }
 
 // terminationError preserves the raw provider reason on the existing error path.

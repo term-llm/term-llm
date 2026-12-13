@@ -599,18 +599,6 @@ func (m *Model) handleDirectShellOutput(msg directShellOutputMsg) (tea.Model, te
 	return m, waitDirectShellEvent(msg.events)
 }
 
-func (m *Model) cancelDirectShell() (tea.Model, tea.Cmd) {
-	if m.directShellRun == nil {
-		return m, nil
-	}
-	if !m.directShellRun.cancelRequested {
-		m.directShellRun.cancelRequested = true
-		m.directShellRun.cancel()
-		m.bumpContentVersion()
-	}
-	return m.showFooterMuted("Cancelling shell command…")
-}
-
 func (m *Model) handleDirectShellDone(msg directShellDoneMsg) (tea.Model, tea.Cmd) {
 	run := m.directShellRun
 	if run == nil || msg.generation != run.generation {

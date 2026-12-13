@@ -421,3 +421,42 @@ func TestSubagentUsageEventRetainsCacheCounters(t *testing.T) {
 		t.Fatalf("child usage event = %+v", event)
 	}
 }
+
+func TestSpawnRunnerPicksUpAgentFilesSavedByWeb(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Cleanup(SwapProcessSessionInputs(NewSessionInputCoordinator()))
+	cfg := &config.Config{}
+	// This is the runner attached to a different, already open parent chat.
+	runner, err := NewSpawnAgentRunnerWithStore(cfg, false, nil, nil, "parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &serveServer{cfg: serveServerConfig{ui: true, basePath: "/chat"}, cfgRef: cfg}
+	t.Cleanup(srv.closeEventBroker)
+	files := func(version string) map[string]map[string]any {
+		return map[string]map[string]any{
+			"agent.yaml": {"data": []byte("name: ada\ndescription: " + version + "\ninclude: [voice.md]\n")},
+			"system.md":  {"data": []byte("prompt " + version)},
+			"voice.md":   {"data": []byte("voice " + version)},
+		}
+	}
+	saveAgentRefreshFixture(t, srv, "create", files("one"))
+	if names, err := runner.ListSpawnAgentNames(); err != nil || len(names) != 1 || names[0] != "ada" {
+		t.Fatalf("spawnable agents = %v, %v", names, err)
+	}
+	first, err := runner.resolveSpawnAgent("ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveAgentRefreshFixture(t, srv, "update", files("two"))
+	second, err := runner.resolveSpawnAgent("ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Description != "two" || second.SystemPrompt != "prompt two\n\n---\n\nvoice two" {
+		t.Fatalf("next spawn used %q / %q", second.Description, second.SystemPrompt)
+	}
+	if first.Description != "one" || first.SystemPrompt != "prompt one\n\n---\n\nvoice one" {
+		t.Fatal("the save mutated an already-running child definition")
+	}
+}

@@ -110,7 +110,7 @@ func TestProviderAllowedModelsRequestPolicySnapshot(t *testing.T) {
 		t.Fatal("later config mutation changed admitted provider policy")
 	}
 	wrapped := p.(*RetryProvider)
-	if err := wrapped.checkModel("", ""); err != nil {
+	if err := wrapped.checkModel(&core.Request{}); err != nil {
 		t.Fatal("later default override changed provider fallback:", err)
 	}
 }

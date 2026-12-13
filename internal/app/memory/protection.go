@@ -90,6 +90,18 @@ func (p *memoryProtection) excluded(fragPath string) bool {
 	return false
 }
 
+const maxFragmentWriteBytes = 8192
+
+func validateFragmentContent(content string) error {
+	if strings.TrimSpace(content) == "" {
+		return errors.New("content cannot be empty")
+	}
+	if len(content) > maxFragmentWriteBytes {
+		return fmt.Errorf("content exceeds %d bytes", maxFragmentWriteBytes)
+	}
+	return nil
+}
+
 // Only secret checks belong here. Path/empty/size errors remain ordinary,
 // actionable model tool errors. Check original and exact persisted forms.
 func (p *memoryProtection) fragment(fragPath, content string) error {

@@ -491,7 +491,7 @@ describe('upload reference attachments', () => {
       expect(vi.mocked(restored.endpoints.createResponse).mock.calls[0][0]).toMatchObject({
         input: [{ content: [{ type: 'input_upload', upload_id: uploadID(0) }] }],
       });
-      restored.composer.releaseResources(restored.attachments.value, true);
+      restored.composer.releaseResources(restored.attachments.value);
       expect(sweep).not.toHaveBeenCalled();
       expect(removeBlob).not.toHaveBeenCalled();
     } finally {

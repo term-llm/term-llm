@@ -110,6 +110,11 @@ func (s *HTTP) JobByID(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		if inspectorRequested(r) {
+			job, err := s.jobsV2.getJob(jobID, inspectorJobColumns, inspectorSummaryColumns)
+			writeInspectorRecord(w, "job", inspectJob(job), err)
+			return
+		}
 		job, err := s.jobsV2.GetJob(jobID)
 		if err != nil {
 			wire.WriteOpenAIError(w, http.StatusNotFound, "invalid_request_error", "job not found")
@@ -189,17 +194,31 @@ func (s *HTTP) listJobs(w http.ResponseWriter, r *http.Request) {
 		wire.WriteOpenAIError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
-	items, total, err := s.jobsV2.ListJobs(limit, offset)
+	inspector := inspectorRequested(r)
+	columns, runColumns := jobColumns, RunSummaryColumns
+	if inspector {
+		w.Header().Set("Cache-Control", "private, no-store")
+		columns, runColumns = inspectorJobColumns, inspectorSummaryColumns
+	}
+	items, total, err := s.jobsV2.listJobs(limit, offset, columns, runColumns)
 	if err != nil {
-		wire.WriteOpenAIError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		if inspector {
+			writeInspectorUnavailable(w)
+		} else {
+			wire.WriteOpenAIError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		}
 		return
 	}
 	sort.Slice(items, func(i, j int) bool {
 		return items[i].CreatedAt.After(items[j].CreatedAt)
 	})
+	var data any = items
+	if inspector {
+		data = inspectorJobs(items)
+	}
 	wire.WriteJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   items,
+		"data":   data,
 		"total":  total,
 		"offset": offset,
 		"limit":  limit,
@@ -229,18 +248,31 @@ func (s *HTTP) Runs(w http.ResponseWriter, r *http.Request) {
 	jobID := strings.TrimSpace(r.URL.Query().Get("job_id"))
 	var items []Run
 	var total int
-	if queryBool(r, "summary") {
+	inspector := inspectorRequested(r)
+	switch {
+	case inspector:
+		w.Header().Set("Cache-Control", "private, no-store")
+		items, total, err = s.jobsV2.listRuns(jobID, limit, offset, inspectorSummaryColumns)
+	case queryBool(r, "summary"):
 		items, total, err = s.jobsV2.ListRunSummaries(jobID, limit, offset)
-	} else {
+	default:
 		items, total, err = s.jobsV2.ListRuns(jobID, limit, offset)
 	}
 	if err != nil {
-		wire.WriteOpenAIError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		if inspector {
+			writeInspectorUnavailable(w)
+		} else {
+			wire.WriteOpenAIError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		}
 		return
+	}
+	var data any = items
+	if inspector {
+		data = inspectorRuns(items)
 	}
 	wire.WriteJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   items,
+		"data":   data,
 		"total":  total,
 		"offset": offset,
 		"limit":  limit,
@@ -321,6 +353,10 @@ func (s *HTTP) RunByID(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		wire.WriteOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
+		return
+	}
+	if inspectorRequested(r) {
+		s.inspectRunByID(w, r, runID)
 		return
 	}
 	var run Run

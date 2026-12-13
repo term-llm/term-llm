@@ -13,6 +13,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/credentials"
+	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
 	"github.com/term-llm/term-llm/internal/oauth"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
@@ -343,6 +344,7 @@ func (p *CopilotProvider) streamChatCompletions(ctx context.Context, req Request
 
 		toolState := newCompatToolState()
 		var lastUsage *Usage
+		var termination opencompat.ChatTermination
 		sawVisibleText := false
 		unmarshalErrors := 0
 
@@ -393,12 +395,10 @@ func (p *CopilotProvider) streamChatCompletions(ctx context.Context, req Request
 				}
 			}
 			for _, choice := range chatResp.Choices {
+				termination.ObserveFinish(choice.FinishReason)
 				if choice.Delta != nil {
-					reasoningDelta := choice.Delta.Reasoning
-					if reasoningDelta == "" {
-						reasoningDelta = choice.Delta.ReasoningContent
-					}
-					if content, ok := choice.Delta.Content.(string); ok && content != "" {
+					content, reasoningDelta := termination.ObserveMessage(choice.Delta)
+					if content != "" {
 						if !isLeadingReasoningWhitespaceArtifact(content, reasoningDelta, sawVisibleText) {
 							if hasVisibleTextDelta(content) {
 								sawVisibleText = true
@@ -433,7 +433,7 @@ func (p *CopilotProvider) streamChatCompletions(ctx context.Context, req Request
 				return err
 			}
 		}
-		return send.Send(Event{Type: EventDone})
+		return send.Send(Event{Type: EventDone, TerminationReason: termination.Reason()})
 	}), nil
 }
 

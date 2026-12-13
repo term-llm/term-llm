@@ -2,8 +2,10 @@ package forwardhttp
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/netip"
 	"net/url"
 	"sort"
@@ -98,4 +100,36 @@ func DestinationURL(target *url.URL, path string, in *url.URL) *url.URL {
 	escaped := strings.TrimSuffix(target.EscapedPath(), "/") + "/" + path
 	decoded, _ := url.PathUnescape(escaped)
 	return &url.URL{Scheme: target.Scheme, Host: target.Host, Path: decoded, RawPath: escaped, RawQuery: in.RawQuery, ForceQuery: in.ForceQuery}
+}
+
+// RequestRewrite prepares ReverseProxy's outbound request after it has removed
+// hop-by-hop fields. Strip handles inherited fields before trusted headers are set.
+type RequestRewrite struct {
+	Target                  *url.URL
+	Path                    string
+	Body                    io.ReadCloser
+	Trailers, Headers       http.Header
+	Strip                   func(http.Header)
+	WebSocket, ObserveUsage bool
+}
+
+func (r RequestRewrite) Rewrite(pr *httputil.ProxyRequest) {
+	pr.Out.URL = DestinationURL(r.Target, r.Path, pr.In.URL)
+	pr.Out.Host = r.Target.Host
+	// ReverseProxy clears zero-length bodies; restore the non-replayable sentinel.
+	pr.Out.Body = r.Body
+	pr.Out.Trailer = r.Trailers
+	pr.Out.GetBody = nil
+	r.Strip(pr.Out.Header)
+	if r.WebSocket {
+		pr.Out.Header.Set("Connection", "Upgrade")
+		pr.Out.Header.Set("Upgrade", "websocket")
+	}
+	if r.ObserveUsage {
+		pr.Out.Header.Del("Sec-WebSocket-Extensions")
+		pr.Out.Header.Set("Accept-Encoding", "identity")
+	}
+	for key, values := range r.Headers {
+		pr.Out.Header[key] = append([]string(nil), values...)
+	}
 }

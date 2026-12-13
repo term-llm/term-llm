@@ -68,7 +68,7 @@ func (b *cliMCPBridge) prepare(ctx context.Context, req core.Request, opts cliMC
 		retired.close()
 	}()
 	listener := b.listenerFor(req)
-	b.active.Store(nil)
+	b.deactivate()
 	if len(req.Tools) == 0 || !opts.enabled {
 		retired = listener.detach()
 		if len(req.Tools) > 0 {
@@ -87,9 +87,13 @@ func (b *cliMCPBridge) prepare(ctx context.Context, req core.Request, opts cliMC
 		retired = listener.detach()
 		return cliMCPEndpoint{}, fmt.Errorf("prepare %s MCP tool surface: %w", opts.name, err)
 	}
-	if listener.server != nil && listener.fingerprint == fingerprint {
-		b.active.Store(listener.server)
-		return listener.endpoint, nil
+	if listener.server != nil {
+		if !listener.server.Alive() {
+			runtimeoutput.Warn(opts.name + " MCP bridge listener is no longer alive; restarting")
+		} else if listener.fingerprint == fingerprint {
+			b.active.Store(listener.server)
+			return listener.endpoint, nil
+		}
 	}
 
 	next, err := b.start(ctx, req, opts, specs)
@@ -143,7 +147,7 @@ func (b *cliMCPBridge) finishTurn(req core.Request) {
 		return
 	}
 	b.mu.Lock()
-	b.active.Store(nil)
+	b.deactivate()
 	var retired cliMCPListener
 	if req.Ephemeral {
 		retired = b.ephemeral.detach()
@@ -154,7 +158,7 @@ func (b *cliMCPBridge) finishTurn(req core.Request) {
 
 func (b *cliMCPBridge) abortTurn(req core.Request) {
 	b.mu.Lock()
-	b.active.Store(nil)
+	b.deactivate()
 	retired := b.listenerFor(req).detach()
 	b.mu.Unlock()
 	retired.close()
@@ -169,11 +173,17 @@ func (b *cliMCPBridge) listenerFor(req core.Request) *cliMCPListener {
 
 func (b *cliMCPBridge) close() {
 	b.mu.Lock()
-	b.active.Store(nil)
+	b.deactivate()
 	ephemeral, conversation := b.ephemeral.detach(), b.conversation.detach()
 	b.mu.Unlock()
 	ephemeral.close()
 	conversation.close()
+}
+
+func (b *cliMCPBridge) deactivate() {
+	if server := b.active.Swap(nil); server != nil {
+		server.SetMilestoneObserver(nil)
+	}
 }
 
 func (l *cliMCPListener) detach() cliMCPListener {

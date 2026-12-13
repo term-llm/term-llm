@@ -152,6 +152,7 @@ func (c *Config) bindProxyInference(root, token string, inference map[string]dis
 			served[r.identity()] = p
 		}
 		related, siblings := r.relatedProxyBindings(root, token)
+		binding.InferenceProfile = r.route.Profile
 		binding.RelatedRoots = related
 		bindings = append(bindings, siblings...)
 		if pc.Type == ProviderTypeOpenCodeGo {

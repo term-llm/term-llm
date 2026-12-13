@@ -14,6 +14,7 @@ export interface ServerEventHost {
   startupDone: ReadonlySignal<boolean>;
   activeSessionId: ReadonlySignal<string>;
   reconcileCatalog: () => Promise<void>;
+  agentsChanged: () => void;
   reconcileStatus: () => Promise<void>;
   reconcilePathNote?: (id: string, revision?: number) => Promise<boolean>;
   reconcileActiveSession: (revision?: number) => Promise<void>;
@@ -47,6 +48,12 @@ const sleep = (milliseconds: number, signal: AbortSignal): Promise<void> =>
 /** Owns the server-authored event cursor and transparently moves between SSE and long poll. */
 export class ServerEventCoordinator {
   mode: ServerEventTransport = 'stopped';
+  /** Installed by the lazy DB host. An omitted ID means reconcile all watches. */
+  extensionDBChanged?: (id?: string, revision?: string, scope?: string) => void;
+
+  get signal(): AbortSignal {
+    return this.lifetime.signal;
+  }
 
   private instanceId = '';
   private cursor: number | null = null;
@@ -187,17 +194,17 @@ export class ServerEventCoordinator {
   private setMode(mode: ServerEventTransport): void {
     const wasHealthy = this.isHealthy();
     this.mode = mode;
-    this.services.setEventFeedHealthy(this.isHealthy());
-    if (
-      wasHealthy &&
-      !this.isHealthy() &&
-      !this.services.isDisposed &&
-      !this.lifetime.signal.aborted
-    )
+    const healthy = this.isHealthy();
+    this.services.setEventFeedHealthy(healthy);
+    // SSE can reconnect directly after an interest change without going offline.
+    if (healthy && (mode === 'sse' || !wasHealthy)) this.extensionDBChanged?.();
+    if (wasHealthy && !healthy && !this.services.isDisposed && !this.lifetime.signal.aborted)
       this.host.eventFeedHealthChanged();
   }
 
   private markPrepared(): void {
+    // Agent metadata was injected with the HTML, before we had a replay cursor.
+    if (this.preparedResolve && this.isHealthy()) this.host.agentsChanged();
     this.preparedResolve?.();
     this.preparedResolve = null;
   }
@@ -400,6 +407,8 @@ export class ServerEventCoordinator {
 
   private route(event: ServerEvent): void {
     switch (event.type) {
+      case 'agents.changed':
+        return this.host.agentsChanged();
       case 'session.created':
       case 'session.metadata_changed':
       case 'session.deleted':
@@ -463,6 +472,12 @@ export class ServerEventCoordinator {
         this.statusPending = true;
         if (event.parentSessionId) this.childrenParents.add(event.parentSessionId);
         break;
+      case 'extension.db_changed':
+        return this.extensionDBChanged?.(
+          event.extensionId,
+          event.extensionRevision,
+          event.extensionScope,
+        );
       case 'snapshot.required':
         this.recoveryPending = true;
         this.recoveryReason = event.reason || event.type;

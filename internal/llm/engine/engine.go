@@ -145,11 +145,13 @@ type Engine struct {
 	onUsageCheckpoint UsageCheckpointCallback
 	// onCompaction is called after context compaction completes.
 	onCompaction           CompactionCallback
+	stallGuard             StallGuardOptions // protected by callbackMu
 	callbackMu             sync.RWMutex
 	steeringTransition     *SteeringTransition
 	steeringTransitionDone chan struct{}
-	activeSteeringTools    int
-	steeringToolsSettled   chan struct{}
+	toolWork               workSettlement
+	sessionWork            map[string]*workSettlement
+	unscopedBridgeTools    int
 
 	// Global tool output truncation
 	maxToolOutputChars int // 0 = disabled; truncate tool output to this many runes
@@ -353,11 +355,12 @@ func NewEngine(provider core.Provider, tools *ToolRegistry) *Engine {
 			}
 			// Native provider bridges share the same actual-completion barrier as
 			// engine-managed calls, including after their process is cancelled.
-			if err := e.beginSteeringTool(ctx); err != nil {
+			done, err := e.beginToolWork(ctx, true)
+			if err != nil {
 				return core.ToolOutput{}, err
 			}
-			defer e.actualSteeringToolDone()
-			return tool.Execute(ctx, args)
+			defer done()
+			return e.executeBridgeTool(ctx, name, tool, args)
 		})
 	}
 

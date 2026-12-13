@@ -218,7 +218,7 @@ func ExtractTarball(r io.Reader, subdir string) (map[string][]byte, error) {
 		prefix = subdir + "/"
 	}
 	files := map[string][]byte{}
-	total := 0
+	total, sqlSize := 0, 0
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -230,20 +230,17 @@ func ExtractTarball(r io.Reader, subdir string) (map[string][]byte, error) {
 		if counter.n > maxArchiveBytes {
 			return nil, fmt.Errorf("archive exceeds %d bytes", maxArchiveBytes)
 		}
-		name := h.Name
 		// GitHub wraps the tree in "<owner>-<repo>-<sha>/"; drop that segment.
-		if i := strings.IndexByte(name, '/'); i >= 0 {
-			name = name[i+1:]
-		} else {
+		_, name, _ := strings.Cut(h.Name, "/")
+		rel, selected := strings.CutPrefix(strings.TrimSuffix(name, "/"), prefix)
+		if !selected || rel == "" {
 			continue
 		}
-		name = strings.TrimSuffix(name, "/")
-		if name == "" || !strings.HasPrefix(name, prefix) {
-			continue
-		}
-		rel := strings.TrimPrefix(name, prefix)
-		if rel == "" {
-			continue
+		private := inDatabaseDir(rel) && h.Typeflag != tar.TypeXGlobalHeader
+		if private {
+			if err := checkArchivedDatabaseFile(rel, h, files, sqlSize); err != nil {
+				return nil, err
+			}
 		}
 		switch h.Typeflag {
 		case tar.TypeDir, tar.TypeXGlobalHeader:
@@ -277,6 +274,9 @@ func ExtractTarball(r io.Reader, subdir string) (map[string][]byte, error) {
 		if len(b) > MaxBytes || total > MaxBytes {
 			return nil, fmt.Errorf("extension exceeds %d bytes", MaxBytes)
 		}
+		if private {
+			sqlSize += len(b)
+		}
 		files[rel] = b
 	}
 	if files["extension.yaml"] == nil {
@@ -289,9 +289,31 @@ func ExtractTarball(r io.Reader, subdir string) (map[string][]byte, error) {
 	return files, nil
 }
 
+func checkArchivedDatabaseFile(name string, h *tar.Header, files map[string][]byte, used int) error {
+	if err := checkDatabasePath(name, h.Typeflag == tar.TypeDir); err != nil {
+		return err
+	}
+	if h.Typeflag == tar.TypeDir {
+		return nil
+	}
+	if h.Typeflag != tar.TypeReg {
+		return fmt.Errorf("database file must be a regular file: %s", name)
+	}
+	if _, exists := files[name]; exists {
+		return fmt.Errorf("duplicate database file: %s", name)
+	}
+	if h.Size > int64(maxDatabaseBytes-used) {
+		return fmt.Errorf("database files exceed %d bytes", maxDatabaseBytes)
+	}
+	return nil
+}
+
 // keepInstalled reports whether an installed extension keeps this file: its
-// manifest, the assets the scanner serves, and plain-text docs and licenses.
+// manifest, public assets, private SQL, and plain-text docs and licenses.
 func keepInstalled(rel string) bool {
+	if inDatabaseDir(rel) {
+		return databaseFile(rel)
+	}
 	if rel == "extension.yaml" || supported(rel) {
 		return true
 	}

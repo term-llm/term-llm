@@ -215,7 +215,7 @@ func (c *responsesWebSocketConnection) matchesToolContinuationLocked(previousRes
 	}
 	outputs := make(map[string]struct{}, len(c.continuationCallIDs))
 	for _, item := range input {
-		if item.Type != "function_call_output" {
+		if item.Type != "function_call_output" && !videoOutputType(item.Type) {
 			continue
 		}
 		if _, expected := c.continuationCallIDs[item.CallID]; !expected {
@@ -668,7 +668,7 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 		return nil, err
 	}
 
-	if c.WebSocketServerState && !reused {
+	if (c.WebSocketServerState || wireReq.Persistent != nil) && !reused {
 		// ChatGPT's previous_response_id chain is local to a WebSocket. A fresh
 		// connection cannot continue state created by the socket it replaced.
 		c.clearLastResponseIDIfGeneration(responseStateGeneration, wireReq.SessionID, wireReq.PreviousResponseID)
@@ -731,7 +731,7 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 		defer stopWatchingContext()
 
 		handler := newResponsesStreamEventHandler(c, responseStateGeneration, debugRaw, "Responses WebSocket", c.websocketServerStateEnabled(), wireReq.SessionID, wireReq.suppressReasoningSummaryDeltas())
-		handler.diagnosticText = diagnosticText
+		handler.diagnosticText, handler.ordered = diagnosticText, wireReq.orderedOutput()
 		retriedFullState := false
 		var (
 			protocolEventCount    uint64
@@ -856,7 +856,7 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 					wireReq.PreviousResponseID = ""
 					wireReq.Input = fullRequestInput
 					handler = newResponsesStreamEventHandler(c, responseStateGeneration, debugRaw, "Responses WebSocket", c.websocketServerStateEnabled(), wireReq.SessionID, wireReq.suppressReasoningSummaryDeltas())
-					handler.diagnosticText = diagnosticText
+					handler.diagnosticText, handler.ordered = diagnosticText, wireReq.orderedOutput()
 					if debugRaw {
 						debugRawSection(debugRaw, "Responses WebSocket Full-State Retry", err.Error())
 					}
@@ -897,7 +897,7 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 			// Future continuation checks only compare non-input request metadata. Do
 			// not rebuild or retain the full transcript during local tool execution.
 			lastReq.Input = nil
-			lastReq.Messages = nil
+			lastReq.Messages, lastReq.video = nil, nil
 			lastReq.PreviousResponseID = ""
 			c.wsLastRequest = &lastReq
 		} else {
@@ -905,7 +905,7 @@ func (c *ResponsesClient) streamWebSocketPrepared(ctx context.Context, req Respo
 			responseActive = false
 			lastReq := wireReq
 			lastReq.Input = nil
-			lastReq.Messages = nil
+			lastReq.Messages, lastReq.video = nil, nil
 			lastReq.PreviousResponseID = ""
 			c.wsLastRequest = &lastReq
 		}
@@ -972,7 +972,7 @@ func isPreviousResponseIDRejected(err error) bool {
 
 func (c *ResponsesClient) prepareWebSocketContinuationLocked(req ResponsesRequest, buildContinuationInput func() []ResponsesInputItem, buildFullInput func() []ResponsesInputItem) ResponsesRequest {
 	lastResponseID, _, responseStateSessionID := c.responseState()
-	if responseStateSessionID != req.SessionID {
+	if responseStateSessionID != req.SessionID || req.withoutAudioContinuation || req.omittedVideo {
 		lastResponseID = ""
 	}
 	fullInput := buildFullInput()
@@ -1030,7 +1030,7 @@ func (c *ResponsesClient) prepareWebSocketContinuationLocked(req ResponsesReques
 }
 
 func responsesRequestNonInputEqual(prev, current ResponsesRequest) bool {
-	return prev.Model == current.Model &&
+	return prev.Persistent == current.Persistent && prev.Model == current.Model &&
 		prev.Instructions == current.Instructions &&
 		jsonLikeEqualForCompare(prev.Tools, current.Tools) &&
 		jsonLikeEqualForCompare(prev.ToolChoice, current.ToolChoice) &&
@@ -1404,6 +1404,9 @@ func (c *ResponsesClient) ensureWebSocket(ctx context.Context, req ResponsesRequ
 					}
 					return nil, false, fmt.Errorf("connect Responses WebSocket after re-auth: %w", retryErr)
 				}
+			}
+			if req.Persistent != nil && providerhttp.RetryableStatus(resp.StatusCode) {
+				return nil, false, newHTTPStatusErrorMessagef(resp, nil, "Responses WebSocket handshake failed (status %d): %v", resp.StatusCode, err)
 			}
 			return nil, false, fmt.Errorf("Responses WebSocket handshake failed (status %d): %w", resp.StatusCode, err)
 		}

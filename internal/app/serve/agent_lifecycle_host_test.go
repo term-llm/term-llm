@@ -35,7 +35,7 @@ func TestGoalCancelledBeforeRuntimeAdmissionWithoutStopHook(t *testing.T) {
 	}
 }
 
-func TestFencedTerminalStopPreservesEarlierCompletion(t *testing.T) {
+func TestFencedTerminalStopKeepsEarlierResultsWithoutWaking(t *testing.T) {
 	_, store, rt := newAgentWakeFixture(t, mockprovider.NewMockProvider("debug"))
 	for _, id := range []string{"earlier", "current"} {
 		row := session.AgentRun{ID: id, ParentSessionID: "wake-parent", ParentResponseID: id + "-turn", Status: "completed", UpdatedAt: time.Now()}
@@ -51,7 +51,7 @@ func TestFencedTerminalStopPreservesEarlierCompletion(t *testing.T) {
 	await(t.Context())
 	for _, id := range []string{"earlier", "current"} {
 		row, err := store.GetAgentRun(t.Context(), id)
-		if err != nil || row.WakeSuppressed != (id == "current") {
+		if err != nil || !row.WakeSuppressed || row.Status != "completed" || !row.CollectedAt.IsZero() {
 			t.Fatalf("%s suppression = %t, error = %v", id, row.WakeSuppressed, err)
 		}
 	}

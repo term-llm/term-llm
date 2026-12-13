@@ -153,11 +153,7 @@ func (s *serveServer) authorizeLinkedGoalEdit(ctx context.Context, sessionID str
 		return func() { rt.mu.Unlock(); releaseIdentity() }, nil
 	}
 	rt.interruptMu.Lock()
-	var policy *linkedMCPPolicy
-	if rt.activeInterrupt != nil {
-		policy = rt.activeInterrupt.mcpPolicy
-	}
-	if err := checkLinkedMCPPolicy(ctx, policy); err != nil {
+	if err := rt.activeInterrupt.checkLinkedGuidance(ctx); err != nil {
 		rt.interruptMu.Unlock()
 		releaseIdentity()
 		return nil, err
@@ -195,4 +191,16 @@ func (s *serveServer) linkedRuntimeForRequest(ctx context.Context, sessionID str
 		return nil, false, err
 	}
 	return s.runtimeForRequest(ctx, sessionID)
+}
+
+// Called under interruptMu. A peer may still stop the turn, but cannot inject
+// steering or edit a goal that would be run with the owner's history access.
+func (state *runtimeInterruptState) checkLinkedGuidance(ctx context.Context) error {
+	if state == nil {
+		return errServeSessionBusy
+	}
+	if state.privateHistory && linkedRuntimePrincipal(ctx).DeviceID != "" {
+		return errors.New("this turn has private session history access")
+	}
+	return checkLinkedMCPPolicy(ctx, state.mcpPolicy)
 }

@@ -18,10 +18,24 @@ export const SERVER_EVENT_TYPES = [
   'children.changed',
   'files.changed',
   'snapshot.required',
+  'extension.db_changed',
+  'agents.changed',
 ] as const;
 
 export type ServerEventType = (typeof SERVER_EVENT_TYPES)[number];
 const eventTypes = new Set<string>(SERVER_EVENT_TYPES);
+
+const eventStrings = [
+  ['sessionId', 'session_id'],
+  ['responseId', 'response_id'],
+  ['projectId', 'project_id'],
+  ['parentSessionId', 'parent_session_id'],
+  ['operationId', 'operation_id'],
+  ['reason', 'reason'],
+  ['extensionId', 'extension_id'],
+  ['extensionRevision', 'extension_revision'],
+  ['extensionScope', 'extension_scope'],
+] as const satisfies ReadonlyArray<readonly [keyof ServerEvent, keyof ServeEvent]>;
 
 // Validated and camel-cased UI projection of generated ServeEvent wire JSON.
 export interface ServerEvent {
@@ -38,6 +52,9 @@ export interface ServerEvent {
   runEpoch?: number;
   operationId?: string;
   reason?: string;
+  extensionId?: string;
+  extensionRevision?: string;
+  extensionScope?: string;
 }
 
 export interface ServerEventReady {
@@ -63,10 +80,6 @@ const object = (value: unknown): Record<string, unknown> | null =>
     : null;
 const safeInteger = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
-const optionalString = (source: Record<string, unknown>, key: string): string | undefined => {
-  const value = source[key];
-  return typeof value === 'string' && value ? value : undefined;
-};
 
 export function parseServerEvent(value: unknown): ServerEvent | null {
   const source = object(value);
@@ -88,22 +101,21 @@ export function parseServerEvent(value: unknown): ServerEvent | null {
     (wire.run_epoch !== undefined && !safeInteger(wire.run_epoch))
   )
     return null;
+  const fields: Pick<ServerEvent, (typeof eventStrings)[number][0]> = {};
+  for (const [field, key] of eventStrings) {
+    const text = source[key];
+    if (typeof text === 'string' && text) fields[field] = text;
+  }
+  if (wire.type === 'extension.db_changed' && !fields.extensionId) return null;
   return {
+    ...fields,
     v: 1,
-    sequence: Number(wire.sequence),
+    sequence: wire.sequence,
     instanceId: wire.instance_id,
     type: wire.type as ServerEventType,
-    occurredAt: Number(wire.occurred_at),
-    ...(optionalString(source, 'session_id') ? { sessionId: String(wire.session_id) } : {}),
-    ...(optionalString(source, 'response_id') ? { responseId: String(wire.response_id) } : {}),
-    ...(optionalString(source, 'project_id') ? { projectId: String(wire.project_id) } : {}),
-    ...(optionalString(source, 'parent_session_id')
-      ? { parentSessionId: String(wire.parent_session_id) }
-      : {}),
-    ...(wire.transcript_rev !== undefined ? { transcriptRev: Number(wire.transcript_rev) } : {}),
-    ...(wire.run_epoch !== undefined ? { runEpoch: Number(wire.run_epoch) } : {}),
-    ...(optionalString(source, 'operation_id') ? { operationId: String(wire.operation_id) } : {}),
-    ...(optionalString(source, 'reason') ? { reason: String(wire.reason) } : {}),
+    occurredAt: wire.occurred_at,
+    ...(wire.transcript_rev !== undefined ? { transcriptRev: wire.transcript_rev } : {}),
+    ...(wire.run_epoch !== undefined ? { runEpoch: wire.run_epoch } : {}),
   };
 }
 

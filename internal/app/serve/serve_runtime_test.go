@@ -1122,6 +1122,41 @@ func TestServeRuntimePersistSnapshotDoesNotPublishPendingAssistantBoundary(t *te
 	}
 }
 
+func TestServeRuntimeRoundTripsCodeModeRecallOutput(t *testing.T) {
+	ctx := t.Context()
+	store, err := session.NewSQLiteStore(session.Config{Enabled: true, Path: filepath.Join(t.TempDir(), "sessions.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	sess := &session.Session{ID: "script-recall", Status: session.StatusActive}
+	if err := store.Create(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+
+	const body = "recalled passage"
+	const status = `{"status":"completed"}`
+	result := core.ToolResultMessageFromOutput("observe", "wait_script", core.ToolOutput{
+		Content:      status,
+		ContentParts: []core.ToolContentPart{{Type: core.ToolContentPartText, Text: body}},
+		RecallOutput: true,
+		PreserveJSON: true,
+	}, nil)
+	rt := &serveRuntime{store: store, sessionMeta: sess}
+	if written := rt.appendMessagesDetailed(ctx, sess.ID, []core.Message{result}, 0); !written.Complete || written.Written != 1 {
+		t.Fatalf("append observation: %+v", written)
+	}
+
+	restored := &serveRuntime{store: store}
+	if !restored.restorePersistedHistory(ctx, sess) || len(restored.history) != 1 || len(restored.history[0].Parts) != 1 {
+		t.Fatalf("restore observation: %+v", restored.history)
+	}
+	got := restored.history[0].Parts[0].ToolResult
+	if got == nil || !got.RecallOutput || got.Content != status || core.ToolResultTextContent(got) != body {
+		t.Fatalf("restored observation: %+v", got)
+	}
+}
+
 func TestServeRuntimeAppendMessagesIncrementsUserTurns(t *testing.T) {
 	store := newServeRuntimeTestStore()
 	sess := &session.Session{ID: "sess-append-turns", Status: session.StatusActive}
@@ -1621,9 +1656,7 @@ func TestServeRuntimeRefusesRunWhenInitialSnapshotFails(t *testing.T) {
 	if provider.calls != 0 {
 		t.Fatalf("provider calls after refused run = %d, want 0", provider.calls)
 	}
-	rt.sideQuestion.mu.Lock()
-	anchored := append([]core.Message(nil), rt.sideQuestion.anchor.Messages...)
-	rt.sideQuestion.mu.Unlock()
+	anchored := append([]core.Message(nil), rt.sideQuestion.Anchor().Messages...)
 	for _, msg := range anchored {
 		if core.MessageText(msg) == "current user" {
 			t.Fatal("side questions see the refused, unsaved input")

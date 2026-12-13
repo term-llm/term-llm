@@ -48,7 +48,7 @@ func startSteeringTestRun(t *testing.T, sessionID string, bridges ...*steeringTe
 	manager := NewMainRunManager(context.Background())
 	t.Cleanup(func() { manager.Close(time.Second) })
 	snapshot, err := manager.Start(sessionID, MainRunExecution{Execute: func(ctx context.Context, _ func(ui.StreamEvent)) error {
-		stream, err := eng.Stream(ctx, core.Request{Messages: []core.Message{core.UserText("source")}, Tools: []core.ToolSpec{{Name: "never", Schema: map[string]any{"type": "object"}}}})
+		stream, err := eng.Stream(ctx, core.Request{SessionID: sessionID, Messages: []core.Message{core.UserText("source")}, Tools: []core.ToolSpec{{Name: "never", Schema: map[string]any{"type": "object"}}}})
 		if err != nil {
 			return err
 		}
@@ -96,8 +96,8 @@ func TestTUICancelRushBeforeAdmissionKeepsGuidanceAndAllowsNewRun(t *testing.T) 
 	if engine.SteeringTransitioning() || manager.steeringCoordinator("session") != nil {
 		t.Fatal("cancelled source left an engine freeze")
 	}
-	if len(engine.ListPendingSteering()) != 2 {
-		t.Fatal("cancelled guidance lost")
+	if rows := manager.unsent.List("session"); len(rows) != 2 || len(engine.ListPendingSteering()) != 0 {
+		t.Fatalf("cancelled guidance remains executable or was lost: %+v", rows)
 	}
 	if _, err := manager.Start("session", MainRunExecution{Execute: func(context.Context, func(ui.StreamEvent)) error { return nil }}); err != nil {
 		t.Fatalf("session wedged after cancellation: %v", err)
@@ -105,17 +105,17 @@ func TestTUICancelRushBeforeAdmissionKeepsGuidanceAndAllowsNewRun(t *testing.T) 
 }
 
 func TestTUICancelAfterInputCommitKeepsUnansweredUserRowsVisible(t *testing.T) {
-	model := newTestChatModel(false)
+	model, store := newTurnLeaseTestModel(t)
 	manager, engine, source := startSteeringTestRun(t, model.SessionID())
 	model.mainRunManager = manager
 	model.engine = engine
 	model.mainRunID = source.RunID
-	command, err := manager.Rush(model.SessionID(), source.RunID, engine, nil)
+	command, err := manager.Rush(model.SessionID(), source.RunID, engine, store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	coordinator := manager.steeringCoordinator(model.SessionID())
-	model.steeringHandoff = coordinator.owner.OperationID
+	model.steeringHandoff = coordinator.ID
 	ready := command().(steeringReadyMsg)
 	if ready.err != nil {
 		t.Fatal(ready.err)
@@ -181,7 +181,9 @@ func TestTUICancelRushWaitsForActualBridgedToolWithoutStore(t *testing.T) {
 	bridge := &steeringTestBridge{tool: tool}
 	manager, engine, source := startSteeringTestRun(t, "session", bridge)
 	run := manager.runs["session"]
-	go func() { _, _ = bridge.execute(run.ctx, tool.Spec().Name, json.RawMessage(`{}`)) }()
+	go func() {
+		_, _ = bridge.execute(core.ContextWithSessionID(run.ctx, run.sessionID), tool.Spec().Name, json.RawMessage(`{}`))
+	}()
 	select {
 	case <-tool.started:
 	case <-time.After(3 * time.Second):
@@ -222,8 +224,8 @@ func TestTUICancelRushWaitsForActualBridgedToolWithoutStore(t *testing.T) {
 	if engine.SteeringTransitioning() || manager.steeringCoordinator("session") != nil {
 		t.Fatal("settled cleanup left the session frozen")
 	}
-	if len(engine.ListPendingSteering()) != 2 {
-		t.Fatal("Stop lost guidance")
+	if rows := manager.unsent.List("session"); len(rows) != 2 || len(engine.ListPendingSteering()) != 0 {
+		t.Fatalf("cancelled guidance remains executable or was lost: %+v", rows)
 	}
 }
 
@@ -271,7 +273,9 @@ func TestTUIRushContinuesThroughSourceTerminalUI(t *testing.T) {
 				defer model.detachMainRun()
 				model.setTextareaValue("unsent draft")
 				run := manager.runs[model.SessionID()]
-				go func() { _, _ = bridge.execute(run.ctx, tool.Spec().Name, json.RawMessage(`{}`)) }()
+				go func() {
+					_, _ = bridge.execute(core.ContextWithSessionID(run.ctx, run.sessionID), tool.Spec().Name, json.RawMessage(`{}`))
+				}()
 				select {
 				case <-tool.started:
 				case <-time.After(3 * time.Second):
@@ -419,4 +423,8 @@ func TestRushInitialRowsImmediatelyInvalidateRenderedHistory(t *testing.T) {
 			t.Fatalf("%q absent before provider output: %s", text, view)
 		}
 	}
+}
+
+func queueSteeringText(model *Model, id, text string) {
+	model.queueSteering(id, core.Part{Type: core.PartText, Text: text}, nil)
 }

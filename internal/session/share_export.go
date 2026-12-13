@@ -149,7 +149,7 @@ func SelectShare(messages []Message, anchorMessageID int64, scope ShareScope) (S
 }
 
 func shareMessageVisible(message Message) bool {
-	if message.CompactionTail || message.IsGoalSteering() || engine.IsInternalCompactionSummaryText(message.TextContent) {
+	if message.CompactionTail || message.IsHiddenHarnessPrompt() || engine.IsInternalCompactionSummaryText(message.TextContent) {
 		return false
 	}
 	return true

@@ -78,7 +78,7 @@ func branchMessagePreview(message session.Message, toolCalls map[string]*core.To
 }
 
 func hiddenBranchTreeMessage(message session.Message) bool {
-	if message.CompactionTail || message.IsGoalSteering() || engine.IsInternalCompactionSummaryText(message.TextContent) {
+	if message.CompactionTail || message.IsHiddenHarnessPrompt() || engine.IsInternalCompactionSummaryText(message.TextContent) {
 		return true
 	}
 	for _, part := range message.Parts {

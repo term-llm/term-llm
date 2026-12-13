@@ -3,12 +3,14 @@ package runtime
 import (
 	"fmt"
 
+	"github.com/term-llm/term-llm/internal/classify/backends"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 	"github.com/term-llm/term-llm/internal/search"
+	stallconfigured "github.com/term-llm/term-llm/internal/stallguard/configured"
 	"github.com/term-llm/term-llm/internal/tools"
 )
 
@@ -64,9 +66,29 @@ func NewReadURLToolForConfig(cfg *config.Config) *llm.ReadURLTool {
 // applied (e.g., tool output truncation). All command entry points should use
 // this instead of calling llm.NewEngine directly.
 func NewEngine(provider core.Provider, cfg *config.Config) *engine.Engine {
-	engine := engine.NewEngine(provider, DefaultToolRegistry(cfg))
-	engine.SetMaxToolOutputChars(cfg.Tools.MaxToolOutputChars)
-	return engine
+	e := engine.NewEngine(provider, DefaultToolRegistry(cfg))
+	e.SetMaxToolOutputChars(cfg.Tools.MaxToolOutputChars)
+	if cfg.StallGuardEnabled() {
+		options := engine.StallGuardOptions{Policy: func(provider, model string) engine.StallGuardPolicy {
+			// Built-in effort variants (kimi-…-high) use the base model's entry
+			// unless the entry itself declares the effort.
+			if _, ok := config.ModelConfigForProviderModel(cfg, provider, model); !ok {
+				if base, _ := llm.BaseModelAndEffortForProvider(provider, model); base != "" {
+					model = base
+				}
+			}
+			policy := config.StallGuardForProviderModel(cfg, provider, model)
+			if !policy.Enabled {
+				return engine.StallGuardPolicy{}
+			}
+			return engine.StallGuardPolicy{Shadow: policy.Shadow, MaxNudges: policy.MaxNudges, Threshold: policy.Threshold}
+		}}
+		if gate := stallconfigured.New(cfg, backends.New); gate != nil {
+			options.Gate = gate
+		}
+		e.SetStallGuard(options)
+	}
+	return e
 }
 
 // BuildToolConfig creates a ToolConfig from CLI flags and config defaults.

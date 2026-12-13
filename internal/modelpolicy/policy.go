@@ -54,6 +54,15 @@ func (p Policy) Check(agent, provider, model string) error {
 	return p.CheckWithConfig(nil, agent, provider, model)
 }
 
+// CheckPersistent checks the model the adapter actually sends. An effort-only
+// rule cannot authorize a mode that discards that effort, even via inheritance.
+func (p Policy) CheckPersistent(cfg *config.Config, agent, provider, model string) error {
+	if !llm.SupportsPersistentReasoning(provider, model) {
+		return fmt.Errorf("persistent requires %s on ChatGPT or OpenAI", llm.PersistentModel)
+	}
+	return p.CheckWithConfig(cfg, agent, provider, llm.PersistentModel)
+}
+
 func (p Policy) CheckWithConfig(cfg *config.Config, agent, provider, model string) error {
 	if err := llm.CheckProviderModelAllowed(cfg, provider, model); err != nil {
 		return err

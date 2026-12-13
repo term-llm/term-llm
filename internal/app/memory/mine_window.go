@@ -99,14 +99,14 @@ func formatMessageBound(t time.Time) string {
 	return t.Format(time.RFC3339Nano)
 }
 
-func (opts MineOptions) recordExtractionSources(ctx context.Context, store *memorydb.Store, candidate memoryMineCandidate, start int, r memoryMineLoadResult, paths []string) {
+func (opts MineOptions) recordExtractionSources(ctx context.Context, store *memorydb.Store, candidate memoryMineCandidate, start int, r memoryMineLoadResult, extracted memoryExtractionResult) {
 	ranges := r.EvidenceRanges
 	if !opts.hasMessageBounds() {
 		ranges = []memoryEvidenceRange{{start, r.NextOffset}}
 	}
-	for _, p := range paths {
+	for _, p := range extracted.AffectedPaths {
 		for _, span := range ranges {
-			if err := store.AddFragmentSource(ctx, candidate.Agent, p, candidate.Session.ID, span.Start, span.End); err != nil {
+			if err := store.AddFragmentSourceForID(ctx, candidate.Agent, p, extracted.affectedIDs[p], candidate.Session.ID, span.Start, span.End); err != nil {
 				if !opts.hasMessageBounds() {
 					// Preserve the established default-mode diagnostics.
 					fmt.Fprintf(os.Stderr, "warning: record fragment source %s: %v\n", p, err)

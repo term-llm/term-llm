@@ -18,6 +18,8 @@ type Binding struct {
 	Root  string
 	Kind  string
 	Token string `json:"-"`
+	// InferenceProfile is the advertised proxy profile, never inferred from the URL or a local provider name.
+	InferenceProfile string `json:"-"`
 	// RelatedRoots maps a companion profile to its explicitly delegated endpoint.
 	RelatedRoots map[string]string `json:"-"`
 }

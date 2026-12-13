@@ -11,10 +11,9 @@ import { signal, type ReadonlySignal } from '@preact/signals';
 import { memo } from './memo';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Attachment, Message, ToolCall } from '../domain/types';
-import { windowTranscript } from '../domain/transcript';
+import { toolResultPresentation, windowTranscript } from '../domain/transcript';
 import { useStore } from '../app/context';
 import { Markdown } from './Markdown';
-import { codeModeDisplayTool, isCodeModeTool } from '../domain/code-mode';
 import { AudioMedia } from './AudioMedia';
 import { useAttachmentPreview } from './useAttachmentPreview';
 import {
@@ -279,12 +278,12 @@ function ElapsedDuration({
 }
 
 function OrderedToolOutput({ tool }: { tool: ToolCall }) {
-  if (!tool.contentParts?.length) return <LegacyToolImages tool={tool} />;
+  if (!tool.contentParts?.length) return <ToolImages tool={tool} />;
   return (
     <div class="tool-ordered-output">
       {tool.contentParts.map((part, index) =>
         part.type === 'image' && part.url ? (
-          <LegacyToolImages key={index} tool={{ ...tool, images: [part.url] }} />
+          <ToolImages key={index} tool={tool} images={[part.url]} />
         ) : part.type === 'text' ? (
           <pre class="tool-result" key={index}>
             <code>{part.text}</code>
@@ -295,15 +294,23 @@ function OrderedToolOutput({ tool }: { tool: ToolCall }) {
   );
 }
 
-function LegacyToolImages({ tool }: { tool: ToolCall }) {
+function ToolImages({
+  tool,
+  images = tool.images,
+  label,
+}: {
+  tool: ToolCall;
+  images?: string[];
+  label?: string;
+}) {
   const store = useStore();
   const canMark = canMarkMedia(store);
-  if (!tool.images?.length) return null;
+  if (!images?.length) return null;
   return (
     <div class="tool-legacy-images">
-      {tool.images.map((raw) => {
+      {images.map((raw) => {
         const src = rebaseHubAssetURL(store.config, raw);
-        const name = `${tool.name} output`;
+        const name = label || `${tool.name} output`;
         const markable = tool.status === 'done' && isMarkableMediaURL(src);
         return (
           <span
@@ -571,15 +578,14 @@ const Tool = memo(function Tool({
   resolveMedia?: MarkdownMediaResolver;
 }) {
   const store = useStore();
-  const failed = tool.status === 'error' || tool.resultStatus === 'error';
+  const { codeMode, failed, displayTool, outputInDetails, textResult, hasDetailsResult } =
+    toolResultPresentation(tool);
   const stopped = tool.status === 'cancelled';
   const [localExpanded, setLocalExpanded] = useState(store.thinking.detailsExpanded.value);
   const detailsEpoch = store.thinking.detailsEpoch.value;
   useEffect(() => setLocalExpanded(store.thinking.detailsExpanded.peek()), [store, detailsEpoch]);
   const expanded = controlledExpanded ?? localExpanded;
-  const codeMode = isCodeModeTool(tool.name);
   const summary = codeMode ? '' : toolSummary(tool);
-  const displayTool = codeModeDisplayTool(tool);
   const failureReason = failed
     ? String(displayTool.result || tool.subagent?.error || '').trim()
     : '';
@@ -666,7 +672,7 @@ const Tool = memo(function Tool({
           </span>
         </button>
         <SubagentProgressLine tool={tool} tickElapsed={tickElapsed} />
-        {!codeMode && <OrderedToolOutput tool={tool} />}
+        {!outputInDetails && <OrderedToolOutput tool={tool} />}
         {expanded && (
           <div class="tool-details open">
             {codeMode ? (
@@ -676,15 +682,18 @@ const Tool = memo(function Tool({
             ) : (
               <ToolArguments raw={tool.arguments || ''} />
             )}
-            {codeMode &&
-              (displayTool.result ||
-                displayTool.contentParts?.length ||
-                displayTool.images?.length) && (
-                <>
-                  <div class="tool-details-label">Result</div>
-                  <OrderedToolOutput tool={displayTool} />
-                </>
-              )}
+            {tool.name === 'show_media' &&
+              tool.media?.map(({ reference }) => {
+                const media = reference && resolveMedia?.(reference);
+                return media && media.type === 'image' ? (
+                  <ToolImages
+                    key={reference}
+                    tool={tool}
+                    images={[media.url]}
+                    label={media.caption || media.name}
+                  />
+                ) : null;
+              })}
             <AskUserAnswer answer={tool.askUserAnswer || ''} />
             {tool.guardianReviews?.map((review, index) => {
               const outcome = String(review.outcome || 'notice').toLowerCase();
@@ -702,14 +711,17 @@ const Tool = memo(function Tool({
                 </div>
               );
             })}
-            {displayTool.result &&
-              !displayTool.contentParts?.length &&
-              !failed &&
-              (tool.name !== 'ask_user' || !tool.askUserAnswer) && (
-                <pre class="tool-result">
-                  <code>{displayTool.result}</code>
-                </pre>
-              )}
+            {hasDetailsResult && (
+              <>
+                <div class="tool-details-label">Result</div>
+                <OrderedToolOutput tool={displayTool} />
+              </>
+            )}
+            {textResult && (
+              <pre class="tool-result">
+                <code>{textResult}</code>
+              </pre>
+            )}
             {tool.subagent?.output && (
               <Markdown
                 value={String(tool.subagent.output)}

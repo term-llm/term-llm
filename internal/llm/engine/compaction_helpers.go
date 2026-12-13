@@ -500,6 +500,7 @@ func buildHelperRequestMessages(systemPrompt string, history []core.Message, inp
 // instruction to the existing messages — leveraging prompt cache on providers
 // like Anthropic — and enforces a token budget on the output.
 func (e CompactionEnv) Compact(ctx context.Context, provider core.Provider, model, systemPrompt string, messages []core.Message, config CompactionConfig) (*CompactionResult, error) {
+	ctx = withoutRecallAdmission(ctx)
 	if len(messages) == 0 {
 		return nil, fmt.Errorf("no messages to compact")
 	}

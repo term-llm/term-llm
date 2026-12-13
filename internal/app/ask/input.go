@@ -2,6 +2,7 @@ package ask
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"image"
@@ -30,6 +31,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/filemime"
 	"github.com/term-llm/term-llm/internal/prompt"
 	"github.com/term-llm/term-llm/internal/tools"
+	"github.com/term-llm/term-llm/internal/uploadstore"
 	_ "golang.org/x/image/webp"
 	"golang.org/x/term"
 )
@@ -238,6 +240,17 @@ func prepareAskSource(filename, sourceName string, raw []byte, askCfg config.Ask
 
 func prepareAskStructuredBytes(filename, sourceName string, raw []byte, maxBytes int64) (core.Part, string, error) {
 	filename = sanitizeAskSourceFilename(filename)
+	if mediaType := uploads.NormalizeMediaType(filename, http.DetectContentType(raw), raw); core.AudioMediaType(mediaType) != "" {
+		part, err := uploads.StoreAudioPart(context.Background(), filename, mediaType, raw)
+		if err != nil {
+			return core.Part{}, "", fmt.Errorf("stage %s audio: %w", sourceName, err)
+		}
+		return part, "", nil // An approved original must remain available on resume.
+	}
+	if mt := uploadstore.VideoMediaType(raw); mt != "" {
+		part, err := uploadstore.StoreVideoPart(context.Background(), filename, mt, raw)
+		return part, "", err
+	}
 	if mediaType, extension, width, height, ok := classifyAskImage(raw); ok {
 		filename = askFilenameForMediaType(filename, mediaType, extension)
 		path, err := uploads.SaveBytesWithLimit(filename, raw, maxBytes)
@@ -294,7 +307,7 @@ func buildAskInputMessage(question string, files []askPreparedFile, stdinInline 
 		if len(pending) == 0 {
 			return
 		}
-		parts = append(parts, core.Part{Type: core.PartText, Text: prompt.AskUserPrompt("", pending, "")})
+		parts = append(parts, core.UserPromptPart("", prompt.AskUserPrompt("", pending, "")))
 		pending = pending[:0]
 	}
 
@@ -322,7 +335,7 @@ func buildAskInputMessage(question string, files []askPreparedFile, stdinInline 
 		}
 		text := prompt.AskUserPrompt(question, pending, stdin)
 		if text != "" || len(parts) == 0 {
-			parts = append(parts, core.Part{Type: core.PartText, Text: text})
+			parts = append(parts, core.UserPromptPart(question, text))
 		}
 	}
 	return core.Message{Role: core.RoleUser, Parts: parts}

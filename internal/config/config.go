@@ -86,16 +86,17 @@ type ResponsesPromptCacheConfig struct {
 // metadata here. Alias is the friendly name exposed in pickers/completions;
 // ID is the upstream model string sent to the provider.
 type ProviderModelConfig struct {
-	ID                     string   `mapstructure:"id" yaml:"id,omitempty"`
-	Alias                  string   `mapstructure:"alias" yaml:"alias,omitempty"`
-	ContextWindow          int      `mapstructure:"context_window" yaml:"context_window,omitempty"`
-	MaxOutputTokens        int      `mapstructure:"max_output_tokens" yaml:"max_output_tokens,omitempty"`
-	ParseReasoning         *bool    `mapstructure:"parse_reasoning" yaml:"parse_reasoning,omitempty"`
-	IncludeReasoning       *bool    `mapstructure:"include_reasoning" yaml:"include_reasoning,omitempty"`
-	ThinkingParam          string   `mapstructure:"thinking_param" yaml:"thinking_param,omitempty"`
-	ReasoningEfforts       []string `mapstructure:"reasoning_efforts" yaml:"reasoning_efforts,omitempty"`
-	DefaultReasoningEffort string   `mapstructure:"default_reasoning_effort" yaml:"default_reasoning_effort,omitempty"`
-	VisionVia              string   `mapstructure:"vision_via" yaml:"vision_via,omitempty"`
+	ID                     string              `mapstructure:"id" yaml:"id,omitempty"`
+	Alias                  string              `mapstructure:"alias" yaml:"alias,omitempty"`
+	ContextWindow          int                 `mapstructure:"context_window" yaml:"context_window,omitempty"`
+	MaxOutputTokens        int                 `mapstructure:"max_output_tokens" yaml:"max_output_tokens,omitempty"`
+	ParseReasoning         *bool               `mapstructure:"parse_reasoning" yaml:"parse_reasoning,omitempty"`
+	IncludeReasoning       *bool               `mapstructure:"include_reasoning" yaml:"include_reasoning,omitempty"`
+	ThinkingParam          string              `mapstructure:"thinking_param" yaml:"thinking_param,omitempty"`
+	ReasoningEfforts       []string            `mapstructure:"reasoning_efforts" yaml:"reasoning_efforts,omitempty"`
+	DefaultReasoningEffort string              `mapstructure:"default_reasoning_effort" yaml:"default_reasoning_effort,omitempty"`
+	VisionVia              string              `mapstructure:"vision_via" yaml:"vision_via,omitempty"`
+	StallGuard             *StallGuardOverride `mapstructure:"stall_guard" yaml:"stall_guard,omitempty"`
 }
 
 func (m ProviderModelConfig) DisplayName() string {
@@ -135,6 +136,7 @@ type ProviderConfig struct {
 	Responses                 ResponsesConfig       `mapstructure:"responses"`                   // Advanced Responses API execution controls
 	FileUpload                *FileUploadConfig     `mapstructure:"file_upload"`                 // Optional upload/native-file support overrides
 	VisionVia                 string                `mapstructure:"vision_via"`                  // Optional provider:model route for indirect image understanding
+	StallGuard                *StallGuardOverride   `mapstructure:"stall_guard"`                 // Opt-in stall recovery; see stall_guard.go
 
 	UseNativeSearch *bool `mapstructure:"use_native_search"` // Search behavior: nil means auto (use native if available)
 
@@ -224,6 +226,7 @@ type Config struct {
 	Embed           EmbedConfig               `mapstructure:"embed"`
 	Search          SearchConfig              `mapstructure:"search"`
 	Classify        ClassifyConfig            `mapstructure:"classify" yaml:"classify,omitempty"`
+	StallGuard      StallGuardConfig          `mapstructure:"stall_guard" yaml:"stall_guard"`
 	Reasoning       ReasoningConfig           `mapstructure:"reasoning"`
 	Theme           ThemeConfig               `mapstructure:"theme"`
 	Tools           ToolsConfig               `mapstructure:"tools"`
@@ -327,19 +330,6 @@ type TelegramServeConfig struct {
 	InterruptTimeout int      `mapstructure:"interrupt_timeout" yaml:"interrupt_timeout,omitempty"` // seconds, 0 = default (3)
 }
 
-// CommitConfig configures the native commit workflow.
-type CommitConfig struct {
-	MessageAgent string `mapstructure:"message_agent" yaml:"message_agent,omitempty"`
-}
-
-// EffectiveMessageAgent returns the configured commit agent or the stable default.
-func (c CommitConfig) EffectiveMessageAgent() string {
-	if name := strings.TrimSpace(c.MessageAgent); name != "" {
-		return name
-	}
-	return "commit-message"
-}
-
 // AgentsConfig configures the agent system
 type AgentsConfig struct {
 	UseBuiltin  bool                       `mapstructure:"use_builtin"`  // Enable built-in agents (default true)
@@ -403,18 +393,6 @@ type ToolDiscoveryConfig struct {
 	Strategy       string `mapstructure:"strategy" yaml:"strategy,omitempty"`
 	Threshold      int    `mapstructure:"threshold" yaml:"threshold,omitempty"`
 	MaxActiveTools int    `mapstructure:"max_active_tools" yaml:"max_active_tools,omitempty"`
-}
-
-// ValidateCommit rejects unsafe agent lookup names before registry resolution.
-func (c *Config) ValidateCommit() error {
-	if c == nil {
-		return nil
-	}
-	name := c.Commit.EffectiveMessageAgent()
-	if name == "." || name == ".." || strings.ContainsAny(name, "/\\:*?\"<>|\x00\r\n\t") {
-		return fmt.Errorf("invalid commit.message_agent %q", name)
-	}
-	return nil
 }
 
 // ValidateToolDiscovery rejects invalid loading policy before any MCP server starts.
@@ -1115,21 +1093,6 @@ func providerModelConfigsFromAny(raw any) []ProviderModelConfig {
 		configs = append(configs, cfg)
 	}
 	return configs
-}
-
-func providerModelConfigFromMap(m map[string]any) ProviderModelConfig {
-	return ProviderModelConfig{
-		ID:                     firstNonEmpty(stringFromMap(m, "id"), stringFromMap(m, "model")),
-		Alias:                  stringFromMap(m, "alias"),
-		ContextWindow:          intFromMap(m, "context_window"),
-		MaxOutputTokens:        intFromMap(m, "max_output_tokens"),
-		ParseReasoning:         boolPtrFromMap(m, "parse_reasoning"),
-		IncludeReasoning:       boolPtrFromMap(m, "include_reasoning"),
-		ThinkingParam:          stringFromMap(m, "thinking_param"),
-		ReasoningEfforts:       stringSliceFromMap(m, "reasoning_efforts"),
-		DefaultReasoningEffort: stringFromMap(m, "default_reasoning_effort"),
-		VisionVia:              stringFromMap(m, "vision_via"),
-	}
 }
 
 // ModelConfigForProviderModel returns the configured metadata entry for a model,

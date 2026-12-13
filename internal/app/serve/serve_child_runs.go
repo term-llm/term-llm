@@ -389,13 +389,7 @@ func (h *childRunHandle) publishAskUserPrompt(pending *servePendingAskUser, prom
 	if run == nil {
 		return
 	}
-	payload := map[string]any{"call_id": prompt.CallID, "questions": prompt.Questions, "created_at": prompt.CreatedAt}
-	if prompt.Origin != nil {
-		payload["origin"] = prompt.Origin
-	}
-	if run.appendEvent("response.ask_user.prompt", payload) == nil {
-		pending.bindRun(run)
-	}
+	_ = pending.publishPrompt(run, prompt)
 }
 
 func (h *childRunHandle) AskUserAvailable() bool { return h != nil && h.parentRuntime() != nil }

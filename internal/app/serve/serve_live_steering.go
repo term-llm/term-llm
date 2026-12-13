@@ -57,8 +57,7 @@ func (d *serveLiveDelegator) steerSession(ctx context.Context, sessionID string,
 		id = d.live.id + ":" + id
 	}
 	id = "live-steering:" + id
-	message := core.UserText(live.DelegationPrompt(request.Input, request.TranscriptDelta))
-	message.DisplayText = strings.TrimSpace(request.Input)
+	message := core.ExpandedUserText(strings.TrimSpace(request.Input), live.DelegationPrompt(request.Input, request.TranscriptDelta))
 	var admissionErr error
 	owned := manager.withExpectedActiveRun(sessionID, run.id, run.runEpoch, func() {
 		_, _, admissionErr = runtime.InterruptMessage(linkedLiveContext(ctx, d.live), message, message.DisplayText, id, nil, interruptDeliverySteer)

@@ -55,7 +55,11 @@ type responsesCreateRequest struct {
 	BranchContext       *responsesBranchContextRequest `json:"branch_context,omitempty"`
 	ExpectedRev         *int64                         `json:"expected_rev,omitempty"`
 	IdempotencyKey      string                         `json:"idempotency_key,omitempty"`
+	ContextPolicy       json.RawMessage                `json:"context_policy,omitempty"`
+	RecoverUnsent       bool                           `json:"recover_unsent,omitempty"`
 	ClientMessageID     string                         `json:"client_message_id,omitempty"`
+	Persistent          bool                           `json:"persistent,omitempty"`
+	Truncation          json.RawMessage                `json:"truncation,omitempty"`
 	ReasoningEffort     string                         `json:"reasoning_effort,omitempty"`
 	ServiceTier         *string                        `json:"service_tier,omitempty"`
 	Reasoning           *responsesReasoningRequest     `json:"reasoning,omitempty"`
@@ -72,6 +76,7 @@ func responseRequestFingerprint(req responsesCreateRequest) (string, error) {
 	// Transport keys and viewport diagnostics are not semantic request data.
 	req.IdempotencyKey = ""
 	req.UIContext = nil
+	req.ContextPolicy = nil // A run-local hint, never part of replay identity.
 	return wire.ResponseRequestFingerprint(req)
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	appserve "github.com/term-llm/term-llm/internal/app/serve"
@@ -109,4 +110,50 @@ func TestSessionInputAskResumeUsesWorkspaceAndExplicitInputsOnce(t *testing.T) {
 	if persisted.Tools != "view_image" || persisted.Search != sess.Search || persisted.MCP != sess.MCP || persisted.Provider != sess.Provider || persisted.Model != sess.Model {
 		t.Fatalf("wrong metadata: %+v", persisted)
 	}
+}
+
+func TestSysadminRecallAskFirstTurn(t *testing.T) {
+	t.Cleanup(appserve.SwapProcessSessionInputs(appserve.NewSessionInputCoordinator()))
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("HOME", home)
+	t.Chdir(home)
+	path := seedAskSessionDB(t, filepath.Join(home, "sessions.db"))
+	root := filepath.Join(home, "term-llm")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf("default_provider: mock\nproviders: {mock: {model: mock-model}}\nsessions: {enabled: true, path: %q}\nskills: {enabled: false}\n", path)
+	if err := os.WriteFile(filepath.Join(root, "config.yaml"), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := testutil.NewSessionInputStore(t, path)
+	old := &session.Session{ID: session.NewID(), Agent: "sysadmin", Mode: session.ModeChat, Origin: session.OriginWeb, CompactionSeq: -1}
+	if err := store.Create(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddMessage(t.Context(), old.ID, session.NewMessage(old.ID, core.UserText("Use the garden resolver."), -1)); err != nil {
+		t.Fatal(err)
+	}
+	p := mockprovider.NewMockProvider("mock").WithCapabilities(core.Capabilities{ToolCalls: true}).
+		AddToolCall("lookup", core.SessionReadToolName, map[string]any{"session_id": old.ID}).AddTextResponse("answered")
+	var output bytes.Buffer
+	deps := testDependencies(&output, &output)
+	deps.SessionStore.DBPath = path
+	deps.NewProvider = func(*config.Config, bool) (core.Provider, error) { return p, nil }
+	opts := Options{Agent: "sysadmin", Text: true, Porcelain: true, MaxTurns: 5}
+	if err := Run(t.Context(), []string{"Which resolver?"}, opts, deps); err != nil {
+		t.Fatalf("%v: %s", err, output.String())
+	}
+	calls := p.RecordedRequests()
+	if len(calls) == 2 {
+		for _, m := range calls[1].Messages {
+			for _, part := range m.Parts {
+				if r := part.ToolResult; r != nil && r.ID == "lookup" && strings.Contains(r.Content, "garden resolver") {
+					return
+				}
+			}
+		}
+	}
+	t.Fatalf("ask did not recall a prior Web chat: %d requests, output %s", len(calls), output.String())
 }

@@ -91,7 +91,9 @@ func hubReverseConnectOnce(ctx context.Context, hubURL, nodeID, token, localBase
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+token)
 	header.Set(hubNodeIDHeader, nodeID)
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), header)
+	dialer := *websocket.DefaultDialer
+	dialer.Subprotocols = []string{reverseFlowProtocol}
+	conn, _, err := dialer.DialContext(ctx, u.String(), header)
 	if err != nil {
 		return err
 	}
@@ -105,12 +107,12 @@ func hubReverseConnectOnce(ctx context.Context, hubURL, nodeID, token, localBase
 	go appserver.RunReversePingLoop(conn, &writeMu, donePing)
 	log.Printf("hub reverse connect: node %q connected to %s", nodeID, hubURL)
 	activeMu := sync.Mutex{}
-	active := map[string]context.CancelFunc{}
+	active := map[string]*reverseSender{}
 	defer func() {
 		activeMu.Lock()
 		defer activeMu.Unlock()
-		for _, cancel := range active {
-			cancel()
+		for _, sender := range active {
+			sender.cancel()
 		}
 	}()
 	for {
@@ -118,13 +120,17 @@ func hubReverseConnectOnce(ctx context.Context, hubURL, nodeID, token, localBase
 		if err := conn.ReadJSON(&req); err != nil {
 			return err
 		}
-		if req.Type == hubReverseFrameCancel {
+		if req.Type == hubReverseFrameCancel || req.Type == reverseFrameAck {
 			activeMu.Lock()
-			cancel := active[req.ID]
-			delete(active, req.ID)
+			sender := active[req.ID]
 			activeMu.Unlock()
-			if cancel != nil {
-				cancel()
+			if sender == nil {
+				continue // completion raced an in-flight control frame
+			}
+			if req.Type == hubReverseFrameCancel {
+				sender.cancel()
+			} else {
+				sender.acknowledge(req.Consumed)
 			}
 			continue
 		}
@@ -136,18 +142,35 @@ func hubReverseConnectOnce(ctx context.Context, hubURL, nodeID, token, localBase
 			continue
 		}
 		reqCtx, cancel := context.WithCancel(reqCtx)
+		sender := &reverseSender{cancel: cancel}
+		if conn.Subprotocol() == reverseFlowProtocol {
+			sender.wake = make(chan struct{}, 1)
+		}
 		activeMu.Lock()
-		active[req.ID] = cancel
+		active[req.ID] = sender
 		activeMu.Unlock()
-		go func(req hubReverseRequest, reqCtx context.Context, cancel context.CancelFunc) {
+		go func() {
 			defer release()
 			defer func() {
 				activeMu.Lock()
-				delete(active, req.ID)
+				if active[req.ID] == sender {
+					delete(active, req.ID)
+				}
 				activeMu.Unlock()
 				cancel()
 			}()
+			// The credit wait must not hold writeMu: sibling responses and
+			// heartbeat traffic still need the socket.
+			flow := sender.wake != nil
 			handleHubReverseRequest(reqCtx, req, token, localBase, allowedBasePath, client, func(resp hubReverseResponse) error {
+				if resp.StartsEventStream() {
+					flow = false
+				}
+				if flow && resp.Type == hubReverseFrameResponseBody {
+					if err := sender.reserve(reqCtx); err != nil {
+						return err
+					}
+				}
 				writeMu.Lock()
 				defer writeMu.Unlock()
 				_ = conn.SetWriteDeadline(time.Now().Add(hubReverseWriteWait))
@@ -155,7 +178,7 @@ func hubReverseConnectOnce(ctx context.Context, hubURL, nodeID, token, localBase
 				_ = conn.SetWriteDeadline(time.Time{})
 				return err
 			})
-		}(req, reqCtx, cancel)
+		}()
 	}
 }
 

@@ -150,6 +150,7 @@ func (scope delegatedChatGPTCatalogScope) load() (chatGPTModelsCache, error) {
 	if entry.AccountID != scope.id || entry.ClientVersion != chatGPTModelsClientVersion || entry.FetchedAt.IsZero() || len(entry.Models) == 0 {
 		return chatGPTModelsCache{}, errors.New("cached delegated ChatGPT catalog has invalid scope, version, timestamp, or models")
 	}
+	entry.normalize()
 	return entry, nil
 }
 

@@ -27,19 +27,16 @@ icons: icons.svg
 
 At least one of css/js/icons is required. Use relative paths for local assets, fonts and module imports; no symlinks or files outside the bundle. Write browser-ready ES modules, not JSX/TypeScript; no application rebuild is needed.
 
-JavaScript may export `activate(ui)`, called once after mounting, in enabled order. ui exposes:
-- root: Preact application root; do not move Preact-owned nodes.
-- mount: this extension's dedicated DOM element, outside Preact ownership.
-- getContext(): sessionId, version, prefix.
-- onSessionChanged(callback): subscription returning an unsubscribe function.
-- getContextUsage(): latest approximate active-session context snapshot or null; includes usedTokens, optional inputLimit, cumulative cachedInputTokens, estimated, and optional autoCompactAt (where term-llm itself compacts; absent when it does not).
-- onContextUsageChanged(callback): immediate context snapshot subscription returning an unsubscribe function; updates after session loads, changes, and completed responses.
-- insertComposerText(text): appends without sending.
-- icon(name): a new `<svg>` drawing the named app icon, including replacements, for extension-owned controls.
+JavaScript may export `activate(ui)`, called once in enabled order. Feature-detect newer helpers:
+- root: Preact root; do not move Preact-owned nodes. Use your own mount element.
+- getContext(): sessionId, version, prefix. onSessionChanged(callback) subscribes immediately; returns unsubscribe.
+- getContextUsage(): active snapshot or null. Mark approximate usedTokens with ~; no percentages without inputLimit. cachedInputTokens is cumulative. autoCompactAt is optional. onContextUsageChanged(callback) subscribes immediately and returns unsubscribe.
+- insertComposerText(text): append without sending. icon(name): fresh app SVG, including replacements.
+- projects.mount(({element, projectId}) => cleanup): one slot per expanded, available, unarchived sidebar project. Return optional cleanup synchronously; mount returns unregister.
+- agents.list(): selectable names (empty when pinned). Only on user request, await sessions.create({agent, projectId}) for a durable blank session ID (omit projectId for no project); never retry automatically. Keep it for sessions.open(id), which resolves to opened, missing or superseded. Handle rejections.
+- For agent editors, await agents.catalog() for summaries, agents.files(name, dir?) for entries or agents.read(name, path) for raw {content, revision, executable}. agents.create(name, files) and agents.update(name, changes, {ifMatch}) write real agent files, including scripts. Map relative paths to text or bytes; null deletes on update. Send only requested changes with matching file revisions. Never write on activation or retry uncertain saves.
 
-Icons: `icons:` names an SVG sprite whose `<symbol id="NAME">` elements replace the app's icons by name; unlisted icons keep the built-in drawing and later enabled extensions win. Names are the `data-icon` attributes in the page and the symbol ids in frontend/src/components/icons.svg (read it via ui_get_source). Symbols inherit fill="none", stroke="currentColor", round caps and the stroke width, so 24×24 line icons need no attributes; set fill="currentColor" stroke="none" on filled shapes. Ids are lowercase letters, numbers and hyphens; sprites are at most 1 MiB. To change only icon weight, set `--icon-stroke-width` (default 1.9) in CSS.
-
-Context usage is not aggregate response usage. Preserve the approximation marker, and do not calculate a percentage when inputLimit is absent.
+Icons: `icons:` names a sprite of `<symbol id="NAME">` matching data-icon or frontend/src/components/icons.svg. Unlisted icons remain; later overrides win. Symbols inherit fill="none", stroke="currentColor", round caps and stroke width (--icon-stroke-width, default 1.9). For filled shapes set fill="currentColor" stroke="none". Lowercase letters, digits and hyphens only; sprite limit 1 MiB.
 
 Prefer CSS and extension-owned DOM over monkey patches. Internal selectors can change: inspect them. Override base/tokens.css variables with enough precedence for stock light-mode rules; dark themes need `color-scheme: dark` and readable syntax/diffs. Prefer system/local fonts.
 

@@ -3,6 +3,8 @@ package config
 // WebConfig holds Web UI-only presentation preferences. It never stores
 // per-project agent choices: project_default_agent applies to every project.
 type WebConfig struct {
+	// DefaultAgent starts new conversations outside projects. Empty means Chat.
+	DefaultAgent string `mapstructure:"default_agent" yaml:"default_agent,omitempty"`
 	// ProjectDefaultAgent is the agent a new project conversation starts with.
 	// It must name an available agent while projects are enabled; serve rejects
 	// an empty or unknown name instead of silently choosing another agent.

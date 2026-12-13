@@ -341,7 +341,7 @@ func (r *ContentRenderer) RenderMessages(messages []session.Message) (string, []
 	calls := make(map[string]*core.ToolCall)
 	for i := 0; i < len(messages); {
 		msg := messages[i]
-		if msg.Role == core.RoleUser || isInspectorCompactionSummaryMessage(msg) || boundaryMarkerIndex == i {
+		if (msg.Role == core.RoleUser && !msg.IsStallGuardNudge()) || isInspectorCompactionSummaryMessage(msg) || boundaryMarkerIndex == i {
 			clear(calls)
 		}
 		if msg.Role == core.RoleAssistant {
@@ -689,7 +689,11 @@ func (r *ContentRenderer) renderMessageWithItems(msg session.Message, msgID stri
 	switch msg.Role {
 	case core.RoleUser:
 		roleStyle = roleStyle.Foreground(theme.Primary)
-		content, item := r.renderBoxWithItem("User", roleStyle, r.renderUserContent(msg), msgID, "message", startLine)
+		label := "User"
+		if msg.IsStallGuardNudge() {
+			label = "Harness notice"
+		}
+		content, item := r.renderBoxWithItem(label, roleStyle, r.renderUserContent(msg), msgID, "message", startLine)
 		b.WriteString(content)
 		if item != nil {
 			items = append(items, *item)
@@ -1311,6 +1315,9 @@ func (r *ContentRenderer) renderSubagentSession(sessionID string, startLine int)
 		switch msg.Role {
 		case core.RoleUser:
 			roleLabel = "User"
+			if msg.IsStallGuardNudge() {
+				roleLabel = "Harness notice"
+			}
 		case core.RoleAssistant:
 			roleLabel = "Assistant"
 		case core.RoleSystem:

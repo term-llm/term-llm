@@ -406,12 +406,7 @@ func duplicateRouteHeaders(ar activeRoute, header, trailer http.Header) bool {
 	if ar.relay {
 		return ar.relayHeaders().Duplicate(header, trailer)
 	}
-	for key := range ar.headers {
-		if len(header.Values(key)) > 1 {
-			return true
-		}
-	}
-	return false
+	return forwardhttp.DuplicateFixedHeaders(header, ar.headers)
 }
 
 func (s *Service) finishRefusal(w http.ResponseWriter, ar activeRoute, rec *Record, started time.Time, status int, outcome, message string) {
@@ -476,35 +471,26 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 			defer controller.SetReadDeadline(time.Time{})
 		}
 	}
-	// Keep only declared safe trailers and populate them after the incoming body
-	// has been read. Request.Clone otherwise loses late-arriving trailer values.
+	extra := snap.stripRequestHeaders
+	if _, native := r.Context().Value(claudeForwardScopeKey{}).(claudeForwardScope); native {
+		// Ingress cannot add fields inside an authenticated native tunnel.
+		extra = forwardhttp.HeaderFilter{}
+	}
+	strip := func(h http.Header) { stripRouteHeaders(h, ar, extra) }
 	source := r.Trailer
-	trailers := source.Clone()
-	stripRouteHeaders(trailers, ar)
-	for key := range ar.headers {
-		trailers.Del(key)
-	}
-	for key := range trailers {
-		trailers[key] = nil
-	}
 	r = r.Clone(ctx)
-	// A non-replayable Body even for empty GET disables Transport's stale-connection retries.
-	body := r.Body
-	if body == nil || body == http.NoBody {
-		body = io.NopCloser(strings.NewReader(""))
-	}
+	body := forwardhttp.NonReplayableBody(r.Body)
 
 	capture := s.beginPayloadCapture(*rec, r)
 	if capture != nil {
 		body = &payloadReadCloser{ReadCloser: body, capture: capture, stream: "request.body"}
 	}
-	counter := &forwardhttp.CountingBody{ReadCloser: http.MaxBytesReader(w, body, s.opts.MaxBody), Source: source, Trailers: trailers}
+	counter := forwardhttp.NewCountingBody(http.MaxBytesReader(w, body, s.opts.MaxBody), source, ar.headers, strip)
 	r.Body = counter
 	requestObserver := observeRequestBody(counter, r, ar, path)
 	if requestObserver != nil {
 		r.Body = requestObserver
 	}
-	outgoingBody := r.Body
 	r.GetBody = nil
 	stats := &forwardhttp.ResponseStats{ResponseWriter: w, WrapConn: func(c net.Conn) net.Conn { return &upgradedConn{Conn: c} }}
 	outcome := "complete"
@@ -577,29 +563,11 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request, ar activeRout
 		custody = &accountTransport{service: s, base: transport, route: ar}
 		transport = custody
 	}
+	rewrite := forwardhttp.RequestRewrite{Target: ar.target, Path: path, Body: r.Body, Trailers: counter.Trailers,
+		Headers: headers, Strip: strip, WebSocket: upgrade, ObserveUsage: ar.Usage == "auto"}
 	proxy := httputil.ReverseProxy{
 		Transport: transport, BufferPool: s.copyBuffers, FlushInterval: -1, ErrorLog: log.New(io.Discard, "", 0),
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL = forwardhttp.DestinationURL(ar.target, path, pr.In.URL)
-			pr.Out.Host = ar.target.Host
-			// ReverseProxy clears zero-length bodies before Rewrite; restore the
-			// non-replayable sentinel so even empty safe-method requests cannot retry.
-			pr.Out.Body = outgoingBody
-			pr.Out.Trailer = trailers
-			pr.Out.GetBody = nil
-			stripRouteHeaders(pr.Out.Header, ar)
-			if upgrade {
-				pr.Out.Header.Set("Connection", "Upgrade")
-				pr.Out.Header.Set("Upgrade", "websocket")
-			}
-			if ar.Usage == "auto" {
-				pr.Out.Header.Del("Sec-WebSocket-Extensions")
-				pr.Out.Header.Set("Accept-Encoding", "identity")
-			}
-			for key, values := range headers {
-				pr.Out.Header[key] = append([]string(nil), values...)
-			}
-		},
+		Rewrite: rewrite.Rewrite,
 		ModifyResponse: func(resp *http.Response) error {
 			rec.HeaderMS = time.Since(started).Milliseconds()
 			if streamCancel != nil && livePolicyStream(ar.Route, resp) {

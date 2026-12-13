@@ -164,3 +164,38 @@ func nullInt64Value(v sql.NullInt64) int64 {
 	}
 	return v.Int64
 }
+
+type fingerprintToken struct {
+	value string
+	sep   bool
+}
+
+// SuffixPrefixOverlap returns the longest prefix of right
+// that matches a suffix of left using a single prefix-function scan.
+func SuffixPrefixOverlap(left, right []string) int {
+	if len(left) == 0 || len(right) == 0 {
+		return 0
+	}
+
+	combined := make([]fingerprintToken, 0, len(right)+1+len(left))
+	for _, fingerprint := range right {
+		combined = append(combined, fingerprintToken{value: fingerprint})
+	}
+	combined = append(combined, fingerprintToken{sep: true})
+	for _, fingerprint := range left {
+		combined = append(combined, fingerprintToken{value: fingerprint})
+	}
+
+	prefix := make([]int, len(combined))
+	for i := 1; i < len(combined); i++ {
+		j := prefix[i-1]
+		for j > 0 && combined[i] != combined[j] {
+			j = prefix[j-1]
+		}
+		if combined[i] == combined[j] {
+			j++
+		}
+		prefix[i] = j
+	}
+	return prefix[len(prefix)-1]
+}

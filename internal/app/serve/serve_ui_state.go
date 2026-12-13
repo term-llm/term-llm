@@ -7,9 +7,7 @@ func (rt *serveRuntime) hasActiveRun() bool {
 }
 
 func (rt *serveRuntime) hasActiveSideQuestion() bool {
-	rt.sideQuestion.mu.Lock()
-	defer rt.sideQuestion.mu.Unlock()
-	return rt.sideQuestion.running
+	return rt.sideQuestion.Running()
 }
 
 // hasActiveActivity protects runtime lifecycle operations from retiring a

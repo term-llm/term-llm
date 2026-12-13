@@ -35,7 +35,28 @@ func Generate(ctx context.Context, provider core.Provider, sess *session.Session
 		return Candidate{}, fmt.Errorf("session is nil")
 	}
 
-	slice := BuildConversationSlice(messages)
+	return generate(ctx, provider, BuildConversationSlice(messages), "prefer the main task, decision, or topic")
+}
+
+// GenerateRecent reserves space for the latest request and reply. Older
+// context shares a fixed budget, even when an extension requests 20 turns.
+func GenerateRecent(ctx context.Context, provider core.Provider, excerpt []session.Message) (Candidate, error) {
+	var lines []string
+	for i, m := range excerpt {
+		words := 160
+		if i < len(excerpt)-2 {
+			words = 540 / (len(excerpt) - 2)
+		}
+		runes := []rune(m.TextContent)
+		text := truncateWords(cleanMessageText(string(runes[:min(words*8, len(runes))])), words)
+		if text != "" {
+			lines = append(lines, string(m.Role)+": "+text)
+		}
+	}
+	return generate(ctx, provider, strings.Join(lines, "\n"), "describe the latest topic or decision, prioritizing the last user request and answer over any earlier topic")
+}
+
+func generate(ctx context.Context, provider core.Provider, slice, focus string) (Candidate, error) {
 	if strings.TrimSpace(slice) == "" {
 		return Candidate{}, fmt.Errorf("no usable conversation text")
 	}
@@ -46,7 +67,7 @@ Rules:
 - short_title: 2 to 8 words
 - long_title: 5 to 18 words
 - be specific, concrete, and friendly
-- prefer the main task, decision, or topic
+- %s
 - do not use filler like "Help with", "Discussion about", or "Question about"
 - do not mention "session", "chat", or "conversation"
 - if the content is too trivial or unclear, return null for both titles and 0 confidence
@@ -56,7 +77,7 @@ JSON schema:
 {"short_title":"string|null","long_title":"string|null","confidence":0.0}
 
 Conversation slice:
-%s`, slice)
+%s`, focus, slice)
 
 	text, err := completeText(ctx, provider, prompt, 30*time.Second)
 	if err != nil {

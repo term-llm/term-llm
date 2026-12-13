@@ -3,6 +3,8 @@ package serve
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -260,10 +262,7 @@ func TestSessionInputBusyAndCancelledPreparationDoesNotDisplaceRuntime(t *testin
 				old.mu.Lock()
 				release = old.mu.Unlock
 			case "side":
-				old.sideQuestion.mu.Lock()
-				old.sideQuestion.running = true
-				old.sideQuestion.mu.Unlock()
-				release = func() { old.sideQuestion.mu.Lock(); old.sideQuestion.running = false; old.sideQuestion.mu.Unlock() }
+				release = holdSideQuestion(t, old)
 			}
 			defer release()
 			if _, err := srv.prepareUIRuntime(ctx, req, serveWorkspaceBinding{}); !errors.Is(err, errServeSessionBusy) {
@@ -311,5 +310,129 @@ func TestSessionInputNoopKeepsLiveProviderAndEstimate(t *testing.T) {
 	total, count := rt.engine.ContextEstimateBaseline()
 	if total != 12345 || count != 2 {
 		t.Fatal("refresh erased context estimates")
+	}
+}
+
+func TestSessionInputEditedDuringActivityKeepsFollowUpOwner(t *testing.T) {
+	coord := NewSessionInputCoordinator()
+	t.Cleanup(SwapProcessSessionInputs(coord))
+	ctx := context.Background()
+	store := testutil.NewSessionInputStore(t, filepath.Join(t.TempDir(), "test.db"))
+	sess := &session.Session{ID: session.NewID(), Agent: "ada", Provider: "mock", Model: "mock-model"}
+	if err := store.Create(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServeServer()
+	srv.store = store
+	t.Cleanup(srv.sessionMgr.Close)
+	prompt, builds, fail := "old", 0, false
+	srv.agentRuntimeFactory = func(ctx context.Context, req serveRuntimeRequest) (*serveRuntime, error) {
+		builds++
+		if fail {
+			return nil, errors.New("test preparation failure")
+		}
+		rt, err := srv.sessionMgr.factory(ctx)
+		if err == nil {
+			rt.agentName, rt.systemPrompt = req.Agent, prompt
+		}
+		return rt, err
+	}
+	req := serveRuntimeRequest{SessionID: sess.ID, RefreshInputs: true}
+	prepare := func() (*serveRuntime, error) { return srv.prepareUIRuntime(ctx, req, serveWorkspaceBinding{}) }
+	old, err := prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := old.inputs.Load()
+	runs := srv.ensureResponseRuns()
+	if !runs.trySetActiveRun(sess.ID, "running") {
+		t.Fatal("could not reserve active response")
+	}
+	t.Cleanup(func() { runs.clearActiveRun(sess.ID, "running") })
+	coord.AgentChanged("ada")
+	prompt = "edited"
+	// Responses selects the runtime here before validating the response ID
+	// or claiming a follow-up. Reserve the real active slot while also owning
+	// the runtime mutex, as a streaming run does after admission.
+	old.mu.Lock()
+	active, err := prepare()
+	old.mu.Unlock()
+	if err != nil || active != old || builds != 1 || coord.Ready(store, sess.ID) != before {
+		t.Fatalf("active follow-up changed runtime or selection: runtime=%p error=%v builds=%d", active, err, builds)
+	}
+	runs.clearActiveRun(sess.ID, "running")
+
+	fail = true
+	if _, err := prepare(); err == nil || coord.Ready(store, sess.ID) != before {
+		t.Fatalf("failed idle refresh lost the last ready selection: %v", err)
+	}
+	fail = false
+	next, err := prepare()
+	if err != nil || next == old || next.inputs.Load().Prompt != "edited" {
+		t.Fatalf("first successful idle turn did not refresh: %p %v", next, err)
+	}
+	if again, err := prepare(); err != nil || again != next || builds != 3 {
+		t.Fatalf("refreshed inputs were not reused: %p %v builds=%d", again, err, builds)
+	}
+}
+
+func TestSessionInputResponsesEditDuringPreparation(t *testing.T) {
+	coord := NewSessionInputCoordinator()
+	t.Cleanup(SwapProcessSessionInputs(coord))
+	store := testutil.NewSessionInputStore(t, filepath.Join(t.TempDir(), "test.db"))
+	srv := newTestServeServer("answer")
+	srv.store, srv.cfg.agentNames = store, []string{"ada"}
+	t.Cleanup(srv.sessionMgr.Close)
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	var providers []*mockprovider.MockProvider
+	srv.agentRuntimeFactory = func(ctx context.Context, req serveRuntimeRequest) (*serveRuntime, error) {
+		rt, err := srv.sessionMgr.factory(ctx)
+		if err != nil {
+			return nil, err
+		}
+		providers = append(providers, rt.provider.(*mockprovider.MockProvider))
+		rt.agentName, rt.systemPrompt = req.Agent, "edited prompt"
+		if len(providers) == 1 {
+			rt.systemPrompt = "original prompt"
+			close(entered)
+			select {
+			case <-proceed:
+			case <-ctx.Done():
+				rt.Close()
+				return nil, ctx.Err()
+			}
+		}
+		return rt, nil
+	}
+	id := session.NewID()
+	type result struct {
+		status int
+		body   map[string]any
+	}
+	done := make(chan result, 1)
+	go func() {
+		status, body := doResponsesFirstParty(t, srv, `{"input":"first","client_message_id":"first","agent":"ada"}`, id)
+		done <- result{status, body}
+	}()
+	select {
+	case <-entered:
+	case first := <-done:
+		t.Fatalf("request did not reach preparation: %#v", first)
+	case <-time.After(5 * time.Second):
+		close(proceed)
+		t.Fatal("request did not start preparation")
+	}
+	coord.AgentChanged("ada")
+	close(proceed)
+	first := <-done
+	if first.status != http.StatusOK || len(providers) != 1 || len(providers[0].Requests) != 1 {
+		t.Fatalf("in-flight request did not complete exactly once: %#v", first)
+	}
+	status, body := doResponsesFirstParty(t, srv, fmt.Sprintf(`{"input":"second","client_message_id":"second","previous_response_id":%q}`, first.body["id"]), id)
+	if status != http.StatusOK || len(providers) != 2 || len(providers[1].Requests) != 1 {
+		t.Fatalf("next request did not rebuild and execute exactly once: %d %#v", status, body)
+	}
+	if got := core.MessageText(providers[1].Requests[0].Messages[0]); got != "edited prompt" {
+		t.Fatalf("next reply uses %q, want edited prompt", got)
 	}
 }

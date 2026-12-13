@@ -1861,6 +1861,30 @@ test('queues separate steering, removes a selected row, and rushes without losin
       }),
     }),
   );
+  await page.route('**/v1/sessions/s1/stop', async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('POST');
+    expect(request.headers()['x-term-llm-steering-protocol']).toBe('1');
+    const body = request.postDataJSON() as Record<string, unknown>;
+    expect(body).toEqual({
+      expected_response_id: 'r1',
+      expected_run_epoch: 1,
+      rush_id: operation?.rush_id,
+    });
+    stops++;
+    operation = { ...operation, status: 'cancelled', revision: 2 };
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'r1',
+        object: 'response.cancel',
+        status: 'cancelling',
+        replayed: false,
+        rush: operation,
+      }),
+    });
+  });
   await page.route('**/v1/sessions/s1/steering**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -1888,12 +1912,6 @@ test('queues separate steering, removes a selected row, and rushes without losin
       };
       return json(operation, 202);
     }
-    if (url.pathname.endsWith('/cancel')) {
-      stops++;
-      operation = { ...operation, status: 'cancelled', revision: 2 };
-      return json(operation);
-    }
-    if (url.pathname.includes('/rush/')) return json(operation);
     if (request.method() === 'DELETE') {
       const id = url.pathname.split('/').at(-1)!;
       removed.push(id);
@@ -1943,14 +1961,22 @@ test('queues separate steering, removes a selected row, and rushes without losin
   ).toBeVisible();
   await expect(page.getByText(/Esc to steer|↑ to select|Delete to remove/)).toHaveCount(0);
   await input.fill('new unsent draft');
+  const rushReply = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.endsWith('/v1/sessions/s1/steering/rush'),
+  );
   await input.press('Escape');
   await expect(page.getByText('Interrupting…', { exact: true })).toBeVisible();
   await input.press('Escape');
+  expect((await rushReply).status()).toBe(202);
   expect(rushed).toHaveLength(1);
   expect(stops).toBe(0);
   await expect(input).toHaveValue('new unsent draft');
   await page.locator('#stopBtn').click();
   await expect.poll(() => stops).toBe(1);
+  expect(rushed).toHaveLength(1);
+  await expect(page.getByText('Interrupting…', { exact: true })).toBeHidden();
   await expect(input).toHaveValue('new unsent draft');
   expect(pending.map((entry) => entry.text)).toEqual(['first guidance', 'second guidance']);
 });

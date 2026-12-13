@@ -8,7 +8,7 @@ next:
   label: Live voice
   url: /guides/live-voice/
 ---
-`term-llm serve web` is a full interface for working with models and agents, not just an API with a chat box. It includes persistent conversations, project and worktree organization, model selection, tool activity, attachments, live file diffs, and an interactive shell. The interface ships inside the release binary; there is no separate web application to build or install.
+`term-llm serve web` includes persistent chats, projects, worktrees, model selection, tool activity, attachments, live diffs and an interactive shell. The release binary includes the UI.
 
 <figure class="product-shot">
 <picture><source srcset="/images/web-workspace-dark.png" media="(prefers-color-scheme: dark)" data-theme-image="dark"><img src="/images/web-workspace-light.png" width="1440" height="940" alt="Browser workspace with saved conversations, an agent review, and a file diff panel." loading="lazy"></picture>
@@ -27,13 +27,15 @@ Complete [provider setup](/getting-started/providers-and-setup/) first; `--provi
 term-llm serve web
 ```
 
-Open the URL printed in the terminal and follow the authentication instructions. Keep the process running while you use the browser interface; **Ctrl+C** stops it. Choose a configured provider with `--provider`, or use your saved default.
+Open the printed URL and authenticate. Use `--provider` to override your saved provider. **Ctrl+C** stops the server.
 
-Start a conversation, choose a model, and ask a question. To work on code, select a project/worktree and review any workspace access requests. Live changes appear when file tracking records edits; the shell is available through `/shell`. Widgets appear after you install or create a widget application.
+Use `--default-agent reviewer` (also `--default_agent`) or `web.default_agent` to start non-project chats with `reviewer` instead of Chat. Projects use `web.project_default_agent`. Explicit picker choices override automatic defaults; `--agent` pins the server.
+
+Select a project/worktree for code, review access requests, follow tracked edits and open `/shell`. Install or create widgets as needed.
 
 For a remote deployment, configure [authentication](#authentication) and HTTPS before exposing the listener. A shared bearer token represents one operator security domain, not separate user accounts or tenant isolation.
 
-HTTPS also matters for using several windows at once. Browsers allow only six plain HTTP/1.1 connections per origin, shared by every tab. Each visible Web UI tab keeps its event feed open, plus the response stream of a running conversation; hidden tabs release theirs until shown again. Three or more visible windows streaming at once can therefore exhaust plain HTTP, while an HTTPS proxy that negotiates HTTP/2 removes the limit. `serve` prints a warning when it binds the UI to a non-loopback address without an `https://` `--public-url`.
+Browsers limit HTTP/1.1 to six connections per origin. Visible tabs hold an event feed and, during responses, a stream. Hidden tabs release theirs. Three streaming windows can exhaust the limit; proxy HTTPS with HTTP/2 to avoid it. `serve` warns on non-loopback binds without an `https://` `--public-url`.
 
 Useful variants:
 
@@ -333,7 +335,11 @@ All project routes use the existing bearer-token and CORS middleware. The token 
 
 ## Automatic session titles
 
-After the first successful response, the serve process uses the selected provider's configured fast model to generate a short sidebar title in the background. The initial prompt remains as a fallback, generation failures never affect the response, and a manually renamed session is never replaced. Disable these extra best-effort model requests with:
+After the first successful response, `serve` requests a sidebar title in the background. The request includes excerpts of the conversation: up to 650 words from the user and 300 from the assistant. If generation fails, the response is unaffected and the initial prompt remains the fallback title. A manual rename always takes precedence.
+
+**A local or private chat can send these excerpts to another provider.** Title generation follows `fast_provider` if configured. Even without a redirect, if the chat provider has no available fast model, `serve` can use the fast model of `default_provider`. Sessions with model restrictions use only allowed models and can fall back to the chat model.
+
+To disable automatic title requests:
 
 ```yaml
 serve:
@@ -484,13 +490,13 @@ Supported actions are `set`, `edit`, `pause`, `resume`, and `clear`. `GET /ui/v1
 
 ## Steering a running response
 
-While a response is running, pressing Enter queues **steering** for the next safe boundary rather than starting a separate turn, and the composer label changes to **Steer conversation…**. Accepted messages appear as pending rows that can be removed before they are consumed, and they are delivered in the order they were accepted. The same interaction is available in terminal chat; see [Steering a running conversation](/guides/usage/#steering-a-running-conversation).
+During a response, **Enter** queues guidance for the next safe boundary. Accepted messages appear in order. Use **Remove** to withdraw one before consumption. See also [terminal steering](/guides/usage/#steering-a-running-conversation).
 
-Each pending message carries a **Steer now** button beside **Remove**. When several are queued, a single **Steer all now** button appears beside the last accepted message. There is no steering button in the main composer controls, and the button is hidden when the feature is unavailable for the current run. **Steer now** captures every accepted, unconsumed message, interrupts the running response, waits for its persistence and execution to settle, and starts one replacement run with separate user rows and the original message identities. Unsent text and attachments remain in the composer.
+**Steer now** (or **Steer all now**) interrupts the conversation, waits for execution and persistence to settle, then starts one replacement with every accepted, unconsumed message in order. This works from the first web turn. It requires a stateful run accepting guidance and durable storage, not a specific provider.
 
-**Steer now is not Stop.** It requests the same cancellation Stop does, waits for the source run to settle, then continues through the normal conversation path, so it works across HTTP, WebSocket, and CLI/ACP providers with no provider allowlist and no separate resume API. The run must be stateful and able to accept queued guidance, and the server requires durable storage for it.
+**Stop** interrupts without restarting, even during a handoff. Both controls pause the goal, interrupt tools, detached scripts and child agents, and suppress automatic wakes from earlier turns. Independent jobs continue. Cancellation cannot undo completed effects or confirm remote termination. A cancelled tool result does not prove execution finished: new work must wait for actual settlement. If settlement times out, the replacement stays blocked even after the tool exits.
 
-Running a foreground tool does not disable it. Cancellation is requested first, and the replacement waits for the tool to actually finish: a synthesized cancellation result is not evidence that an abandoned tool stopped, and nothing is force-killed. If settlement times out or persistence is uncertain, automatic continuation is blocked and the queued guidance is retained rather than lost. Cancellation does not undo shell commands or stop independent background jobs.
+Stopped or blocked guidance appears under **Unsent steering**, separate from your draft and attachments. **Recover** previews it; **Send recovered** explicitly sends it. **Discard** removes it. Your next ordinary Enter never sends it automatically.
 
 Job notifications keep their original message identity and explicit `job_notification` origin. A queue containing only notifications does not enable user-triggered **Steer now**; an admitted mixed queue transfers the whole batch.
 
@@ -919,6 +925,10 @@ The Web `/commit` flow uses session-bound endpoints; browsers never submit a fil
 
 Publishing uses the same session-bound operation lifecycle. Fetch `GET /v1/sessions/{id}/commit/publish-plan?kind=push|pr` to review the resolved branch and remote destination, then submit `kind: "push"` or `kind: "pr"` with the reviewed `publish` request to `POST .../commit-operations`. Use an `Idempotency-Key` and poll the returned operation rather than retrying with a new key. Successful publishing returns `publish_result`, including the branch and, for PRs, the PR URL. If an operation becomes `uncertain`, inspect the remote before retrying.
 
+A confirmed non-fast-forward rejection may include `publish_result.recovery` even on a failed push. For `state: "behind"`, post `{"kind":"recovery","recovery":{"source_id":"<operation-id>","action":"rebase"}}` with a new idempotency key. This authorizes a single automatic push **only** for a clean replay. For conflicts, the operation returns a `review`, `question`, `manual`, or `blocked` snapshot instead. Use the latest operation ID as `source_id` for `revise` (with either an `instruction` string or `edits` mapping conflict IDs to replacement text), or `approve` on a completed review. Follow `superseded_by` to a newer snapshot when reconnecting. Only `publish_result.pushed` confirms a successful push. `DELETE .../commit-operations/{operation-id}` requests cancellation of isolated preparation, not an in-progress publication; poll for the final result.
+
+When `commit.gpgSign` is enabled, the server signs the replayed commits at publication. Use `publish_result.head_oid` for the final commit ID, which differs from the unsigned preview’s `candidate_oid`. A `signing_failure` may return the unchanged `review` for another explicit approval using the new operation ID.
+
 Push uses Git; PR creation also requires an authenticated `gh` installation on the server. The server executes normal repository hooks and signing programs as the `serve` OS user with non-interactive Git prompts. Review the trust model of repositories exposed to Web sessions.
 
 ## Steering API
@@ -931,9 +941,11 @@ Canonical clients send `X-Term-LLM-Steering-Protocol: 1`; the canonical steering
 | `DELETE /v1/sessions/:id/steering/:id` | Remove pending guidance. Owned or already-committed input is not removable. |
 | `POST /v1/sessions/:id/steering/rush` | Steer now: `{request_id, expected_response_id, expected_run_epoch}`, with no draft text. |
 | `GET /v1/sessions/:id/steering/rush/:request_id` | Authoritative operation state and recovery payload. |
-| `POST /v1/sessions/:id/steering/rush/:request_id/cancel` | Stop the handoff or replacement, retaining unconsumed guidance. |
+| `POST /v1/sessions/:id/steering/rush/:request_id/cancel` | Stop the handoff or replacement. |
+| `POST /v1/sessions/:id/stop` | Send `expected_response_id`, `expected_run_epoch` and optionally `rush_id` (even before admission), or `{}` for idle background work. |
+| `GET`, `DELETE /v1/sessions/:id/steering/unsent/:id` | Preview or discard an unsent message. |
 
-The wire paths say `rush`; the control the interface presents is **Steer now**.
+Session state includes `stopping`, `can_stop_background` and `unsent_steering`. **Send recovered** uses `recover_unsent: true` with the original `client_message_id`. Committing the message removes the unsent row atomically.
 
 Operations are session-scoped and keyed by a stable request ID, so retrying the same ID returns the same immutable operation and batch, including terminal results. HTTP acceptance is not proof of completion: poll the operation instead. After a server restart, an ambiguous operation is reported as blocked (`settlement_unknown`) rather than automatically replaying external work. Do not construct a fallback `/responses` request from steering-owned entries after a transport error.
 

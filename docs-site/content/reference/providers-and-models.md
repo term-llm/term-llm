@@ -488,86 +488,72 @@ OpenAI-compatible providers remain HTTP/SSE by default. WebSocket defaults are n
 
 ## GPT-6 Astra on ChatGPT
 
-`gpt-6-astra` is supported through the ChatGPT OAuth adapter when it is available in your authenticated catalog. It is distinct from the shipped ChatGPT default (`gpt-6.1-sol-medium`).
+Select `gpt-6.3-astra` explicitly. Check your account's efforts, modes, input types and speeds:
 
 ```bash
-term-llm models --provider chatgpt
-term-llm ask --provider chatgpt:gpt-6-astra "Explain this design"
-term-llm ask --provider chatgpt:gpt-6-astra-fast "Explain this design"
-# If your catalog lists Ultrafast for this model:
-term-llm ask --provider chatgpt:gpt-6.2-sol-high-ultrafast "Explain this design"
+term-llm models -p chatgpt --refresh
+term-llm ask -p chatgpt:gpt-6.3-astra-high-fast "Explain this design"
+term-llm ask -p chatgpt:gpt-6.3-astra -f recording.wav "What changes after the pause?"
+term-llm ask -p chatgpt:gpt-6.3-astra --persistent "Check this proof for missing cases"
 ```
 
-The `-fast` and `-ultrafast` suffixes request the Fast (`priority`) and Ultrafast service tiers, not a different model or `fast_model`. Place the speed suffix after the optional reasoning effort. `term-llm models -p chatgpt` shows the speeds and efforts available to your account. An exact catalog ID takes precedence; a suffix that the base model doesn't advertise is treated as part of the literal model name. Astra's bundled context recommendation is 372K, with an 872K fallback maximum; the account's known maximum and explicit configuration govern the selected budget as described below.
+`-fast` (priority) and `-ultrafast` select service tiers, not `fast_model`. Append
+speed after effort. Exact catalog IDs win; unadvertised suffixes stay literal.
+ChatGPT checks fresh account support once per Persistent turn. Audio can reuse previously advertised account capabilities.
 
-Do not infer public OpenAI API support, pricing, or advanced Responses controls from an OAuth catalog entry. Those paths have separate capability gates.
+**Persistent** replaces fixed effort for one root turn. In terminal or web chat,
+use `/persistent <prompt>`. This isn't `/goal`: it starts no follow-up and
+helpers don't inherit it. ChatGPT uses a local UTC clock. OpenAI's hosted
+clock always gets `24h`; shorter local timeouts still stop the turn, possibly
+without an answer. Deadlines never renew. Stop, token and turn limits still
+apply. Check completed actions before restarting.
+
+Public `openai:gpt-6.3-astra` has 922K input and 128K output. Standard input/output
+costs $8/$40 per million; **above 272,000 input tokens** the whole request
+costs $16/$60 per million. Fast doubles these rates. ChatGPT subscription use
+isn't API spend.
 
 ## ChatGPT context policy
 
-`term-llm models -p chatgpt` queries the authenticated Codex catalog, using a
-five-minute cache and stale-cache/static fallbacks when offline. Hidden Codex
-picker entries remain available for explicit model selection. ChatGPT `models`
-configuration augments the discovered shell-completion catalog rather than
-restricting it to the entries you customize.
+`term-llm models -p chatgpt` caches authenticated Codex results for five
+minutes. Offline discovery uses stale or bundled data. Hidden IDs remain
+selectable. Configured models augment shell completions.
 
-term-llm chooses context in this order:
+Context precedence: model or alias override, provider override, shipped budget,
+then backend default. Zero means unset. The account's `max_context_window`
+caps overrides, not its default `context_window`. Offline, use the cached or
+bundled maximum. Without either, configuration alone cannot raise the known
+backend or shipped budget.
 
-1. `models[].context_window` for the selected upstream model or alias.
-2. Provider-level `context_window` (including newly discovered models).
-3. term-llm's shipped input budget.
-4. The backend default for an unknown model.
-
-The selected context is capped at the account's known `max_context_window`.
-The backend's `context_window` is a default, **not** that ceiling. When offline,
-the last cached maximum is used; without cache, bundled maxima are used where
-known. For models with no known maximum, an available backend default or shipped
-budget is the conservative ceiling; a configuration value alone cannot establish
-a larger supported window.
-
-The shipped budgets for **GPT-6 Astra and GPT-5.6 Sol/Terra/Luna are 372,000
-tokens**. GPT-5.4 retains its previous 922,000-token budget. These are capped when
-the account reports a smaller maximum. Astra's bundled maximum is 872,000, not
-its 272,000-token Codex default.
+| ChatGPT model | Shipped budget | Bundled maximum |
+|---|---:|---:|
+| `gpt-6.3-astra` | 272K | 872K |
+| `gpt-6-astra`, GPT-5.6 Sol/Terra/Luna | 372K | 872K |
+| GPT-5.4 | 922K | 1M |
 
 ```yaml
 providers:
   chatgpt:
-    # Optional default for all ChatGPT models; each model's maximum still applies.
     context_window: 372000
     models:
       - id: gpt-6-astra
         context_window: 600000
-      - id: gpt-5.6-sol
-        context_window: 372000
+        max_output_tokens: 20000
 ```
-
-Omit `context_window` (or set it to zero) to use the shipped policy. Context
-settings control local tracking and automatic compaction; they are not sent as
-an unsupported Responses API parameter. With `context_window` alone, the selected
-window is the input budget. If `max_output_tokens` is explicitly configured too,
-it is reserved **after** clamping the context. Shipped budgets already include
-headroom and do not have the model's theoretical output maximum subtracted again.
-The existing soft/hard compaction thresholds apply to the resulting input budget.
-An output reservation that consumes the entire window leaves a minimum one-token
-input budget; choose a smaller reservation instead.
-
-Model listing shows **selected**, **recommended**, and **max** context.
-Recommended is the shipped/default budget capped at the known maximum; selected
-is the local context target after user overrides and clamping, not a server-confirmed
-allocation. Only when an explicit output reservation reduces the input budget,
-a second line shows **Input budget** and **Output reserve**. The reserve is local
-budgeting, not an enforced ChatGPT generation limit. For example:
 
 ```text
 gpt-6-astra [context: 600K selected, 372K recommended, 872K max]
   Input budget: 580K · Output reserve: 20K
 ```
 
-`--json` continues to include
-`backend_context`, `recommended_context`, `max_context`, `configured_context`,
-and `input_limit`. Caches store backend facts, not user settings: changing config
-does not require clearing the cache. Custom provider keys with `type: chatgpt`
-have independent context settings.
+**Selected** is the local target; **recommended** excludes overrides. Only
+explicit `max_output_tokens` reserves space after clamping (minimum one input
+token). Shipped budgets already include headroom. These settings govern local
+tracking and compaction, not server allocation or generation limits.
+
+`--json` includes `backend_context`, `recommended_context`, `max_context`,
+`configured_context` and `input_limit`. Caches hold backend facts, so overrides
+apply immediately and independently per provider key.
 
 ## Current OpenAI and ChatGPT defaults
 

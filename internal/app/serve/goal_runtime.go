@@ -148,6 +148,9 @@ func (rt *serveRuntime) runWithGoalPasses(ctx context.Context, stateful bool, re
 	if goal == nil || !goal.IsActive() {
 		return rt.runOnce(ctx, stateful, replaceHistory, inputMessages, req, onStart, onEvent)
 	}
+	if req.Persistent != nil {
+		return serveRunResult{}, fmt.Errorf("pause the active /goal before starting a single Persistent turn")
+	}
 	goal.Normalize(time.Now())
 	if !rt.goalMu.TryLock() {
 		return serveRunResult{}, errServeSessionBusy

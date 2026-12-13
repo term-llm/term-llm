@@ -9,55 +9,15 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
+	"github.com/term-llm/term-llm/internal/app/serve/sideweb"
 	"github.com/term-llm/term-llm/internal/llm/core"
-	"github.com/term-llm/term-llm/internal/restart"
 	"github.com/term-llm/term-llm/internal/runboundary"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/sidequestion"
 )
-
-type sideQuestionRuntime struct {
-	mu         sync.Mutex
-	running    bool
-	generation uint64
-	cancel     context.CancelFunc
-	done       chan struct{}
-	history    []sidequestion.Entry
-	// anchor is the main boundary a side question branches from: its messages and
-	// the provider state captured with them, as one value.
-	anchor          sidequestion.Anchor
-	lane            *sidequestion.Lane
-	snapshotReady   bool
-	context         []core.Message
-	providerKey     string
-	model           string
-	reasoningEffort string
-	reasoningMode   string
-	question        string
-	response        []byte
-	synthetic       bool
-	usage           core.Usage
-	totalUsage      core.Usage
-	requestCount    int
-	lastError       string
-}
-
-type sideQuestionView struct {
-	Running    bool                 `json:"running"`
-	Question   string               `json:"question,omitempty"`
-	Response   string               `json:"response,omitempty"`
-	Synthetic  bool                 `json:"synthetic,omitempty"`
-	Usage      core.Usage           `json:"usage"`
-	TotalUsage core.Usage           `json:"total_usage"`
-	Requests   int                  `json:"requests"`
-	Error      string               `json:"error,omitempty"`
-	Generation uint64               `json:"generation"`
-	History    []sidequestion.Entry `json:"history"`
-}
 
 // sideQuestionContextLocked snapshots runtime-owned context. Callers must hold
 // rt.mu after the runtime has been published; construction-time callers are safe
@@ -77,13 +37,7 @@ func (rt *serveRuntime) sideQuestionContextLocked() []core.Message {
 }
 
 func (rt *serveRuntime) configureSideQuestionContext() {
-	contextMessages := rt.sideQuestionContextLocked()
-	providerKey, model := rt.providerKey, rt.defaultModel
-	rt.sideQuestion.mu.Lock()
-	rt.sideQuestion.context = contextMessages
-	rt.sideQuestion.providerKey = providerKey
-	rt.sideQuestion.model = model
-	rt.sideQuestion.mu.Unlock()
+	rt.sideQuestion.Configure(rt.sideQuestionContextLocked(), rt.providerKey, rt.defaultModel)
 }
 
 func (rt *serveRuntime) updateSideQuestionConfig(req core.Request) {
@@ -99,24 +53,7 @@ func (rt *serveRuntime) updateSideQuestionConfig(req core.Request) {
 	if req.Responses != nil {
 		mode = strings.TrimSpace(req.Responses.ReasoningMode)
 	}
-	rt.sideQuestion.mu.Lock()
-	// New provider/model identity must never end up attached to a lane branched
-	// under the old one. The anchor keeps the identity its state belongs to, so
-	// the seam refuses on a mismatch, but the lane's own session is dropped here.
-	identityChanged := rt.sideQuestion.providerKey != providerKey || rt.sideQuestion.model != model
-	rt.sideQuestion.context = contextMessages
-	rt.sideQuestion.providerKey = providerKey
-	rt.sideQuestion.model = model
-	rt.sideQuestion.reasoningEffort = effort
-	rt.sideQuestion.reasoningMode = mode
-	lane := rt.sideQuestion.lane
-	if identityChanged {
-		rt.sideQuestion.lane = nil
-	}
-	rt.sideQuestion.mu.Unlock()
-	if identityChanged {
-		lane.Close()
-	}
+	rt.sideQuestion.UpdateConfig(contextMessages, providerKey, model, effort, mode)
 }
 
 // sideQuestionProviderIdentity is the part of the provider context that is
@@ -175,18 +112,7 @@ func (rt *serveRuntime) sideQuestionBoundary(messages []core.Message, durableRow
 }
 
 func (rt *serveRuntime) initializeSideQuestionSnapshot(anchor sidequestion.Anchor) {
-	contextMessages := rt.sideQuestionContextLocked()
-	providerKey, model := rt.providerKey, rt.defaultModel
-	rt.sideQuestion.mu.Lock()
-	defer rt.sideQuestion.mu.Unlock()
-	if rt.sideQuestion.snapshotReady {
-		return
-	}
-	rt.sideQuestion.anchor = anchor
-	rt.sideQuestion.context = contextMessages
-	rt.sideQuestion.providerKey = providerKey
-	rt.sideQuestion.model = model
-	rt.sideQuestion.snapshotReady = true
+	rt.sideQuestion.Initialize(anchor, rt.sideQuestionContextLocked(), rt.providerKey, rt.defaultModel)
 }
 
 // refreshSideQuestionSnapshot advances the side-question anchor. Messages,
@@ -195,23 +121,7 @@ func (rt *serveRuntime) initializeSideQuestionSnapshot(anchor sidequestion.Ancho
 // the runtime cannot vouch that the live provider session matches these
 // messages; that only costs the branch path, never correctness.
 func (rt *serveRuntime) refreshSideQuestionSnapshot(anchor sidequestion.Anchor) {
-	contextMessages := rt.sideQuestionContextLocked()
-	providerKey, model := rt.providerKey, rt.defaultModel
-	rt.sideQuestion.mu.Lock()
-	// Only the path that persisted a row knows a branch point. Everything else
-	// advances messages and provider state and leaves the last known row alone,
-	// the way the TUI's durable boundary only ever advances. Invalidation clears
-	// it along with the rest of the anchor.
-	if anchor.DurableAnchorID <= 0 {
-		anchor.DurableAnchorID = rt.sideQuestion.anchor.DurableAnchorID
-		anchor.Durable = rt.sideQuestion.anchor.Durable
-	}
-	rt.sideQuestion.anchor = anchor
-	rt.sideQuestion.context = contextMessages
-	rt.sideQuestion.providerKey = providerKey
-	rt.sideQuestion.model = model
-	rt.sideQuestion.snapshotReady = true
-	rt.sideQuestion.mu.Unlock()
+	rt.sideQuestion.Refresh(anchor, rt.sideQuestionContextLocked(), rt.providerKey, rt.defaultModel)
 }
 
 // advanceSideQuestionTranscript republishes the in-flight transcript so a
@@ -229,13 +139,7 @@ func (rt *serveRuntime) refreshSideQuestionSnapshot(anchor sidequestion.Anchor) 
 // directory and make an established lane look like it had moved. The last known
 // branch point is left alone; it still points at a persisted row.
 func (rt *serveRuntime) advanceSideQuestionTranscript(messages []core.Message) {
-	snapshot := append([]core.Message(nil), messages...)
-	identity := rt.sideQuestionProviderIdentity()
-	rt.sideQuestion.mu.Lock()
-	rt.sideQuestion.anchor.Messages = snapshot
-	rt.sideQuestion.anchor.Provider = identity
-	rt.sideQuestion.snapshotReady = true
-	rt.sideQuestion.mu.Unlock()
+	rt.sideQuestion.Advance(append([]core.Message(nil), messages...), rt.sideQuestionProviderIdentity())
 }
 
 // invalidateSideQuestionSnapshot drops the anchor and the lane branched from it
@@ -247,357 +151,16 @@ func (rt *serveRuntime) advanceSideQuestionTranscript(messages []core.Message) {
 // that turn's own completion, so leaving it running would let the next question
 // start a second turn against a session the old one is still streaming.
 func (rt *serveRuntime) invalidateSideQuestionSnapshot() {
-	rt.sideQuestion.cancelActive()
-	identity := rt.sideQuestionProviderIdentity()
-	rt.sideQuestion.mu.Lock()
-	// Provider identity is not part of what a transcript rewrite invalidates, and
-	// a replay asked before the next refresh still needs the project directory.
-	rt.sideQuestion.anchor = sidequestion.Anchor{Provider: identity}
-	rt.sideQuestion.snapshotReady = true
-	lane := rt.sideQuestion.lane
-	rt.sideQuestion.lane = nil
-	rt.sideQuestion.mu.Unlock()
-	lane.Close()
+	rt.sideQuestion.Invalidate(rt.sideQuestionProviderIdentity())
 }
 
-type sideQuestionStateBackup struct {
-	history         []sidequestion.Entry
-	anchor          sidequestion.Anchor
-	snapshotReady   bool
-	context         []core.Message
-	providerKey     string
-	model           string
-	reasoningEffort string
-	reasoningMode   string
-	question        string
-	response        string
-	synthetic       bool
-	usage           core.Usage
-	lastError       string
-}
+type sideQuestionStart = sideweb.Input
 
-// backup round-trips the whole anchor rather than its messages alone, so a
-// rollback cannot restore a snapshot without the provider state it belongs to.
-// The lane is deliberately not part of it: a live provider branch is a lifecycle
-// object, not restorable data, so a rollback drops it and the next question
-// re-branches.
-func (sq *sideQuestionRuntime) backup() sideQuestionStateBackup {
-	sq.mu.Lock()
-	defer sq.mu.Unlock()
-	return sideQuestionStateBackup{
-		history: append([]sidequestion.Entry(nil), sq.history...), anchor: sq.anchor.Clone(),
-		snapshotReady: sq.snapshotReady, context: sidequestion.CloneMessages(sq.context), providerKey: sq.providerKey,
-		model: sq.model, reasoningEffort: sq.reasoningEffort, reasoningMode: sq.reasoningMode,
-		question: sq.question, response: string(sq.response), synthetic: sq.synthetic, usage: sq.usage, lastError: sq.lastError,
-	}
-}
-
-func (sq *sideQuestionRuntime) restore(backup sideQuestionStateBackup) {
-	sq.mu.Lock()
-	sq.history = append([]sidequestion.Entry(nil), backup.history...)
-	sq.anchor = backup.anchor.Clone()
-	sq.snapshotReady = backup.snapshotReady
-	sq.context = sidequestion.CloneMessages(backup.context)
-	sq.providerKey, sq.model = backup.providerKey, backup.model
-	sq.reasoningEffort, sq.reasoningMode = backup.reasoningEffort, backup.reasoningMode
-	sq.question = backup.question
-	sq.response = []byte(backup.response)
-	sq.synthetic, sq.usage, sq.lastError = backup.synthetic, backup.usage, backup.lastError
-	lane := sq.lane
-	sq.lane = nil
-	sq.mu.Unlock()
-	lane.Close()
-}
-
-func (sq *sideQuestionRuntime) view() sideQuestionView {
-	sq.mu.Lock()
-	defer sq.mu.Unlock()
-	return sideQuestionView{
-		Running: sq.running, Question: sq.question, Response: string(sq.response),
-		Synthetic: sq.synthetic, Usage: sq.usage, TotalUsage: sq.totalUsage, Requests: sq.requestCount, Error: sq.lastError,
-		Generation: sq.generation, History: append([]sidequestion.Entry(nil), sq.history...),
-	}
-}
-
-func waitForSideQuestion(done <-chan struct{}, timeout time.Duration) bool {
-	if done == nil {
-		return true
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-done:
-		return true
-	case <-timer.C:
-		return false
-	}
-}
-
-func (sq *sideQuestionRuntime) cancelActive() {
-	sq.mu.Lock()
-	cancel := sq.cancel
-	sq.generation++
-	sq.running = false
-	sq.cancel = nil
-	sq.response = nil
-	sq.lastError = ""
-	sq.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
-func (sq *sideQuestionRuntime) clearHistory() {
-	sq.cancelActive()
-	sq.mu.Lock()
-	sq.history = nil
-	sq.question = ""
-	sq.response = nil
-	sq.synthetic = false
-	sq.usage = core.Usage{}
-	sq.lastError = ""
-	lane := sq.lane
-	sq.lane = nil
-	sq.mu.Unlock()
-	lane.Close()
-}
-
-func (sq *sideQuestionRuntime) close(ctx context.Context) {
-	sq.mu.Lock()
-	cancel, done := sq.cancel, sq.done
-	sq.generation++
-	sq.running = false
-	sq.cancel = nil
-	sq.history = nil
-	sq.question = ""
-	sq.response = nil
-	sq.anchor = sidequestion.Anchor{}
-	sq.snapshotReady = false
-	sq.context = nil
-	lane := sq.lane
-	sq.lane = nil
-	sq.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if done != nil {
-		select {
-		case <-done:
-		case <-ctx.Done():
-		}
-	}
-	// Close the lane after the running turn has settled so its provider is not
-	// released while a stream is still using it.
-	lane.Close()
-}
-
-type sideQuestionStart struct {
-	Question string `json:"question"`
-}
-
-func appendMissingSideContext(snapshot, contextMessages []core.Message) []core.Message {
-	canonicalPrefix := len(snapshot) >= len(contextMessages)
-	for i, candidate := range contextMessages {
-		if i >= len(snapshot) || !equivalentMessage(snapshot[i], candidate) {
-			canonicalPrefix = false
-			break
-		}
-	}
-	if canonicalPrefix {
-		return sidequestion.CloneMessages(snapshot)
-	}
-
-	// Runtime-owned system/developer context is a request prefix. If any piece is
-	// missing, rebuild the whole prefix in canonical order and remove matching
-	// copies from the transcript rather than appending privileged roles after it.
-	messages := sidequestion.CloneMessages(contextMessages)
-	for _, existing := range snapshot {
-		duplicate := false
-		for _, candidate := range contextMessages {
-			if equivalentMessage(existing, candidate) {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
-			messages = append(messages, sidequestion.CloneMessages([]core.Message{existing})...)
-		}
-	}
-	return messages
-}
-
-func equivalentMessage(a, b core.Message) bool {
-	return a.Role == b.Role && core.MessageText(a) == core.MessageText(b)
-}
-
-func (rt *serveRuntime) startSideQuestion(input sideQuestionStart) (<-chan sideQuestionEventMsg, uint64, error) {
-	workCtx, release, reloadErr := restart.Default.Root(context.Background())
-	if reloadErr != nil {
-		return nil, 0, reloadErr
-	}
-	defer release()
-	question := strings.TrimSpace(input.Question)
-	if question == "" {
-		return nil, 0, errors.New("question is required")
-	}
-	if rt.sideProviderFactory == nil {
-		return nil, 0, errors.New("side questions are unavailable")
-	}
-	sq := &rt.sideQuestion
-	sq.mu.Lock()
-	if rt.compacting.Load() {
-		sq.mu.Unlock()
-		return nil, 0, errors.New("Cannot ask a side question while conversation context is being compressed")
-	}
-	if sq.running {
-		sq.mu.Unlock()
-		return nil, 0, errors.New("A side question is already running")
-	}
-	if sq.done != nil {
-		select {
-		case <-sq.done:
-			sq.done = nil
-		default:
-			sq.mu.Unlock()
-			return nil, 0, errors.New("The previous side question is still stopping")
-		}
-	}
-	providerKey := sq.providerKey
-	model := sq.model
-	reasoningEffort := sq.reasoningEffort
-	reasoningMode := sq.reasoningMode
-	stateGeneration := sq.generation
-	anchor := sq.anchor.Clone()
-	replayContext := sidequestion.CloneMessages(sq.context)
-	history := append([]sidequestion.Entry(nil), sq.history...)
-	if sq.lane == nil {
-		sq.lane = &sidequestion.Lane{}
-	}
-	lane := sq.lane
-	sq.mu.Unlock()
-
-	inputLimit := 0
-	if rt.engine != nil {
-		inputLimit = rt.engine.InputLimit()
-	}
-	turn, err := lane.PrepareTurn(sidequestion.TurnRequest{
-		Question:        question,
-		Anchor:          anchor,
-		History:         history,
-		ProviderKey:     providerKey,
-		Model:           model,
-		ReasoningEffort: reasoningEffort,
-		ReasoningMode:   reasoningMode,
-		InputLimit:      inputLimit,
-		// Branching a CLI session the runtime still holds mid-turn has not been
-		// proven safe, so lane creation waits for a settled boundary.
-		AllowFork: !rt.hasActiveRun(),
-		// Re-checked immediately before the branch streams: a request can arrive
-		// and start a main run between preparing the branch and launching it.
-		ForkStillAllowed: func() bool { return !rt.hasActiveRun() },
-		ForkSource:       rt.provider,
-		NewProvider:      rt.sideProviderFactory,
-		PrepareReplayAnchor: func(messages []core.Message) []core.Message {
-			return appendMissingSideContext(messages, replayContext)
-		},
+func (rt *serveRuntime) startSideQuestion(input sideQuestionStart) (<-chan sideweb.Event, uint64, error) {
+	return rt.sideQuestion.Start(input, sideweb.Host{
+		Compacting: rt.compacting.Load, Active: rt.hasActiveRun, Provider: rt.provider,
+		NewProvider: rt.sideProviderFactory, Engine: rt.engine, RecordStats: rt.recordHelperStats,
 	})
-	if err != nil {
-		return nil, 0, err
-	}
-
-	sq.mu.Lock()
-	if sq.running || sq.generation != stateGeneration || sq.lane != lane {
-		sq.mu.Unlock()
-		turn.Abandon()
-		return nil, 0, errors.New("Side question state changed while preparing the request")
-	}
-	sq.generation++
-	generation := sq.generation
-	ctx, cancel := context.WithCancel(workCtx)
-	done := make(chan struct{})
-	events := make(chan sideQuestionEventMsg, 64)
-	sq.running = true
-	sq.cancel = cancel
-	sq.done = done
-	sq.question = question
-	sq.response = nil
-	sq.synthetic = false
-	sq.usage = core.Usage{}
-	sq.lastError = ""
-	sq.mu.Unlock()
-
-	_ = restart.Default.Go(ctx, func(ctx context.Context) {
-		defer close(events)
-		// The lane owns its provider across turns and releases it itself: after a
-		// replay turn, after a failed lane turn, and on teardown.
-		result, runErr := turn.Run(ctx, func(event core.Event) {
-			sq.mu.Lock()
-			if generation == sq.generation {
-				switch event.Type {
-				case core.EventTextDelta:
-					sq.response = append(sq.response, event.Text...)
-				case core.EventAttemptDiscard:
-					// Release an abandoned large attempt rather than retaining its
-					// capacity for a potentially much smaller retry.
-					sq.response = nil
-				}
-			}
-			sq.mu.Unlock()
-			if len(events) < cap(events)-1 {
-				select {
-				case events <- sideQuestionEventMsg{Generation: generation, Event: event}:
-				default:
-				}
-			}
-		})
-
-		rt.recordHelperStats("side_question", model, result.Usage)
-		sq.mu.Lock()
-		sq.totalUsage.Add(result.Usage)
-		sq.requestCount++
-		current := generation == sq.generation
-		if current {
-			sq.running = false
-			sq.cancel = nil
-			sq.usage = result.Usage
-			if errors.Is(runErr, context.Canceled) {
-				sq.response = nil
-			} else if runErr != nil {
-				sq.lastError = runErr.Error()
-			} else {
-				sq.synthetic = result.Synthetic
-				if !result.Synthetic && strings.TrimSpace(result.Response) != "" {
-					sq.history = sidequestion.AppendHistory(sq.history, sidequestion.Entry{
-						Question: question, Response: result.Response, CreatedAt: time.Now(), Usage: result.Usage,
-					})
-					sq.question = ""
-					sq.response = nil
-				} else {
-					// This is a replacement, not an append. Use an exact detached
-					// buffer so a prior streamed response cannot pin excess capacity.
-					sq.response = []byte(result.Response)
-				}
-			}
-		}
-		// Mark teardown complete before publishing the terminal event, so an
-		// immediate follow-up cannot see a completed turn as still stopping.
-		close(done)
-		sq.mu.Unlock()
-		if current {
-			select {
-			case events <- sideQuestionEventMsg{Generation: generation, Result: &result, Err: runErr}:
-			default:
-			}
-		}
-	})
-	return events, generation, nil
-}
-
-type sideQuestionEventMsg struct {
-	Generation uint64
-	Event      core.Event
-	Result     *sidequestion.Result
-	Err        error
 }
 
 func (s *serveServer) runtimeForSideQuestion(ctx context.Context, sessionID string) (*serveRuntime, error) {
@@ -616,9 +179,7 @@ func (s *serveServer) runtimeForSideQuestion(ctx context.Context, sessionID stri
 		return nil, session.ErrNotFound
 	}
 	if inMemory {
-		rt.sideQuestion.mu.Lock()
-		ready := rt.sideQuestion.snapshotReady
-		rt.sideQuestion.mu.Unlock()
+		ready := rt.sideQuestion.Ready()
 		if ready {
 			return rt, nil
 		}
@@ -648,9 +209,7 @@ func (s *serveServer) runtimeForSideQuestion(ctx context.Context, sessionID stri
 	}
 	rt.mu.Lock()
 	rt.sessionMeta = meta
-	rt.sideQuestion.mu.Lock()
-	snapshotReady := rt.sideQuestion.snapshotReady
-	rt.sideQuestion.mu.Unlock()
+	snapshotReady := rt.sideQuestion.Ready()
 	if !snapshotReady {
 		rt.history = copyLLMMessageSlice(history)
 		rt.historyPersisted = true
@@ -665,21 +224,23 @@ func (s *serveServer) runtimeForSideQuestion(ctx context.Context, sessionID stri
 	return rt, nil
 }
 
-func (s *serveServer) sideQuestionViewForSession(ctx context.Context, sessionID string) (sideQuestionView, error) {
+func (s *serveServer) sideQuestionViewForSession(ctx context.Context, sessionID string) (sideweb.View, error) {
 	if rt, ok := s.sessionMgr.Get(sessionID); ok {
-		return rt.sideQuestion.view(), nil
+		view := rt.sideQuestion.View()
+		rt.sideQuestion.RefreshReceipts(ctx, sessionID, &view, rt.engine, rt.store)
+		return view, nil
 	}
 	if s.store == nil {
-		return sideQuestionView{}, session.ErrNotFound
+		return sideweb.View{}, session.ErrNotFound
 	}
 	meta, err := s.store.Get(ctx, sessionID)
 	if err != nil {
-		return sideQuestionView{}, err
+		return sideweb.View{}, err
 	}
 	if meta == nil {
-		return sideQuestionView{}, session.ErrNotFound
+		return sideweb.View{}, session.ErrNotFound
 	}
-	return sideQuestionView{History: []sidequestion.Entry{}}, nil
+	return sideweb.View{History: []sidequestion.Entry{}}, nil
 }
 
 func (s *serveServer) handleSideQuestion(w http.ResponseWriter, r *http.Request) {
@@ -715,9 +276,17 @@ func (s *serveServer) handleSideQuestion(w http.ResponseWriter, r *http.Request)
 		} else {
 			switch parts[2] {
 			case "active":
-				rt.sideQuestion.cancelActive()
+				var generation uint64
+				if raw := r.URL.Query().Get("generation"); raw != "" {
+					generation, err = strconv.ParseUint(raw, 10, 64)
+					if err != nil || generation == 0 {
+						writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid side generation")
+						return
+					}
+				}
+				rt.sideQuestion.CancelGeneration(generation)
 			case "history":
-				rt.sideQuestion.clearHistory()
+				rt.sideQuestion.ClearHistory()
 			default:
 				writeOpenAIError(w, http.StatusNotFound, "not_found_error", "not found")
 				return
@@ -735,9 +304,24 @@ func (s *serveServer) handleSideQuestion(w http.ResponseWriter, r *http.Request)
 		writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
 		return
 	}
+	s.postSideQuestion(w, r, sessionID)
+}
+
+func (s *serveServer) postSideQuestion(w http.ResponseWriter, r *http.Request, sessionID string) {
 	var input sideQuestionStart
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || strings.TrimSpace(input.Question) == "" {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "question is required")
+		return
+	}
+	if err := s.prepareSideAction(r, sessionID, &input); err != nil {
+		switch {
+		case errors.Is(err, errSideLinked):
+			writeOpenAIError(w, http.StatusForbidden, "forbidden_error", err.Error())
+		case errors.Is(err, errSideRunChanged):
+			writeOpenAIError(w, http.StatusConflict, "conflict_error", err.Error())
+		default:
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+		}
 		return
 	}
 	if _, ok := w.(http.Flusher); !ok {
@@ -786,14 +370,14 @@ func (s *serveServer) handleSideQuestion(w http.ResponseWriter, r *http.Request)
 	heartbeat := time.NewTicker(serveEventHeartbeat)
 	defer heartbeat.Stop()
 	for {
-		var msg sideQuestionEventMsg
+		var msg sideweb.Event
 		select {
 		case <-r.Context().Done():
-			rt.sideQuestion.cancelActive()
+			rt.sideQuestion.CancelGeneration(generation)
 			return
 		case <-heartbeat.C:
 			if _, err := io.WriteString(w, ": heartbeat\n\n"); err != nil {
-				rt.sideQuestion.cancelActive()
+				rt.sideQuestion.CancelGeneration(generation)
 				return
 			}
 			flusher.Flush()
@@ -821,7 +405,7 @@ func (s *serveServer) handleSideQuestion(w http.ResponseWriter, r *http.Request)
 		}
 		data, _ := json.Marshal(payload)
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-			rt.sideQuestion.cancelActive()
+			rt.sideQuestion.CancelGeneration(generation)
 			return
 		}
 		flusher.Flush()

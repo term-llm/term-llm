@@ -58,6 +58,9 @@ func TestResponsesEmptyFinalAfterTool(t *testing.T) {
 				t.Fatal(err)
 			}
 			e := engine.NewEngine(provider, registry)
+			e.SetStallGuard(engine.StallGuardOptions{Policy: func(string, string) engine.StallGuardPolicy {
+				return engine.StallGuardPolicy{MaxNudges: 1}
+			}})
 			var replay []string
 			var finalCallbacks int
 			e.SetTurnCompletedCallback(func(_ context.Context, turn int, msgs []core.Message, metrics core.TurnMetrics) error {

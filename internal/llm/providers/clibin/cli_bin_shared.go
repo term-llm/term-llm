@@ -806,27 +806,3 @@ func mcpToolSpecs(tools []core.ToolSpec) []mcphttp.ToolSpec {
 	}
 	return out
 }
-
-// mcpImageContentParts decodes the supported image parts of a tool output into
-// MCP image blocks. Unsupported media types and invalid base64 are skipped
-// (toolResultImageData already gates on png/jpeg/gif/webp).
-func mcpImageContentParts(output core.ToolOutput) []mcphttp.ContentPart {
-	result := &core.ToolResult{Content: output.Content, ContentParts: output.ContentParts}
-	var parts []mcphttp.ContentPart
-	for _, part := range core.ToolResultContentParts(result) {
-		mediaType, base64Data, ok := core.ToolResultImageData(part)
-		if !ok {
-			continue
-		}
-		raw, err := base64.StdEncoding.DecodeString(base64Data)
-		if err != nil || len(raw) == 0 {
-			continue
-		}
-		parts = append(parts, mcphttp.ContentPart{
-			Type:     mcphttp.ContentPartImage,
-			MIMEType: mediaType,
-			Data:     raw,
-		})
-	}
-	return parts
-}

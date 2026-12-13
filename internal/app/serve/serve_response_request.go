@@ -51,6 +51,11 @@ func (s *serveServer) buildResponsesLLMRequest(req responsesCreateRequest, runti
 		options = nil
 	}
 	out := core.Request{SessionID: sessionID, Model: strings.TrimSpace(req.Model), ReasoningEffort: effort, Responses: options, Tools: tools, ToolChoice: toolChoice, ParallelToolCalls: parallel, Search: runtime.search || searchFromTools, ForceExternalSearch: runtime.forceExternalSearch, MaxTurns: runtime.maxTurns, ToolMap: runtime.toolMap, Debug: runtime.debug, DebugRaw: runtime.debugRaw}
+	if req.Persistent {
+		// Admission rejects explicit effort. Ignore only inherited session defaults.
+		out.ReasoningEffort = ""
+		out.Persistent = core.NewPersistentTurn()
+	}
 	if req.ServiceTier != nil {
 		out.ServiceTier = llm.NormalizeServiceTier(*req.ServiceTier)
 		out.ServiceTierSet = true

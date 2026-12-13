@@ -8,6 +8,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools"
+	"github.com/term-llm/term-llm/internal/tools/sessionrecall"
 )
 
 // prepareRunContext binds platform-owned context values and normalizes the
@@ -74,4 +75,34 @@ func runnerCacheRoutingID(sess *session.Session, callerRoutingID string) string 
 		return sess.CacheRoutingID
 	}
 	return callerRoutingID
+}
+
+// uiSession alone includes notifications, delegates and wake-ups. Only a
+// first-party owner turn on a personal Web host may use agent history.
+func (s *serveServer) ownerWebHistory(ctx context.Context, interactive bool) bool {
+	return interactive && s.cfg.ui && s.cfg.identityHeader == "" && linkedRuntimePrincipal(ctx).DeviceID == ""
+}
+
+func (rt *serveRuntime) bindRunRecall(ctx context.Context, req core.Request, shared bool) (context.Context, bool) {
+	if rt.store == nil && rt.borrowedEngine {
+		return ctx, false // ask/TUI own persistence
+	}
+	historyAgent := rt.recallHistoryAgent(ctx, req, shared)
+	return sessionrecall.Bind(ctx, rt.store, req.SessionID, historyAgent), historyAgent != ""
+}
+
+func (rt *serveRuntime) recallHistoryAgent(ctx context.Context, req core.Request, shared bool) string {
+	if rt.platform != "web" || shared || rt.store == nil || rt.historyAgent == "" || rt.historyAgent != rt.agentName {
+		return ""
+	}
+	run := responseRunFromContext(ctx)
+	if run == nil || !run.ownerWeb || run.sessionID != req.SessionID || run.linkedDeviceID != "" || run.activeParent != nil {
+		return ""
+	}
+	for _, tool := range req.Tools {
+		if tool.Name == core.SessionSearchToolName || tool.Name == core.SessionReadToolName {
+			return rt.historyAgent
+		}
+	}
+	return ""
 }

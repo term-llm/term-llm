@@ -174,12 +174,16 @@ func Prune(ctx context.Context, db *sql.DB, databaseNow int64) {
 		LIMIT 1000)`, retentionCutoff)
 }
 
-func Validate(ctx context.Context, db *sql.DB, responseID, ownerInstanceID string, fencingToken int64) error {
+// Validate checks exact live ownership. An empty sessionID leaves the session unconstrained.
+func Validate(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, responseID, ownerInstanceID string, fencingToken int64, sessionID string) error {
 	var valid int
 	return db.QueryRowContext(ctx, `SELECT 1 FROM serve_response_lifecycle
 		WHERE response_id = ? AND state = 'running' AND owner_instance_id = ? AND fencing_token = ?
+		  AND (? = '' OR session_id = ?)
 		  AND lease_expires_at > CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`,
-		responseID, ownerInstanceID, fencingToken).Scan(&valid)
+		responseID, ownerInstanceID, fencingToken, sessionID, sessionID).Scan(&valid)
 }
 
 func CheckpointOutput(ctx context.Context, db *sql.DB, id, owner string, fence, rev int64, count int) error {

@@ -59,7 +59,7 @@ func TestRushWaitsUntilCancelledToolActuallyExits(t *testing.T) {
 				t.Fatal("tool did not start")
 			}
 			e.callbackMu.RLock()
-			settled := e.steeringToolsSettled
+			settled := e.toolWork.done
 			e.callbackMu.RUnlock()
 			if !e.SteeringAvailability().CanRush {
 				t.Fatal("active tools must permit cancellation")

@@ -78,10 +78,6 @@ func prepareResponseClientMessageIDs(messages []core.Message, requestID string, 
 	return wire.PrepareResponseClientMessageIDs(messages, requestID, firstParty)
 }
 
-func responseClientMessageIDs(messages []core.Message) []string {
-	return wire.ResponseClientMessageIDs(messages)
-}
-
 func (s *serveServer) handleResponses(w http.ResponseWriter, r *http.Request) {
 	// Linked retries with an old instance may only read a durable receipt.
 	// All mutations, and all ordinary requests, keep the existing fence.
@@ -179,6 +175,14 @@ type resolvedResponsesSession struct {
 func (s *serveServer) validateResponsesAdmissionRequest(w http.ResponseWriter, r *http.Request, ctx context.Context, req *responsesCreateRequest, inputMessages []core.Message, replaceHistory *bool) (bool, bool, bool) {
 	clientMessageID := strings.TrimSpace(req.ClientMessageID)
 	firstParty := isFirstPartyUIResponseRequest(r)
+	if _, supported := session.AsUnsentSteeringStore(s.store); req.RecoverUnsent && (!supported || !firstParty || !req.Stream || req.Branch || strings.TrimSpace(req.PreviousResponseID) == "" || len(inputMessages) != 1 || inputMessages[0].Role != core.RoleUser) {
+		writeOpenAIError(w, 400, "invalid_request_error", "recover_unsent requires one streaming Web UI message in an existing conversation")
+		return false, false, true
+	}
+	if req.Persistent && (len(inputMessages) != 1 || inputMessages[0].Role != core.RoleUser || req.Branch || req.Reasoning != nil || strings.TrimSpace(req.ReasoningEffort) != "" || req.MultiAgent != nil || len(req.Truncation) > 0) {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "persistent requires one new user message without branching, fixed reasoning, multi-agent or truncation options")
+		return false, false, true
+	}
 	if r.Header.Get(requestPushSubscriptionHeader) != "" && (!firstParty || !req.Stream) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "completion notification target is only valid for first-party streaming responses")
 		return false, false, true
@@ -205,7 +209,7 @@ func (s *serveServer) validateResponsesAdmissionRequest(w http.ResponseWriter, r
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid agent name")
 		return false, false, true
 	}
-	if req.Agent != "" && !s.cfg.agentAvailable(req.Agent) {
+	if req.Agent != "" && !s.agentAvailable(req.Agent) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "agent is not available")
 		return false, false, true
 	}
@@ -475,7 +479,7 @@ func (s *serveServer) validateRuntimePreviousResponse(w http.ResponseWriter, ctx
 }
 
 func (s *serveServer) prepareResolvedResponseAdmission(w http.ResponseWriter, r *http.Request, ctx context.Context, rr resolvedResponsesRequest, inputMessages []core.Message, sessionID, idempotencyScope, idempotencyKey string) (_ serveWorkspaceBinding, _ func(), stop bool) {
-	if isFirstPartyUIResponseRequest(r) && len(responseClientMessageIDs(inputMessages)) == 0 {
+	if isFirstPartyUIResponseRequest(r) && len(wire.ResponseClientMessageIDs(inputMessages)) == 0 {
 		assignFinalResponseClientMessageID(inputMessages, rr.req.ClientMessageID)
 	}
 	release, err := s.claimResponsePreparation(ctx, rr, sessionID, idempotencyScope, idempotencyKey)
@@ -586,7 +590,6 @@ func (s *serveServer) handleResolvedResponses(w http.ResponseWriter, r *http.Req
 	}
 	if rr.firstParty && sessionID != "" {
 		if _, supported := session.AsSessionInputRefresher(s.store); supported {
-
 			prepared, prepareErr := s.prepareUIRuntime(ctx, serveRuntimeRequest{
 				SessionID: sessionID, Provider: freshProvider, Model: req.Model, Agent: req.Agent, RefreshInputs: true, fresh: freshConversation,
 			}, workspaceBinding)
@@ -663,6 +666,9 @@ func (s *serveServer) handleResolvedResponses(w http.ResponseWriter, r *http.Req
 		reasoningMode = req.Reasoning.Mode
 	}
 	reasoningMode, clearStaleReasoningMode, reasoningModeErr := validateResponseReasoningMode(effectiveProvider, effectiveModel, reasoningMode, modeRequestedExplicitly)
+	if req.Persistent && reasoningModeErr == nil {
+		reasoningModeErr = runtime.modelPolicy.CheckPersistent(runtime.modelPolicyConfig, runtime.agentName, effectiveProvider, effectiveModel)
+	}
 	if reasoningModeErr != nil {
 		if modelSwapExec != nil {
 			modelSwapExec.markRolledBack()
@@ -682,7 +688,7 @@ func (s *serveServer) handleResolvedResponses(w http.ResponseWriter, r *http.Req
 		modelSwapExec.plan.requestedReasoningMode = reasoningMode
 	}
 	var claimErr error
-	followUpClaims, claimErr = s.claimUIFollowUp(ctx, isFirstPartyUIResponseRequest(r), followUpOwner, followUpOwnerStateful, sessionID, inputMessages)
+	followUpClaims, claimErr = s.claimUIFollowUp(ctx, isFirstPartyUIResponseRequest(r), req.RecoverUnsent, followUpOwner, followUpOwnerStateful, sessionID, inputMessages)
 	if claimErr != nil {
 		if modelSwapExec != nil {
 			modelSwapExec.markRolledBack()
@@ -790,12 +796,37 @@ func (s *serveServer) handleResolvedResponses(w http.ResponseWriter, r *http.Req
 			claimsTransferred = true
 		}
 		if rr.uiStream && stateful {
-			s.streamUIResponses(w, r, runtime, stateful, replaceHistory, inputMessages, llmReq, sessionID, previousResponseID, resetResponseIDsOnSuccess, modelSwapExec, runIdempotencyKey, rr.idempotencyScope, rr.requestFingerprint, claimsDone, releaseAdmission)
-		} else {
-			started := s.streamResponses(ctx, w, runtime, stateful, replaceHistory, inputMessages, llmReq, sessionID, previousResponseID, resetResponseIDsOnSuccess, modelSwapExec, runIdempotencyKey, rr.idempotencyScope, rr.requestFingerprint, rr.firstParty, claimsDone, releaseAdmission)
-			if !stateful && started {
-				cleanupRuntime = false
+			if selected := ProcessSessionInputs().Ready(s.store, sessionID); selected != nil && runtime.selectedSessionInputs() != selected {
+				if claimsDone != nil {
+					claimsDone()
+				}
+				writeOpenAIError(w, http.StatusConflict, "conflict_error", "session runtime changed before admission")
+				return
 			}
+		}
+		ctx, runner, closeForeground := s.typedForegroundClientToolRunner(ctx, runtime, llmReq.Tools, rr.firstParty)
+		defer closeForeground()
+		turn := s.notifications.TurnAdmission(s, ctx, inputMessages, previousResponseID)
+		started := s.streamResponseRun(ctx, w, runtime, stateful, replaceHistory, inputMessages, llmReq, sessionID, startResponseRunOptions{
+			idleContextPolicy:         s.responseIdleContextPolicy(ctx, r, rr, stateful, modelSwapExec, followUpClaims),
+			clientToolRunner:          runner,
+			previousResponseID:        previousResponseID,
+			uiSession:                 rr.uiStream && stateful,
+			firstParty:                rr.firstParty,
+			ownerWeb:                  s.ownerWebHistory(ctx, rr.firstParty && stateful),
+			recoverUnsent:             req.RecoverUnsent,
+			resetResponseIDsOnSuccess: resetResponseIDsOnSuccess,
+			modelSwap:                 modelSwapExec,
+			idempotencyKey:            runIdempotencyKey,
+			idempotencyScope:          rr.idempotencyScope,
+			requestFingerprint:        rr.requestFingerprint,
+			notificationTurn:          turn,
+			startsActiveTurn:          turn != nil && turn.Human,
+			onDone:                    claimsDone,
+			onAdmissionDone:           releaseAdmission,
+		})
+		if !stateful && started {
+			cleanupRuntime = false
 		}
 		return
 	}
@@ -803,118 +834,11 @@ func (s *serveServer) handleResolvedResponses(w http.ResponseWriter, r *http.Req
 	s.executeSynchronousResponse(ctx, w, runtime, stateful, replaceHistory, inputMessages, llmReq, sessionID, previousResponseID, modelSwapExec, resetResponseIDsOnSuccess, releaseAdmission)
 }
 func (s *serveServer) populateResponsesToolResultNames(ctx context.Context, sessionID string, runtime *serveRuntime, messages []core.Message) {
-	missing := missingResponsesToolResultNames(messages)
-	if len(missing) == 0 {
-		return
+	var snapshot func() []core.Message
+	if runtime != nil {
+		snapshot = runtime.snapshotHistory
 	}
-
-	names := make(map[string]string, len(missing))
-	collectParts := func(parts []core.Part) bool {
-		for _, part := range parts {
-			if part.Type != core.PartToolCall || part.ToolCall == nil {
-				continue
-			}
-			id := strings.TrimSpace(part.ToolCall.ID)
-			if id == "" || !missing[id] || names[id] != "" {
-				continue
-			}
-			if name := strings.TrimSpace(part.ToolCall.Name); name != "" {
-				names[id] = name
-			}
-		}
-		return len(names) == len(missing)
-	}
-	collectHistory := func(history []core.Message) bool {
-		for i := len(history) - 1; i >= 0; i-- {
-			if collectParts(history[i].Parts) {
-				return true
-			}
-		}
-		return len(names) == len(missing)
-	}
-
-	if runtime != nil && collectHistory(runtime.snapshotHistory()) {
-		applyResponsesToolResultNames(messages, names)
-		return
-	}
-	if len(names) < len(missing) && s.store != nil && sessionID != "" {
-		s.collectResponsesToolCallNamesFromStore(ctx, sessionID, collectParts)
-	}
-	applyResponsesToolResultNames(messages, names)
-}
-
-func missingResponsesToolResultNames(messages []core.Message) map[string]bool {
-	missing := map[string]bool{}
-	for _, msg := range messages {
-		for _, part := range msg.Parts {
-			if part.Type != core.PartToolResult || part.ToolResult == nil {
-				continue
-			}
-			id := strings.TrimSpace(part.ToolResult.ID)
-			if id == "" || strings.TrimSpace(part.ToolResult.Name) != "" {
-				continue
-			}
-			missing[id] = true
-		}
-	}
-	return missing
-}
-
-const responsesToolNameLookupPageSize = 128
-
-func (s *serveServer) collectResponsesToolCallNamesFromStore(ctx context.Context, sessionID string, collectParts func([]core.Part) bool) {
-	if pager, ok := s.store.(session.MessagesDescendingPager); ok {
-		beforeSeq := 0
-		for {
-			page, err := pager.GetMessagesPageDescending(ctx, sessionID, beforeSeq, responsesToolNameLookupPageSize)
-			if err != nil || len(page) == 0 {
-				return
-			}
-			for i := range page {
-				if collectParts(page[i].Parts) {
-					return
-				}
-			}
-			if len(page) < responsesToolNameLookupPageSize {
-				return
-			}
-			nextBeforeSeq := page[len(page)-1].Sequence
-			if nextBeforeSeq <= 0 || (beforeSeq > 0 && nextBeforeSeq >= beforeSeq) {
-				return
-			}
-			beforeSeq = nextBeforeSeq
-		}
-	}
-
-	stored, err := s.store.GetMessages(ctx, sessionID, 0, 0)
-	if err != nil {
-		return
-	}
-	for i := len(stored) - 1; i >= 0; i-- {
-		if collectParts(stored[i].Parts) {
-			return
-		}
-	}
-}
-
-func applyResponsesToolResultNames(messages []core.Message, names map[string]string) {
-	if len(names) == 0 {
-		return
-	}
-	for msgIndex := range messages {
-		for partIndex := range messages[msgIndex].Parts {
-			part := &messages[msgIndex].Parts[partIndex]
-			if part.Type != core.PartToolResult || part.ToolResult == nil {
-				continue
-			}
-			if strings.TrimSpace(part.ToolResult.Name) != "" {
-				continue
-			}
-			if name := names[strings.TrimSpace(part.ToolResult.ID)]; name != "" {
-				part.ToolResult.Name = name
-			}
-		}
-	}
+	wire.PopulateResponsesToolResultNames(ctx, s.store, sessionID, snapshot, messages)
 }
 
 func (s *serveServer) setReplaySessionNumberHeader(ctx context.Context, w http.ResponseWriter, sessionID string) {
@@ -966,23 +890,4 @@ func responseServerTools(runtime *serveRuntime, requested map[string]bool, inclu
 
 func appendResponsePassthroughTools(serverTools []core.ToolSpec, passthroughTools []core.ToolSpec, toolMap map[string]string) []core.ToolSpec {
 	return wire.AppendResponsePassthroughTools(serverTools, passthroughTools, toolMap)
-}
-
-func (s *serveServer) streamResponses(ctx context.Context, w http.ResponseWriter, runtime *serveRuntime, stateful bool, replaceHistory bool, inputMessages []core.Message, llmReq core.Request, sessionID string, previousResponseID string, resetResponseIDsOnSuccess bool, modelSwap *responseModelSwapExecution, idempotencyKey, idempotencyScope, requestFingerprint string, firstParty bool, onDone, onAdmissionDone func()) bool {
-	ctx, runner, closeForeground := s.typedForegroundClientToolRunner(ctx, runtime, llmReq.Tools, firstParty)
-	defer closeForeground()
-	turn := s.notifications.TurnAdmission(s, ctx, inputMessages, previousResponseID)
-	return s.streamResponseRun(ctx, w, runtime, stateful, replaceHistory, inputMessages, llmReq, sessionID, startResponseRunOptions{
-		clientToolRunner:          runner,
-		previousResponseID:        previousResponseID,
-		resetResponseIDsOnSuccess: resetResponseIDsOnSuccess,
-		modelSwap:                 modelSwap,
-		idempotencyKey:            idempotencyKey,
-		idempotencyScope:          idempotencyScope,
-		requestFingerprint:        requestFingerprint,
-		notificationTurn:          turn,
-		startsActiveTurn:          turn != nil && turn.Human, // Ordinary chat messages take this path, not the branch stream.
-		onDone:                    onDone,
-		onAdmissionDone:           onAdmissionDone,
-	})
 }

@@ -116,6 +116,37 @@ func (b *relayEOFBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// A relay spools chunked bodies after admission but before rewriting the
+// request. Change the policy at EOF to exercise that gap without timing races.
+func TestRelayHeaderRulesUseAdmittedSnapshot(t *testing.T) {
+	s := testService(t)
+	up := relayUpstream(t, s, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, r.Header.Get("X-Edge-Id"))
+	})
+	configure(t, s, relayConfig(up.URL, "Api-Username"), relaySecrets)
+	client := relayClient(t, s, "Reader", "reader")
+	cookie, csrf := loginAdmin(t, s)
+	for i, want := range []string{"incoming", ""} {
+		w := relayRequest(s, client.Token, "POST", "/posts.json", strings.NewReader("payload"), func(r *http.Request) {
+			r.Header.Set("X-Edge-Id", "incoming")
+			if i == 0 {
+				r.ContentLength = -1
+				r.Body = &relayEOFBody{Reader: r.Body, finish: func() {
+					update := adminRequest(s, "PUT", "strip-request-headers", map[string]any{
+						"revision": s.snap.revision, "strip_request_headers": []string{"X-Edge-*"},
+					}, cookie, csrf)
+					if update.Code != http.StatusOK {
+						t.Errorf("saving header rules: %d %s", update.Code, update.Body)
+					}
+				}}
+			}
+		})
+		if w.Code != http.StatusOK || w.Body.String() != want {
+			t.Fatalf("request %d: got %d %q, want 200 %q", i, w.Code, w.Body, want)
+		}
+	}
+}
+
 func TestRelayHistoryQueryAndRateLimit(t *testing.T) {
 	s := testService(t)
 	var dispatched atomic.Int32

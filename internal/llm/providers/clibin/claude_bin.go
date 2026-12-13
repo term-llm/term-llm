@@ -12,7 +12,6 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -488,6 +487,11 @@ func (p *ClaudeBinProvider) Stream(ctx context.Context, req core.Request) (core.
 			}
 		}
 		p.recordTurnBoundary(req, resumedSessionID, err)
+		// A bound port does not prove a responsive MCP handshake. Retire
+		// this turn's bridge on a stall; only an explicit new turn retries.
+		if exposeToolBridge && errors.Is(err, errClaudeStartup) {
+			p.mcpBridge.abortTurn(req)
+		}
 
 		if err != nil {
 			return err
@@ -679,22 +683,19 @@ func (p *ClaudeBinProvider) runClaudeCommand(
 	ephemeral bool,
 	exposeToolBridge bool,
 ) error {
-	// Note: We pass the prompt via stdin instead of command line args
-	// to avoid "argument list too long" errors with large tool results (e.g., base64 images)
-
 	if debug {
-		level := effort
-		if level == "" {
-			level = "(unset)"
-		}
-		runtimeoutput.Printf("=== DEBUG: Claude CLI Command ===\nclaude %s\nPrompt length: %d bytes (via stdin)\nCLAUDE_CODE_EFFORT_LEVEL=%s\n=================================\n", strings.Join(args, " "), len(userPrompt), level)
+		runtimeoutput.Printf("[claude-bin] launching CLI (prompt_bytes=%d, tools=%t)\n", len(userPrompt), exposeToolBridge)
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	send.ctx = ctx
 
 	cmd, stdin, owned, account, err := p.prepareClaudeCommand(ctx, args, effort, workingDir)
 	if err != nil {
 		return err
 	}
 	defer owned.Close()
+	defer stdin.Close()
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -706,73 +707,43 @@ func (p *ClaudeBinProvider) runClaudeCommand(
 		return fmt.Errorf("failed to get stderr pipe: %w", err)
 	}
 
+	w := newClaudeStartup(exposeToolBridge)
+	if server := p.mcpBridge.active.Load(); exposeToolBridge && server != nil {
+		server.SetMilestoneObserver(w.observeMCP)
+		defer server.SetMilestoneObserver(nil)
+	}
 	if err := owned.Start(); err != nil {
 		return fmt.Errorf("failed to start claude: %w", err)
 	}
-
-	p.interruptSent.Store(false)
-	streamInput := &claudeStreamInput{writer: stdin}
-	if err := streamInput.WriteLine([]byte(userPrompt)); err != nil {
-		_ = streamInput.Close()
-		return fmt.Errorf("write claude stream-json input: %w", err)
-	}
-	p.activateStreamInput(streamInput)
-	defer func() {
-		p.deactivateStreamInput(streamInput)
-		_ = streamInput.Close()
-		p.interruptSent.Store(false)
-	}()
-	// Steering can race process startup. The shared flush marker records
-	// it until stdin is live, at which point the native interrupt can be sent.
-	if p.inlineFlushRequested() {
-		p.sendNativeInterrupt()
-	}
+	w.start(cmd.Process.Pid, cancel)
 
 	bridge := &claudeTurnBridge{
 		toolReqCh: make(chan claudeToolRequest, 64),
 		done:      make(chan struct{}),
 	}
-	var bridgeDoneOnce sync.Once
-	stopScanner := func() {
-		bridgeDoneOnce.Do(func() {
-			close(bridge.done)
-		})
-	}
+	stopScanner := sync.OnceFunc(func() { close(bridge.done) })
 	if exposeToolBridge {
-		p.eventsMu.Lock()
-		p.currentBridge = bridge
-		p.currentEvents = send.ch
-		p.eventsMu.Unlock()
+		p.cliToolBridgeState.activate(bridge, send.ch)
 	}
 	defer func() {
 		if exposeToolBridge {
-			p.eventsMu.Lock()
-			if p.currentBridge == bridge {
-				p.currentBridge = nil
-				p.currentEvents = nil
-			}
-			p.eventsMu.Unlock()
+			p.cliToolBridgeState.deactivate(bridge)
 		}
 		stopScanner()
 	}()
 
-	// Capture stderr in a bounded ring buffer so we can include a tail
-	// in error logs when claude exits non-zero. Also forward live to our
-	// stderr in debug mode.
-	var (
-		stderrMu   sync.Mutex
-		stderrTail []string
-	)
-	stderrDone := make(chan struct{})
-	go func() {
-		defer close(stderrDone)
-		_ = drainCLIDiagnosticLines(stderr, func(line string) {
-			if debug {
-				runtimeoutput.Printf("[claude stderr] %s\n", line)
-			}
-			recordCLITailLine(&stderrMu, &stderrTail, line, claudeStderrTailMaxLines)
-		})
-	}()
+	// Drain stderr and stdout concurrently with prompt delivery so a chatty or
+	// failing CLI cannot fill a pipe buffer and deadlock startup before stdin is read.
+	stderrDrain := startClaudeStderrDrain(stderr, debug)
+	result, failed, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	terminal := sync.OnceFunc(func() { close(result) })
+	forced := watchClaudeExit(owned, stdout, result, failed, stopped)
+	steering := !ephemeral || exposeToolBridge
+	if steering {
+		p.interruptSent.Store(false)
+		defer p.interruptSent.Store(false)
+	}
+	writeDone := p.deliverClaudePrompt(stdin, userPrompt, w, result, stopped, failed, steering)
 
 	lineCh := make(chan string, 256)
 	scanErrCh := make(chan error, 1)
@@ -781,37 +752,33 @@ func (p *ClaudeBinProvider) runClaudeCommand(
 		stdoutTail []string
 	)
 	go func() {
+		defer close(lineCh)
 		scanner := bufio.NewScanner(stdout)
 		// Increase buffer size for large JSON messages
 		scanner.Buffer(make([]byte, 1024*1024), 10*1024*1024)
 		for scanner.Scan() {
 			line := scanner.Text()
 			recordCLITailLine(&stdoutMu, &stdoutTail, line, claudeStdoutTailMaxLines)
-			if claudeStreamLineType(line) == "result" {
-				// Streaming input keeps Claude alive for more user turns. term-llm
-				// resumes those as separate provider turns, so EOF after this
-				// terminal frame lets the current subprocess exit cleanly.
-				_ = streamInput.Close()
+			if w.observeLine(line) {
+				terminal()
 			}
 			if line != "" {
 				select {
 				case lineCh <- line:
 				case <-bridge.done:
-					close(lineCh)
 					scanErrCh <- nil
 					return
 				case <-ctx.Done():
-					close(lineCh)
 					scanErrCh <- ctx.Err()
 					return
 				}
 			}
 		}
-		close(lineCh)
 		scanErrCh <- scanner.Err()
 	}()
 
 	lastUsage, toolsExecuted, handledTerminalResult, err := p.dispatchClaudeEvents(withClaudeAccount(ctx, account), lineCh, bridge.toolReqCh, debug, send, ephemeral)
+	stopping := ctx.Done()
 	if err != nil {
 		// Unblock the stdout scanner before waiting on scanErrCh. If the
 		// downstream event consumer stopped reading, the scanner may be stuck
@@ -819,69 +786,51 @@ func (p *ClaudeBinProvider) runClaudeCommand(
 		stopScanner()
 		// Kill the entire process group if dispatch failed (e.g., context cancelled)
 		// so helper descendants do not keep the stdio pipes open.
-		if cmd.Cancel != nil {
-			_ = cmd.Cancel()
-		} else if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+		_ = cmd.Cancel()
+		stopping = closedCLIStop
 	}
 
 	// Wait for scanner to finish BEFORE cmd.Wait().
 	// Go docs: "It is incorrect to call Wait before all reads from the pipe have completed."
-	scanErr := <-scanErrCh
+	scanErr := awaitCLIScanner(scanErrCh, stopping, owned, stdout)
 	if scanErr != nil {
 		// A framing error stops the stdout reader. Kill the process before its
 		// unread output fills the pipe and makes Wait block forever.
-		if cmd.Cancel != nil {
-			_ = cmd.Cancel()
-		} else if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+		_ = cmd.Cancel()
+	} else if err == nil {
+		stderrDrain.waitBeforeProcessWait(ctx)
 	}
 
-	// Now safe to call Wait() — all pipe reads are done.
 	cmdErr := owned.Wait()
-
-	// Wait for the stderr scanner goroutine to finish so the tail buffer
-	// is fully populated before we format error messages or log diagnostics.
-	<-stderrDone
-
+	close(stopped)
+	forcedExit := <-forced
+	<-stderrDrain.done
+	writeErr := <-writeDone
+	if startupErr := w.finish(ctx, stderrDrain.lines); startupErr != nil {
+		return startupErr
+	}
 	if err != nil {
 		return err
 	}
-	if scanErr != nil {
+	if scanErr != nil && !(forcedExit && errors.Is(scanErr, os.ErrClosed)) {
 		return fmt.Errorf("error reading claude output: %w", scanErr)
 	}
-	if cmdErr != nil {
-		exitCode := -1
-		var exitErr *exec.ExitError
-		if errors.As(cmdErr, &exitErr) {
-			exitCode = exitErr.ExitCode()
-		}
-		stderrSnapshot := snapshotCLITail(&stderrMu, stderrTail)
-		stdoutSnapshot := snapshotCLITail(&stdoutMu, stdoutTail)
-
-		// A tool-using turn that exhausts --max-turns exits with code 1 after the
-		// last tool call. That is a bounded agentic loop rather than a failure, and
-		// the work already streamed to the caller stands. Any other non-zero exit
-		// (crashes, OOMs, auth failures, etc.) must still surface — don't swallow
-		// those just because tools ran.
-		expectedToolExit := toolsExecuted && exitCode == 1
-		expectedHandledTerminalResult := handledTerminalResult && exitCode == 1
-		if !expectedToolExit && !expectedHandledTerminalResult {
-			claudeErr := p.newClaudeCommandError(cmdErr, exitCode, args, effort, userPrompt, cmd.Dir, toolsExecuted, stdoutSnapshot, stderrSnapshot)
-			runtimeoutput.Error("claude command failed",
-				"exit_code", exitCode,
-				"tools_executed", toolsExecuted,
-				"effort", effort,
-				"command_line", claudeErr.CommandLine,
-				"stdin_len", claudeErr.StdinLen,
-				"stdin_sha256", claudeErr.StdinSHA256,
-				"stderr_tail", claudeErr.StderrTail,
-				"stdout_tail", claudeErr.StdoutTail,
-			)
+	// A descendant can hold stdout open past the grace period even when
+	// Claude already exited. Preserve its actual exit code and diagnostics
+	// (notably unsupported flags) rather than substituting a broken pipe.
+	if cmdErr != nil && !claudeForcedTermination(cmd.ProcessState, forcedExit) {
+		exitCode := cmd.ProcessState.ExitCode()
+		if exitCode != 1 || !(toolsExecuted || handledTerminalResult) {
+			claudeErr := p.newClaudeCommandError(cmdErr, exitCode, args, effort, userPrompt, cmd.Dir, toolsExecuted, stdoutTail, stderrDrain.tail)
+			runtimeoutput.Error("claude command failed", "exit_code", exitCode, "pid", cmd.Process.Pid, "tools_executed", toolsExecuted)
 			return p.userFacingClaudeCommandError(claudeErr)
 		}
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	if forcedExit {
+		runtimeoutput.Warn("claude-bin forced cleanup after terminal result", "pid", cmd.Process.Pid)
 	}
 
 	if lastUsage != nil {
@@ -981,16 +930,6 @@ drained:
 	return lastUsage, toolsExecuted, handledTerminalResult, nil
 }
 
-func claudeStreamLineType(line string) string {
-	var message struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal([]byte(line), &message) != nil {
-		return ""
-	}
-	return message.Type
-}
-
 func (p *ClaudeBinProvider) handleClaudeLine(
 	ctx context.Context,
 	line string,
@@ -1018,20 +957,7 @@ func (p *ClaudeBinProvider) handleClaudeLine(
 
 	switch baseMsg.Type {
 	case "system":
-		// Extract session ID for potential resume. Ephemeral one-shot requests
-		// deliberately ignore Claude CLI session ids so they cannot replace or
-		// corrupt the parent conversation's resume state.
-		var sysMsg claudeSystemMessage
-		// Thinking-token estimates stream alongside summaries; they carry nothing claude-bin uses.
-		if err := json.Unmarshal([]byte(line), &sysMsg); err == nil && sysMsg.Subtype != "thinking_tokens" {
-			if !ephemeral {
-				p.sessionID = sysMsg.SessionID
-			}
-			if debug {
-				runtimeoutput.Printf("Session: %s, Model: %s, Tools: %v\n",
-					sysMsg.SessionID, sysMsg.Model, sysMsg.Tools)
-			}
-		}
+		return p.handleClaudeSystemLine(line, ephemeral, debug, send)
 
 	case "stream_event":
 		// Handle streaming text deltas
@@ -1679,24 +1605,6 @@ func (p *ClaudeBinProvider) buildStreamJsonInput(messages []core.Message, sessio
 	}
 
 	return strings.Join(lines, "\n")
-}
-
-// formatToolResultForClaude builds the MCP tool result for Claude Code: all
-// text (plus any pending inline-flush notice) as one text block, followed by
-// image parts as MCP image blocks. Claude Code runs with --tools "" so it
-// cannot Read a temp-file path; images must travel inline over MCP.
-func (p *ClaudeBinProvider) formatToolResultForClaude(output core.ToolOutput) mcphttp.ToolResult {
-	text := p.appendInlineFlushNotice(core.ToolResultTextContent(&core.ToolResult{Content: output.Content, ContentParts: output.ContentParts}))
-	images := mcpImageContentParts(output)
-	if len(images) == 0 {
-		return mcphttp.ToolResult{Content: text}
-	}
-	parts := make([]mcphttp.ContentPart, 0, len(images)+1)
-	if text != "" {
-		parts = append(parts, mcphttp.ContentPart{Type: mcphttp.ContentPartText, Text: text})
-	}
-	parts = append(parts, images...)
-	return mcphttp.ToolResult{Content: text, Parts: parts}
 }
 
 func buildSDKUserContentBlocks(parts []core.Part) []sdkContentBlock {

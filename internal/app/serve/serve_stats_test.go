@@ -346,7 +346,7 @@ func TestServeStatsHelperWiringAndRollback(t *testing.T) {
 	}
 	for range events {
 	}
-	rt.sideQuestion.clearHistory()
+	rt.sideQuestion.ClearHistory()
 	if got := rt.statsSnapshot(); got.Metrics.InputTokens != 11 || got.Metrics.OutputTokens != 3 {
 		t.Fatalf("side question accounting %+v", got)
 	}

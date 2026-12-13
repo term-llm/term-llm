@@ -54,6 +54,20 @@ func loadFamilyProxy(t *testing.T, payload proxyDiscoveryPayload, proxyExtra, lo
 	return cfg, srv.URL
 }
 
+func TestProxyOpenAIVideoProfileRequiresAdvertisedRoute(t *testing.T) {
+	for _, advertised := range []bool{true, false} {
+		payload := proxyDiscoveryPayload{}
+		if advertised {
+			payload.Providers = []proxyDiscoveredProvider{familyProvider("openai", "inference", familyRoute("openai", "openai", "/platform/"))}
+		}
+		cfg, _ := loadFamilyProxy(t, payload, "  providers: [openai]\n", "")
+		b, ok := proxyclient.Lookup(cfg.Providers["openai"].BaseURL + "/responses")
+		if !ok || (b.InferenceProfile == "openai") != advertised {
+			t.Fatalf("advertised=%v: registered=%v, profile=%q", advertised, ok, b.InferenceProfile)
+		}
+	}
+}
+
 func TestProxyExaParentBindsBothProfilesAndFailsClosed(t *testing.T) {
 	rest := familyRoute("rest", "exa", "/search-rest/")
 	mcp := familyRoute("mcp", "exa-mcp", "/search-mcp/")

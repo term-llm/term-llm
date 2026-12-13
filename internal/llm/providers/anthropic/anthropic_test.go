@@ -1469,3 +1469,14 @@ func keys(m map[string]json.RawMessage) []string {
 	}
 	return out
 }
+
+func TestToolAudioFallbackRetainsLabelWithoutSuggestingAudioWasSent(t *testing.T) {
+	result := &core.ToolResult{ContentParts: []core.ToolContentPart{
+		{Type: core.ToolContentPartText, Text: "Audio from 0 ms"},
+		{Type: core.ToolContentPartAudioData, AudioData: &core.ToolAudioData{Base64: "AQID"}},
+	}}
+	parts := normalizedAnthropicResultContent(result)
+	if len(parts) != 2 || parts[0].text != "Audio from 0 ms" || parts[1].text != core.AudioUnsupportedNotice {
+		t.Fatalf("missing audio notice: %+v", parts)
+	}
+}

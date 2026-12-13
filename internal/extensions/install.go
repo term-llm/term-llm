@@ -51,6 +51,7 @@ type Plan struct {
 	// does not count as official; empty otherwise.
 	OfficialUnverified string
 	files              map[string][]byte
+	databaseDigest     string
 	// previous holds the installed files an update replaces.
 	previous map[string][]byte
 	// installedState fingerprints the installed extension files an update
@@ -189,12 +190,15 @@ func (in *Installer) plan(ctx context.Context, id string, src Source, current *I
 	if err != nil {
 		return nil, err
 	}
-	e, err := inspectFiles(p.files)
+	e, program, err := inspectFiles(p.files)
 	if err != nil {
 		return nil, fmt.Errorf("%s is not a valid extension: %w", src, err)
 	}
 	p.Manifest = e.Manifest
 	p.HasJS = e.JS != ""
+	if program != nil {
+		p.databaseDigest = ContentHash(program)
+	}
 	in.checkOfficial(ctx, p)
 	if current != nil {
 		// Read the installed copy under the lock so a concurrent change
@@ -208,15 +212,19 @@ func (in *Installer) plan(ctx context.Context, id string, src Source, current *I
 
 // inspectFiles applies the scanner's manifest and entry-point rules to an
 // in-memory file set keyed by relative path.
-func inspectFiles(files map[string][]byte) (Entry, error) {
+func inspectFiles(files map[string][]byte) (Entry, map[string][]byte, error) {
 	var e Entry
 	if err := yaml.Unmarshal(files["extension.yaml"], &e.Manifest); err != nil {
-		return e, fmt.Errorf("parse extension.yaml: %w", err)
+		return e, nil, fmt.Errorf("parse extension.yaml: %w", err)
 	}
 	if err := validateExtensionManifest(&e); err != nil {
-		return e, err
+		return e, nil, err
 	}
-	return e, checkEntryPoints(&e, files, "")
+	if err := checkEntryPoints(&e, files); err != nil {
+		return e, nil, err
+	}
+	program, err := databaseProgram(files, e.Database)
+	return e, program, err
 }
 
 func diffFiles(old map[string][sha256.Size]byte, next map[string][]byte) *Changes {
@@ -334,6 +342,14 @@ func readInstalledFiles(root *os.Root, id string, names []string) (map[string][]
 // .previous/<id> so Rollback can restore it. Any failure, including a crash,
 // restores the directory and lock to how they were.
 func (in *Installer) Apply(p *Plan) error {
+	if p.databaseDigest != "" {
+		return fmt.Errorf("%s contains server-side SQL and requires explicit database approval", p.ID)
+	}
+	return in.ApplyWithDatabaseApproval(p)
+}
+
+// ApplyWithDatabaseApproval applies a plan after CLI consent to its exact SQL.
+func (in *Installer) ApplyWithDatabaseApproval(p *Plan) error {
 	if p.UpToDate {
 		return nil
 	}
@@ -367,8 +383,8 @@ func (in *Installer) apply(root *os.Root, p *Plan) error {
 	if err := t.stage(staging, p.files); err != nil {
 		return fmt.Errorf("write %s: %w", p.ID, err)
 	}
-	if e, _, _ := loadExtensionEntry(root, staging); e.Error != "" {
-		return fmt.Errorf("%s is not a valid extension: %s", p.ID, e.Error)
+	if err := validateStagedExtension(root, staging, p); err != nil {
+		return err
 	}
 	previous := previousDir + "/" + p.ID
 	replaced := false
@@ -396,6 +412,11 @@ func (in *Installer) apply(root *os.Root, p *Plan) error {
 			replaced = true
 		}
 	}
+	if p.databaseDigest != "" {
+		if err := recordDatabaseApproval(in.Dir, p.ID, p.databaseDigest); err != nil {
+			return fmt.Errorf("record database approval for %s: %w", p.ID, err)
+		}
+	}
 	if err := t.rename(staging, p.ID); err != nil {
 		return fmt.Errorf("install %s: %w", p.ID, err)
 	}
@@ -408,6 +429,24 @@ func (in *Installer) apply(root *os.Root, p *Plan) error {
 	lock[p.ID] = entry
 	if err := t.commit(lock); err != nil {
 		return fmt.Errorf("record %s: %w", p.ID, err)
+	}
+	return nil
+}
+
+func validateStagedExtension(root *os.Root, staging string, p *Plan) error {
+	e, _, program, ok := loadExtensionEntry(root, staging)
+	if !ok {
+		return fmt.Errorf("staged extension %s is missing extension.yaml", p.ID)
+	}
+	if e.Error != "" {
+		return fmt.Errorf("%s is not a valid extension: %s", p.ID, e.Error)
+	}
+	digest := ""
+	if program != nil {
+		digest = ContentHash(program)
+	}
+	if digest != p.databaseDigest {
+		return fmt.Errorf("database files for %s changed since the plan was reviewed; run the command again", p.ID)
 	}
 	return nil
 }
@@ -627,7 +666,14 @@ func (in *Installer) List() (items []Listed, enabledKnown bool, err error) {
 		return nil, false, err
 	}
 	exists := fromFile || len(in.ConfigEnabled) > 0
-	root, err := os.OpenRoot(in.Dir)
+	canonical, err := canonicalApprovalPath(in.Dir)
+	if os.IsNotExist(err) {
+		return nil, exists, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	root, err := os.OpenRoot(canonical)
 	if os.IsNotExist(err) {
 		return nil, exists, nil
 	}
@@ -643,7 +689,7 @@ func (in *Installer) List() (items []Listed, enabledKnown bool, err error) {
 		if !d.IsDir() || !ValidID(d.Name()) {
 			continue
 		}
-		e, _, ok := loadExtensionEntry(root, d.Name())
+		e, _, _, ok := loadApprovedExtension(root, d.Name())
 		if !ok {
 			continue
 		}

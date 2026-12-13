@@ -23,7 +23,7 @@ type engineUncommittedRetry struct {
 }
 
 func (r *engineUncommittedRetry) retry(cause error) (bool, error) {
-	if cause == nil || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) || !isUncommittedReplayableStreamError(cause) {
+	if r.compaction.req.Persistent != nil || cause == nil || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) || !isUncommittedReplayableStreamError(cause) {
 		return false, nil
 	}
 	if *r.recoveredToolWork || len(*r.toolCalls) > 0 || *r.syncToolsExecuted || *r.scratchpadCommitted {

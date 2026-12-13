@@ -1,110 +1,56 @@
 package chat
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/sahilm/fuzzy"
+	"github.com/term-llm/term-llm/internal/llm"
+	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/uploadstore"
 )
 
-// FileAttachment represents an attached file
-type FileAttachment struct {
-	Path    string
-	Name    string
-	Content string
-	Size    int64
-}
+type FileAttachment = uploadstore.LocalAttachment
 
-// maxAttachmentSize is the maximum text file size allowed for TUI attachments (20MB).
-// This matches the web/API decoded upload limit while still preventing accidental
-// attachment of extremely large files that could hang the TUI or consume memory.
-const maxAttachmentSize = 20 * 1024 * 1024
+const maxAttachmentSize = uploadstore.MaxAttachmentBytes
 
-// ExpandUserPath expands a leading ~ or ~/ in user-provided file paths before
-// globbing, approval checks, or file reads. Shells do not expand ~ inside the
-// TUI command parser, so slash commands need to do it explicitly.
-func ExpandUserPath(path string) (string, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return path, nil
-	}
-	if path != "~" && !strings.HasPrefix(path, "~/") && !strings.HasPrefix(path, `~\`) {
-		return path, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("expand ~: %w", err)
-	}
-	if path == "~" {
-		return home, nil
-	}
-	return filepath.Join(home, path[2:]), nil
-}
+// ExpandUserPath expands a leading home directory before approval checks.
+func ExpandUserPath(path string) (string, error) { return uploadstore.ExpandUserPath(path) }
 
-// AttachFile reads a file and creates an attachment
+// AttachFile reads a local attachment after the caller's approval checks.
 func AttachFile(path string) (*FileAttachment, error) {
 	path, err := ExpandUserPath(path)
 	if err != nil {
 		return nil, err
 	}
-	// Resolve path
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve path: %w", err)
-	}
-
-	// Check if file exists
-	info, err := os.Stat(absPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to stat file: %w", err)
-	}
-
-	if info.IsDir() {
-		return nil, fmt.Errorf("cannot attach directory: %s", path)
-	}
-
-	// Check file size before reading
-	if info.Size() > maxAttachmentSize {
-		return nil, fmt.Errorf("file too large: %s (%s, max %s)",
-			path, FormatFileSize(info.Size()), FormatFileSize(maxAttachmentSize))
-	}
-
-	// Read file content
-	content, err := os.ReadFile(absPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file: %w", err)
-	}
-
-	// Check for binary content (NUL bytes indicate binary file)
-	if isBinaryContent(content) {
-		return nil, fmt.Errorf("cannot attach binary file: %s", path)
-	}
-
-	return &FileAttachment{
-		Path:    absPath,
-		Name:    filepath.Base(absPath),
-		Content: string(content),
-		Size:    info.Size(),
-	}, nil
+	return uploadstore.ReadApprovedLocalAttachment(context.Background(), path)
 }
 
-// isBinaryContent checks if content appears to be binary (contains NUL bytes).
-// Only checks the first 8KB for efficiency.
-func isBinaryContent(content []byte) bool {
-	checkLen := len(content)
-	if checkLen > 8192 {
-		checkLen = 8192
-	}
-	for i := 0; i < checkLen; i++ {
-		if content[i] == 0 {
-			return true
+func (m *Model) explicitAttachmentParts() (parts []core.Part, text, display string, fileNames []string) {
+	var embedded, labels strings.Builder
+	for _, f := range m.files {
+		fileNames = append(fileNames, f.Name)
+		if f.Video != nil {
+			parts = append(parts, *f.Video)
+			fmt.Fprintf(&labels, "\n\n[Video attachment: %q]", f.Name)
+			continue
 		}
+		if f.Audio != nil {
+			parts = append(parts, *f.Audio)
+			fmt.Fprintf(&labels, "\n\n[Audio attachment: %q]", f.Name)
+			continue
+		}
+		if embedded.Len() == 0 {
+			embedded.WriteString("\n\n" + llm.EmbeddedFileIntro + "\n\n")
+		}
+		embedded.WriteString(llm.FormatEmbeddedFileText(f.Name, "text/plain", f.Content))
 	}
-	return false
+	text = embedded.String()
+	return parts, text, text + labels.String(), fileNames
 }
 
 // FileCompletion represents a file path completion item
@@ -196,44 +142,8 @@ func ListFiles(dir string, query string) []FileCompletion {
 	return files
 }
 
-// ExpandGlob expands a glob pattern to matching files
-func ExpandGlob(pattern string) ([]string, error) {
-	originalPattern := pattern
-	var err error
-	pattern, err = ExpandUserPath(pattern)
-	if err != nil {
-		return nil, err
-	}
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		return nil, fmt.Errorf("invalid glob pattern: %w", err)
-	}
-
-	if len(matches) == 0 {
-		// Try as a literal path
-		if _, err := os.Stat(pattern); err == nil {
-			return []string{pattern}, nil
-		}
-		return nil, fmt.Errorf("no files match pattern: %s", originalPattern)
-	}
-
-	// Filter out directories
-	var files []string
-	for _, match := range matches {
-		info, err := os.Stat(match)
-		if err != nil {
-			continue
-		}
-		if !info.IsDir() {
-			files = append(files, match)
-		}
-	}
-
-	// Sort for deterministic ordering across filesystems
-	sort.Strings(files)
-
-	return files, nil
-}
+// ExpandGlob returns the local files matched by an attachment pattern.
+func ExpandGlob(pattern string) ([]string, error) { return uploadstore.ExpandGlob(pattern) }
 
 // FormatFileSize returns a human-readable file size
 func FormatFileSize(bytes int64) string {
@@ -271,21 +181,7 @@ func (m *Model) attachFile(path string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Path is approved, attach the file
-	attachment, err := AttachFile(path)
-	if err != nil {
-		return m.showSystemMessage(fmt.Sprintf("Failed to attach file: %v", err))
-	}
-
-	// Check if already attached
-	for _, f := range m.files {
-		if f.Path == attachment.Path {
-			return m.showSystemMessage(fmt.Sprintf("File already attached: %s", attachment.Name))
-		}
-	}
-
-	m.files = append(m.files, *attachment)
-	return m.showFooterSuccess(fmt.Sprintf("Attached %s (%s).", attachment.Name, FormatFileSize(attachment.Size)))
+	return m.loadApprovedAttachments([]string{path})
 }
 
 // attachFiles attaches multiple files from a glob pattern
@@ -311,30 +207,79 @@ func (m *Model) attachFiles(pattern string) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	// All paths approved, attach them
-	var attached []string
-	var totalSize int64
-	for _, path := range paths {
-		attachment, err := AttachFile(path)
-		if err != nil {
-			continue // Skip files that can't be read
-		}
+	return m.loadApprovedAttachments(paths)
+}
 
-		// Check if already attached
-		alreadyAttached := false
-		for _, f := range m.files {
-			if f.Path == attachment.Path {
-				alreadyAttached = true
-				break
-			}
+type attachmentLoad struct{ cancel context.CancelFunc }
+type attachmentsLoadedMsg struct {
+	load  *attachmentLoad
+	files []FileAttachment
+	err   error
+}
+
+// Resolve and deduplicate before staging uploads. The command owns all file
+// reads and any FFmpeg work; only Update may change the composer.
+func (m *Model) loadApprovedAttachments(paths []string) (tea.Model, tea.Cmd) {
+	if m.fileLoad != nil {
+		return m.showFooterWarning(attachmentBusy)
+	}
+	seen := make(map[string]bool, len(m.files))
+	for _, f := range m.files {
+		seen[f.Path] = true
+	}
+	var pending []string
+	for _, path := range paths {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return m.showFooterError(err.Error())
 		}
-		if !alreadyAttached {
-			m.files = append(m.files, *attachment)
-			attached = append(attached, attachment.Name)
-			totalSize += attachment.Size
+		if !seen[abs] {
+			pending = append(pending, abs)
+			seen[abs] = true
 		}
 	}
+	if len(pending) == 0 {
+		return m.showFooterMuted("Files already attached.")
+	}
+	ctx, cancel := context.WithCancel(m.rootContext())
+	load := &attachmentLoad{cancel: cancel}
+	m.fileLoad = load
+	m.showFooterPersistent("Preparing attachments… /file clear to cancel.", "muted")
+	return m, func() tea.Msg {
+		defer cancel()
+		done := attachmentsLoadedMsg{load: load}
+		for _, path := range pending {
+			if ctx.Err() != nil {
+				break
+			}
+			file, err := uploadstore.ReadApprovedLocalAttachment(ctx, path)
+			if err != nil {
+				done.err = err
+				continue
+			}
+			done.files = append(done.files, *file)
+		}
+		return done
+	}
+}
 
+const attachmentBusy = "Wait for attachments to finish or use /file clear."
+
+func (m *Model) finishAttachmentLoad(done attachmentsLoadedMsg) (tea.Model, tea.Cmd) {
+	if done.load == nil || done.load != m.fileLoad {
+		return m, nil
+	}
+	m.fileLoad = nil
+	if len(done.files) == 0 && done.err != nil {
+		return m.showFooterError(fmt.Sprintf("Failed to attach file: %v", done.err))
+	}
+	var attached []string
+	var totalSize int64
+	for _, file := range done.files {
+		m.files = append(m.files, file)
+		attached = append(attached, file.Name)
+		totalSize += file.Size
+	}
 	if len(attached) == 0 {
 		return m.showFooterMuted("No new files attached.")
 	}
@@ -348,5 +293,13 @@ func (m *Model) attachFiles(pattern string) (tea.Model, tea.Cmd) {
 
 // clearFiles removes all attached files
 func (m *Model) clearFiles() {
+	m.cancelAttachmentLoad()
 	m.files = nil
+}
+
+func (m *Model) cancelAttachmentLoad() {
+	if m.fileLoad != nil {
+		m.fileLoad.cancel()
+		m.fileLoad = nil
+	}
 }

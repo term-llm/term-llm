@@ -1,4 +1,8 @@
-import { AGENT_AUTO_VALUE, agentChoiceFromValue } from '../domain/agent-choice';
+import {
+  AGENT_AUTO_VALUE,
+  agentChoiceFromValue,
+  agentPreferenceValue,
+} from '../domain/agent-choice';
 import '../styles/features/settings.css';
 import { useEffect, useState } from 'preact/hooks';
 import { useStore } from '../app/context';
@@ -109,9 +113,12 @@ export function Settings() {
   const [token, setToken] = useState(store.token.value);
   const [provider, setProvider] = useState(store.selectedProvider.value);
   const [model, setModel] = useState(store.selectedModel.value);
+  const info = store.runtime.modelFor(provider, model);
   const [effort, setEffort] = useState(store.selectedEffort.value);
   const [reasoning, setReasoning] = useState(store.selectedReasoningMode.value);
-  const [agent, setAgent] = useState(store.currentAgentChoiceValue());
+  const [agent, setAgent] = useState(() =>
+    agentPreferenceValue(store.selectedAgent.peek(), store.agentAutomatic.peek()),
+  );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const save = async () => {
@@ -254,16 +261,26 @@ export function Settings() {
                     </option>
                   ))}
                 </SettingsSelect>
-                <SettingsSelect
-                  id="reasoningModeSelect"
-                  label="Reasoning mode"
-                  value={reasoning}
-                  onChange={(event) => setReasoning(event.currentTarget.value)}
-                >
-                  <option value="standard">Standard</option>
-                  <option value="pro">Pro</option>
-                </SettingsSelect>
-                {store.config.agentNames.length > 1 && (
+                {info?.reasoning_modes?.includes('persistent') ? (
+                  <p>
+                    Use <code>/persistent &lt;prompt&gt;</code> instead of fixed effort for one turn
+                    (up to 24h
+                    {info.input_limit ? ` · ${info.input_limit.toLocaleString()} input tokens` : ''}
+                    ).
+                    {info.input_modalities?.includes('audio') && ' Audio attachments supported.'}
+                  </p>
+                ) : (
+                  <SettingsSelect
+                    id="reasoningModeSelect"
+                    label="Reasoning mode"
+                    value={reasoning}
+                    onChange={(event) => setReasoning(event.currentTarget.value)}
+                  >
+                    <option value="standard">Standard</option>
+                    <option value="pro">Pro</option>
+                  </SettingsSelect>
+                )}
+                {store.runtime.agentNames.value.length > 0 && (
                   <SettingsSelect
                     id="agentSelect"
                     label="Agent"
@@ -274,7 +291,7 @@ export function Settings() {
                       Automatic ({store.automaticAgentLabel.value})
                     </option>
                     {buildAgentMenu({
-                      agentNames: store.config.agentNames,
+                      agentNames: store.runtime.agentNames.value,
                       common: agentPickerCommon(store.config.agentPickerCommon),
                       projectActive: Boolean(store.activeProjectId.value),
                     }).options.map((option) => (

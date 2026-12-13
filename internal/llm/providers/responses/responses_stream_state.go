@@ -12,13 +12,14 @@ type responsesToolState struct {
 }
 
 type responsesToolCallState struct {
-	outputIndex int    // Output index - stable across added/delta/done events
-	callID      string // Actual call ID (call_xxx) - used in tool results
-	name        string
-	namespace   string
-	caller      string
-	args        strings.Builder
-	finished    bool
+	outputIndex   int    // Output index - stable across added/delta/done events
+	callID        string // Actual call ID (call_xxx) - used in tool results
+	name          string
+	namespace     string
+	caller        string
+	args          strings.Builder
+	finished      bool
+	videoUploadID string
 }
 
 func newResponsesToolState() *responsesToolState {
@@ -121,10 +122,11 @@ func (s *responsesToolState) Calls() []ToolCall {
 			state.callID = id
 		}
 		call := ToolCall{
-			ID:        id,
-			Name:      state.name,
-			Arguments: json.RawMessage(args),
-			Caller:    state.caller,
+			ID:            id,
+			VideoUploadID: state.videoUploadID,
+			Name:          state.name,
+			Arguments:     json.RawMessage(args),
+			Caller:        state.caller,
 		}
 		if strings.TrimSpace(state.namespace) != "" {
 			call.Namespace = state.namespace

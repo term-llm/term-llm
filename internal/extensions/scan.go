@@ -42,12 +42,16 @@ type Finding struct {
 var scriptExts = []string{".js", ".mjs"}
 
 var staticRules = []*Rule{
+	{ID: "sql-files", Label: "mentions opening server files or loading native code from SQL", Severity: SeverityHigh, exts: []string{".sql"},
+		pattern: regexp.MustCompile(`(?i)\b(?:attach|detach)\b|\bvacuum\s+into\b|\b(?:load_extension|readfile|writefile)\s*\(`)},
 	{ID: "token", Label: "reads the web UI's sign-in token", Severity: SeverityHigh, exts: scriptExts,
 		pattern: regexp.MustCompile(`term_llm_token`)},
 	{ID: "remote-code", Label: "loads code from another site", Severity: SeverityHigh, exts: scriptExts,
 		pattern: regexp.MustCompile(`(?:import\s*\(\s*|from\s*|import\s*)['"` + "`" + `](?:(?:https?:)?//|data:|blob:)|importScripts\s*\(|\bnew\s+(?:Shared)?Worker\s*\(|createElement\s*\(\s*['"` + "`" + `](?:script|iframe)`)},
 	{ID: "eval", Label: "runs code built from strings", Severity: SeverityHigh, exts: scriptExts,
 		pattern: regexp.MustCompile(`\beval\b|\bFunction\s*\(|\bset(?:Timeout|Interval)\s*\(\s*['"` + "`" + `]`)},
+	{ID: "session-create", Label: "can create persistent chat sessions", Severity: SeverityLow, exts: scriptExts, skipComments: true,
+		pattern: regexp.MustCompile(`\bsessions\s*\??\.\s*create\s*\(`)},
 	{ID: "network", Label: "sends network requests", Severity: SeverityMedium, exts: scriptExts,
 		pattern: regexp.MustCompile(`\bfetch\s*\(|\bXMLHttpRequest\b|\bnew\s+WebSocket\b|\bEventSource\b|\bsendBeacon\b|\bRTCPeerConnection\b|\bnew\s+Image\s*\(`)},
 	{ID: "dynamic-import", Label: "imports a module chosen at runtime", Severity: SeverityMedium, exts: scriptExts,

@@ -3,23 +3,21 @@ title: "Make UI Mine: web extensions"
 description: "Personalize term-llm's web interface with local CSS and JavaScript, or ask the extension builder to build a look for you."
 ---
 
-Web extensions are trusted local CSS and JavaScript loaded by `term-llm serve web`. A theme can be CSS-only; a utility can use JavaScript. Multiple extensions can run together, in the order you choose. No frontend rebuild is needed.
+`term-llm serve web` loads trusted extensions in order without rebuilding. Use CSS for themes, JavaScript for controls and optional server-side SQLite for shared data.
 
 ## Make UI Mine
 
-Open **Settings → Extensions → Make UI Mine**. This opens a conversation with the built-in `extension-builder`, or resumes an existing extension builder session.
+**Settings → Extensions → Make UI Mine** starts or resumes `extension-builder`.
 
 Try:
 
 > Make this feel like a quiet reading room. Warm colors, compact navigation, and slightly softer borders. Keep code easy to read.
 
-The extension builder can inspect the app's actual source, write extension files, update the enabled list in config, and reload extension discovery. Its `ui_activate_extensions` tool requests automatic browser activation after its changes; no manual activation step is needed. Connected HTTP browsers reload when responses finish, drafts/attachments are clear, and dialogs are closed. Safe-mode tabs never auto-activate. The verified built-in web agent automatically receives file-tool access only to the extension directory, not the main config, its parent, or shell commands. Custom agents and child agents do not inherit this capability.
-
-Extensions affect the web process, not only the browser that enabled them. Other clients see changes when they reload. The settings panel shows whether the enabled list comes from config or boot flags.
+The builder can inspect source, edit extensions and request activation with `ui_activate_extensions`. HTTP browsers reload when responses finish, drafts and attachments are clear and dialogs are closed. Safe-mode tabs never auto-activate. Only the verified built-in web builder gets automatic file-tool access to the extension directory, not parent directories, main config or shell. It cannot approve SQL. Extensions apply across browsers on this server.
 
 ## Install from GitHub
 
-Any GitHub repository with an `extension.yaml` at its root, or in a subdirectory, can be installed:
+Install a repository or subdirectory containing `extension.yaml`:
 
 ```bash
 term-llm extensions install term-llm/term-llm/examples/extensions/dracula
@@ -29,9 +27,7 @@ term-llm extensions install https://github.com/owner/repo/tree/main/themes/dracu
 term-llm extensions install owner/repo --name glow         # choose the extension ID
 ```
 
-term-llm resolves the ref to an exact commit, downloads that commit's archive and shows the title, source, commit, file count and whether the extension contains JavaScript before asking to install. It does not run `git` or anything from the repository. Only the manifest, supported assets, and Markdown, text and license files are kept; links and hidden files are not. The same file-count and size limits as the extension scanner apply, and the files are validated before they are moved into place. The ID defaults to the subdirectory name, or the repository name without a `term-llm-` prefix.
-
-Installed extensions start disabled. Enable them in Settings like any other extension. Install refuses an ID that the enabled list (`extensions.yaml`, or `serve.extensions` when that file does not exist) already names, so nothing turns on without you choosing it.
+Review the commit, source, files and size before confirming. Installation runs neither code nor `git`. Only manifests, supported assets, database SQL, Markdown, text and licenses survive; hidden files and links are excluded. IDs default to directory or repository names minus `term-llm-`. Enabled IDs (including legacy defaults) are rejected. Enable in Settings.
 
 ```bash
 term-llm extensions                   # list extensions, their status and source
@@ -42,23 +38,19 @@ term-llm extensions rollback dracula  # restore the version the last update repl
 term-llm extensions remove dracula    # also removes it from the enabled list
 ```
 
-Extensions never update on their own. An update lists the files it adds, changes and removes relative to the installed copy, and asks again before turning a CSS-only extension into one that runs JavaScript; `--yes` does not approve that, so unattended updates need `--allow-js` as well. The install record keeps a hash of every file, so an update also lists the files you or the extension builder edited, added or deleted since install. It asks again before replacing them, and unattended updates need `--overwrite-local`. Installs recorded before per-file hashes existed can only tell that something was edited, not which files. Files in the installed copy that are not extension files, such as local build output, are listed and left in the rollback copy. The replaced version is kept in `.previous/` for one rollback; running `rollback` again returns to the newer version. `install`, `update` and `remove` ask for confirmation; pass `--yes` to skip it, which is required without a terminal.
+Updates are manual. Check the file diff and local edits before confirming. `--yes` skips ordinary prompts and is required without a terminal. Unattended updates also need `--allow-js` to add JavaScript, `--overwrite-local` to replace local edits, and `--allow-db` for database extensions (also on install). `.previous/` keeps one rollback copy, including dropped files. Rollback swaps code, **not data**.
 
-Install, update, rollback and remove take a lock on the extensions directory, as does saving the enabled list in Settings, so concurrent runs wait for each other. Each multi-step change is journaled; if one is interrupted, the next command (or a rescan in Settings) finishes it when its install record was written and undoes it otherwise. An update also stops if the installed files change between showing you the update and applying it.
+Install, update, rollback, remove and Settings saves share a directory lock. Interrupted changes recover on the next command or rescan, finishing recorded installs and undoing others. Updates stop if files change during review. `extensions/extensions.lock.json` records source and file hashes; older records may only detect edits, not identify them. Local extensions aren't tracked, updated or removed by the installer.
 
-Install records live in `extensions/extensions.lock.json`. Extensions you made yourself have no record, and `update` and `remove` refuse to touch them. Set `GITHUB_TOKEN` for private repositories and higher GitHub API rate limits; `GITHUB_API_URL` points at another API root, and the token is only sent to it over HTTPS or loopback. A running `term-llm serve web` picks up changes after **Rescan files** in Settings.
+Use `GITHUB_TOKEN` for private repositories or higher limits. `GITHUB_API_URL` overrides the API root; tokens require HTTPS or loopback. After CLI changes select **Rescan files** in Settings, then reload.
 
 ### Safety checks
 
-Before every install and update, a static check reads the extension's JavaScript, CSS and SVG without running them and flags patterns such as network requests (`fetch`, `WebSocket`, `sendBeacon`), `eval`, remote or runtime-chosen imports, reading the web UI's sign-in token or browser storage, encoded strings, external URLs, minified code, remote CSS `url()` and scripts in SVG. Lines that are only comments are not checked for URLs, so bundled libraries' license headers don't flag. The check is a fixed set of patterns: text in the code cannot argue it out of a finding, but a determined author can write code it misses, and some findings are harmless. Findings are shown with their file, line and severity.
+A static scan reports file, line and severity for patterns including network calls, token access, session creation, dynamic code, external assets and server file operations. It never runs the code. False positives and missed findings are possible.
 
-For an extension with JavaScript that isn't official, term-llm then offers an AI review. Official means a repository in the `term-llm` GitHub organization at a commit on that repository's default branch. GitHub serves commits from forks through the parent repository, so a commit from a pull request or fork is shown as an unverified publisher and treated like any other community extension. A repository that redirects (for example after moving out of the organization) is not official either:
+Community JavaScript and SQL also prompt for AI review. Only default-branch commits in non-redirected `term-llm` GitHub repositories count as official, not fork commits accessible through the parent repository.
 
-```text
-This extension contains JavaScript. Scan it before installing? [Y/n]
-```
-
-The review uses the built-in `extension-reviewer` agent's prompt and model preferences, and your default provider otherwise. It runs as a single model call with no tools: the extension's files are sent in the prompt as untrusted data, so nothing in them can make the reviewer run anything. It explains in plain words what the code does and lists concerns with a severity. Updates send added files, and diffs plus the full new text of changed files; when the manifest changes, its entry points are sent in full too. The static check on an update covers lines that are not already in the installed copy. Large extensions are reviewed in part, and the review says which files it skipped. Without a configured provider, only the static check runs; when you asked for the review with `--scan` or `--provider`, the command stops instead. Choosing a provider asks for the review the same way `--scan` does.
+The built-in `extension-reviewer` makes one tool-free model call using its provider preferences or your default. Files go to the provider as untrusted data. Updates review changed files, including diffs, entry points when the manifest changes, and the whole SQL program. Oversized reviews list omissions; SQL must fit in full. Without a provider only static checks run, unless you explicitly requested AI review, which then fails.
 
 ```bash
 term-llm extensions install owner/repo --scan              # always review, even official or CSS-only
@@ -66,11 +58,11 @@ term-llm extensions install owner/repo --no-scan           # static check only
 term-llm extensions install owner/repo --provider claude-bin:sonnet
 ```
 
-With `--yes`, the AI review runs without asking. When either check reports a high-severity issue, the review is incomplete (files left out to fit its size limit could hold anything), or the review runs but fails (a reply it can't read counts, since extension code can cause one on purpose), the confirmation asks to proceed anyway and `--yes` alone does not approve it; pass `--accept-risk` as well. Extensions that call the term-llm API read the sign-in token and get a high-severity static finding, as do bundles that build code at runtime with `new Function`, so installing them unattended needs `--accept-risk`. Neither check is a guarantee. Only install code you trust.
+`--yes` accepts the default AI review. High-severity findings (including sign-in token access and runtime code generation), failed or incomplete reviews require additional confirmation or `--accept-risk`. Neither check guarantees safety.
 
 ## Directory and manifest
 
-By default, extensions live in `$XDG_CONFIG_HOME/term-llm/extensions`, or `~/.config/term-llm/extensions` when XDG_CONFIG_HOME is unset:
+Default: `$XDG_CONFIG_HOME/term-llm/extensions` (normally `~/.config/term-llm/extensions`).
 
 ```text
 extensions/
@@ -85,7 +77,7 @@ extensions/
     main.js
 ```
 
-Each immediate subdirectory is an extension. Its directory name is its ID: lowercase letters, numbers and hyphens, up to 64 characters, starting with a letter or number.
+Each direct subdirectory names an extension: 1–64 lowercase letters, digits or hyphens; no leading hyphen.
 
 ```yaml
 title: My reading room
@@ -96,13 +88,11 @@ js: main.js
 icons: icons.svg
 ```
 
-At least one of `css`, `js` or `icons` is required. Entries, module imports, fonts and images use relative paths. Use browser-ready JavaScript modules, not TypeScript or JSX. Symlinks and paths outside the directory are not supported. Each extension may contain up to 512 supported assets; enabled assets share a 32 MiB snapshot budget.
-
-Example theme and clock directories are available in the repository under `examples/extensions/`.
+Specify `css`, `js` or `icons`. Use browser-ready modules, not TypeScript or JSX. Keep entries, imports, fonts and images relative and inside the directory; no symlinks. Limit: 512 supported assets per extension, 32 MiB total enabled. Examples: `examples/extensions/`.
 
 ## Speed badge colors
 
-Fast and Ultrafast are black in the light theme and use light text on a near-black background in the dark theme. To give the tiers different colors, set these variables in your extension stylesheet:
+Fast and Ultrafast use black text in light mode and light text on near-black in dark mode. To distinguish them:
 
 ```css
 :root {
@@ -111,11 +101,11 @@ Fast and Ultrafast are black in the light theme and use light text on a near-bla
 }
 ```
 
-The variables set the text color in the header badges and the selected speed option, as well as the knob color on the Fast-only switch. You can also set `--speed-fast-bg` and `--speed-ultrafast-bg` to change the badge and selected backgrounds. Unset variables keep the default colors.
+These colors apply to badge text, selected options and the Fast-only knob. Set `--speed-fast-bg` and `--speed-ultrafast-bg` for badge and selection backgrounds. Omit variables to keep defaults.
 
 ## Icons
 
-The web UI draws its line icons from an SVG sprite. An extension can replace any of them with `icons:`, an SVG file holding one `<symbol>` per icon it replaces, with the icon's name as its `id`:
+Set `icons:` to an SVG sprite with one `<symbol>` per replacement. Its `id` is the icon name:
 
 ```xml
 <svg xmlns="http://www.w3.org/2000/svg">
@@ -124,11 +114,11 @@ The web UI draws its line icons from an SVG sprite. An extension can replace any
 </svg>
 ```
 
-Icons you don't list keep the built-in drawing. Every icon in the page carries its name in a `data-icon` attribute, so inspecting one shows what to call its symbol; the full set is `frontend/src/components/icons.svg` in the source, which the extension builder can read. Unknown names are ignored. When several enabled extensions replace the same icon, the later one in the enabled list wins.
+Inspect `data-icon` for names or see `frontend/src/components/icons.svg`. Unknown symbols are ignored; unspecified icons keep their defaults and later extensions win conflicts. IDs use lowercase letters, numbers and hyphens. Sprites support any `viewBox` up to 1 MiB per file.
 
-Symbols are drawn in the current text colour and inherit `fill="none"`, `stroke="currentColor"`, round line caps and the stroke width, so 24×24 line icons such as Lucide's need no attributes of their own. For a filled icon, set `fill="currentColor" stroke="none"` on its shapes. Any `viewBox` works. Symbol ids use lowercase letters, numbers and hyphens, and a sprite may be up to 1 MiB.
+Symbols inherit `fill="none"`, `stroke="currentColor"`, round caps and stroke width. Use `fill="currentColor" stroke="none"` for filled shapes.
 
-To change only the weight of every line icon, set `--icon-stroke-width` in your stylesheet (the default is `1.9`):
+Set line weight with `--icon-stroke-width` (default `1.9`):
 
 ```css
 :root {
@@ -157,21 +147,17 @@ term-llm serve web --extensions ''
 term-llm serve web --disable-extensions
 ```
 
-`serve.extensions_dir` overrides the default directory. For the enabled list, explicit flags override `extensions.yaml`, which overrides legacy `serve.extensions` in the main config (used only when the local file is absent). An explicitly empty list disables all extensions. `--disable-extensions` is a process-wide kill switch that cannot be overridden through the web UI.
+`serve.extensions_dir` changes the directory. Enabled list precedence: flags, `extensions.yaml`, then legacy `serve.extensions` if the file is absent. An empty list disables everything. The UI cannot override `--disable-extensions`.
 
-In Settings, check the extensions you want, reorder them with the arrows, and select **Save and reload UI**. **Disable all** clears the selection; save to persist it. Saves update only `extensions.yaml`, preserving comments; the main config is never rewritten. If another client changed config, refresh the list before saving again.
+In Settings, select and reorder extensions, then **Save and reload UI**. **Disable all** also requires saving. Only `extensions.yaml` changes; comments survive. Refresh before saving if another client changed configuration.
 
-After editing files/config manually, use **Rescan files**, then refresh the browser. The extension builder's `ui_extensions` tool can also rescan without reloading browsers. Its separate `ui_activate_extensions` tool rescans and requests automatic activation; it reports a request, not confirmation of rendering. Boot overrides remain authoritative after a rescan.
+After edits, **Rescan files** and refresh. `ui_extensions` rescans; `ui_activate_extensions` also requests activation without confirming rendering. Boot flags still apply.
 
 ## Loading and updates
 
-The server validates and snapshots enabled assets on startup or explicit rescan. A running page never reads half-written files directly. CSS is loaded in enabled-list order, followed by each extension's JavaScript activation. Later CSS obeys the normal cascade.
+Startup and rescans snapshot validated assets. CSS loads in order in `<head>` before signed-in first paint; JavaScript activates in order after startup.
 
-For signed-in page loads, the server links enabled stylesheets in the page's `<head>`, so themes apply from the first paint instead of after the app starts. JavaScript still activates after startup, so styles that depend on attributes or classes your script sets appear once it runs. Put the default look in plain CSS rules so the first paint is already correct.
-
-The browser uses generation-scoped URLs, and extension assets are excluded from the service-worker shell cache. A browser can keep the assets in its private HTTP cache, but must check with the server before reusing them. If the request is still authorized and the generation is current, the server can confirm the cached copy without sending the asset again. After a rescan, requests for an old generation receive a reload-needed response. A full page reload resets JavaScript effects; there is no hot-uninstall or mandatory publication/revision system.
-
-Direct HTTP and Hub-proxied HTTP connections are supported.
+Direct and Hub URLs include the generation and bypass the service-worker cache. Private caches revalidate unchanged assets without retransmission. Reload to reset stale JavaScript effects.
 
 ## JavaScript helpers
 
@@ -198,31 +184,192 @@ export function activate(ui) {
 }
 ```
 
-The host provides:
+- `root`: Preact root. Prefer CSS and `mount`; private selectors change. CSS can't restyle terminal canvas contents.
+- `getContext()`: `sessionId`, frontend `version` and app `prefix`.
+- `getContextUsage()`: current snapshot or `null`. Show estimates as `~`. `usedTokens` measures occupancy; `cachedInputTokens` is cumulative. Percentages require `inputLimit`. Only term-llm-managed compaction exposes `autoCompactAt`.
+- `onSessionChanged(callback)` and `onContextUsageChanged(callback)` return unsubscribe. Both fire immediately and on changes; usage also fires on loads and completed responses.
+- `insertComposerText(text)`: append without sending.
+- `icon(name)`: new `<svg>` including replacements.
 
-- `root`: the Preact application root.
-- `mount`: a dedicated element outside Preact ownership for your extension.
-- `getContext()`: the current session ID, frontend asset version and app prefix.
-- `onSessionChanged(callback)`: subscribes immediately and on changes; returns an unsubscribe function.
-- `getContextUsage()`: the active session's latest approximate context snapshot, or `null`. The snapshot contains `usedTokens`, optional `inputLimit`, cumulative `cachedInputTokens`, `estimated`, and optional `autoCompactAt`: the occupancy at which term-llm itself compacts, absent when it does not (for example with providers that manage their own context).
-- `onContextUsageChanged(callback)`: delivers that snapshot immediately and after session loads, changes, or completed responses; returns an unsubscribe function.
-- `insertComposerText(text)`: appends draft text without submitting it.
-- `icon(name)`: returns a new `<svg>` element drawing the named icon as the app does, including any extension's replacement, for use in your own controls.
+### Project sidebar and sessions
 
-Context usage deliberately differs from aggregate response usage: `usedTokens` approximates current context occupancy, while `cachedInputTokens` is cumulative session accounting. Keep an approximation marker such as `~`, and omit percentages when `inputLimit` is unavailable.
+`ui.projects.mount(render)` adds a slot (`data-extension-slot` = extension ID) above chats in each expanded, available, unarchived project. Return cleanup synchronously for collapse/removal. `mount` returns unregister.
 
-Direct DOM access is allowed, but prefer CSS and dedicated mounts to moving Preact-owned nodes. Private selectors may change between releases. Canvas-rendered terminal content does not automatically restyle when CSS changes.
+```js
+export function activate(ui) {
+  if (!ui.projects || !ui.agents.list().includes('reviewer')) return;
+  ui.projects.mount(({ element, projectId }) => {
+    const button = document.createElement('button');
+    button.textContent = 'New review chat';
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const id = await ui.sessions.create({ projectId, agent: 'reviewer' });
+        if (button.isConnected) await ui.sessions.open(id);
+      } catch (error) {
+        button.textContent = String(error);
+      } finally {
+        button.disabled = false;
+      }
+    };
+    element.append(button);
+  });
+}
+```
+
+`agents.list()` returns selectable names (none when pinned). `sessions.create` saves a blank chat without navigation, sends or draft changes. Omit `projectId` outside projects. Create on request; save the ID. Never auto-retry.
+
+`sessions.open(id)` navigates even to unloaded chats, returning `opened`, `missing` or `superseded`. It can close the shell or interrupt connecting voice before lookup finishes. Both helpers can reject. Keep bookmarks on errors or supersession.
+
+### Ongoing conversations
+
+```js
+function followBookmark(ui, id) {
+  ui.sessions.setContextPolicy?.(id, { idleHours: 5, retainTurns: 2, retainTokens: 2000 });
+  return () => ui.sessions.setContextPolicy?.(id, null);
+}
+```
+
+Register on activation; call the returned function on removal. Registration is synchronous and tab-local. Last enabled extension wins; `null` clears yours. Required integers: hours 1–168, turns 0–10, estimated tokens 0–8000. Invalid values throw. Either zero retention limit omits prior text.
+
+Here the next eligible Web composer send after five idle hours carries at most two exchanges as historical quotes. The context change persists; scrollback stays intact. No summarizer runs. Requires an owner, a completed chat and host-managed context. Opening, steering and recovery never trigger it.
+
+`ui.sessions.watchTitle(id, callback)` returns unsubscribe. It reports `{id, title, agent, projectId, responseId}` immediately and on changes, or `null` outside the loaded catalog. Independently:
+
+```js
+if (snapshot?.responseId) {
+  await ui.sessions.refreshTitle(snapshot, { lookbackHours: 5, maxTurns: 10, minNewTurns: 2 });
+}
+```
+
+Owners only. Returns whether saved. With `serve.auto_title`, refresh uses `maxTurns` exchanges after `minNewTurns` prompts (each 1–20, default 2). Optional `lookbackHours` (1–168) excludes older context and permits one exchange after that much inactivity. Manual names stick.
+
+### Agent files
+
+**Trusted JavaScript can change real agents, including executable scripts.** Uninstalling the extension doesn't undo edits.
+
+```js
+// Inside a click handler:
+const a = ui.agents;
+await a.create('ada', {
+  'agent.yaml': 'name: ada\ntools:\n  enabled: [glob]\n',
+  'system.md': 'You are Ada. {{file:prompts/voice.md}}',
+  'prompts/voice.md': 'Be concise.'
+});
+const id = await ui.sessions.create({ agent: 'ada' });
+await ui.sessions.open(id);
+
+// Later, edit one fragment:
+const path = 'prompts/voice.md';
+const file = await a.read('ada', path);
+await a.update('ada', { [path]: 'Give one example.' }, {
+  ifMatch: { [path]: file.revision }
+});
+```
+
+Await `a.catalog()` for registry summaries, `a.files(name, dir?)` for one directory and `a.read(name, path)` for raw `{content, revision, executable}` (strict UTF-8; specify `{encoding: 'bytes'}` for binary).
+
+Map relative paths to strings, `Uint8Array` or `{content, executable}`. Omit unchanged files; `null` deletes. `ifMatch` checks revisions (`null` requires absence). Reload on conflict. Never retry uncertain saves automatically.
+
+Saves return `{name, revisions}` and take effect next chat turn. Only owners can edit user agents. `create` can shadow read-only built-ins and search paths. No symlinks. Saves validate `agent.yaml` but aren't crash-atomic. Replacements and deletions require hard links.
+
+### Native memory fragments
+
+`ui.memory` uses the server's configured `memory.db`, scoped to one agent across projects. Only owners can use it, not linked devices. No extension database grant is needed.
+
+```js
+const agent = 'ada';
+const { items, nextCursor } = await ui.memory.list({ agent, prefix: 'fragments/' });
+const matches = await ui.memory.search({ agent, query: 'retry policy' });
+const key = { agent, path: 'fragments/projects/retries.md' };
+const note = await ui.memory.read(key);
+if (note.sources[0]) await ui.sessions.open(note.sources[0].sessionId);
+// On Save, using the revision captured when editing started:
+if (note.editable) await ui.memory.update({ ...key, content: draft, ifMatch: note.revision });
+```
+
+Pass `nextCursor` back as `cursor`. Lists contain metadata, not bodies. Lists and searches default to 25 results, up to 100. Search returns bounded plain-text excerpts and scores from local full-text search; it skips protected bodies. Browsing doesn't initialize or migrate stores, bump access counts, or call models; missing or incompatible stores return `unavailable`.
+
+`create({agent, path, content})` can initialize a store and returns `{path, revision}`. Updates return the new revision. On conflict (409), retain drafts and reload; never retry blindly.
+
+After confirming deletion with the user, `await ui.memory.delete({...key, ifMatch: note.revision})` removes one fragment, including its index entries, embeddings and source links. It returns `{path}`. This doesn't erase source conversations or regenerate `recent.md`.
+
+Writes accept up to 8,192 UTF-8 bytes. Excluded paths stay hidden; redacted, incomplete and oversized fragments can't be edited or deleted. `contentOmitted` means no safe complete body could be returned. The 20 newest recorded sources (`sourcesTruncated` signals omissions) describe origin, not version history. Message ranges are half-open, not UI anchors. Some source chats may be unavailable. Treat returned text as untrusted.
 
 ### Sidebar session metadata
 
-Rendered sidebar chat rows expose read-only session metadata for extensions:
+Ordinary, pinned, project and search rows expose `data-session-id` and, when known, `data-session-agent` (recorded agent, not delegate or default). Drafts expose neither. Treat values as text, never HTML. Keep secrets out of names.
 
-- `data-session-id`: the row's session ID, including ordinary, pinned, project and search-result rows. Use this instead of matching titles, which need not be unique.
-- `data-session-agent`: the session's recorded `agent` value, omitted when no agent is recorded. Do not infer a default from the new-chat picker or model. This is session-level metadata, not a history of agents or delegated subagents used for every turn.
+### Jobs inspector
 
-Unsent draft rows do not expose these attributes. Extensions can feature-detect the attributes and observe row changes without fetching transcripts or inspecting Preact internals. Treat attribute values as text, not HTML, and do not modify these host-owned attributes.
+`ui.jobs.list({limit?, offset?})` and `runs({jobId?, limit?, offset?})` return `{items, total}`. Pages default to 50, maximum 200. Use `read(jobId)` for a schedule and `run(runId)` for one attempt:
 
-These values are already present in the authorized browser's session data; the attributes add no new API or permissions. They apply to the chat sidebar, not public share/export pages. Agent names remain visible to trusted page scripts and should not contain secrets.
+```js
+const { items } = await ui.jobs.runs({ jobId, limit: 10 });
+const failed = items.find(run => run.status === 'failed');
+if (failed) showFailure(await ui.jobs.run(failed.id));
+```
+
+A schedule includes `runnerType`, `triggerType`, the configured `agent` (if any), `timezone` and `lastRun` when available. A paused schedule omits `nextRunAt`. `runs()` without `jobId` spans all jobs. Use `ui.sessions.open(run.sessionId)` only when `sessionId` is present.
+
+Only `run()` includes `response`, `stdout`, `stderr`, and `error`, each capped at 64 KiB. Render this sensitive output as text. `outputTruncated` and `outputUnavailable` describe the preview, not execution (`truncated`). Refresh open running attempts only. Missing records return 404; unavailable sources return 503. Only local runs can link to chats.
+
+Trusted Web owners only, not linked devices. Co-hosted jobs already expose authenticated scheduler controls; this API is read-only, not a sandbox. On split hosts, configuring `TERM_LLM_JOBS_SERVER` and server-side `TERM_LLM_JOBS_TOKEN` grants owners read access to **all** jobs there. Use the exact API base, including any mount prefix. On older jobs servers, large records may exceed the read budget; upgrade the scheduler for bounded previews.
+
+## Server-side SQLite
+
+For a searchable prompt collection, add `database: true` to a JavaScript manifest. Create `database/migrations/001_prompts.sql`:
+
+```sql
+CREATE VIRTUAL TABLE prompts USING fts5(body);
+```
+
+In `database/queries.sql`, name each operation:
+
+```sql
+-- name: recent :many
+SELECT rowid, body FROM prompts ORDER BY rowid DESC LIMIT 10;
+
+-- name: search :many
+SELECT rowid, body FROM prompts WHERE prompts MATCH :q ORDER BY rank, rowid LIMIT 20;
+
+-- name: save :exec
+INSERT INTO prompts(body) VALUES(:body);
+```
+
+Inside `activate(ui)`, call by name, never with SQL:
+
+```js
+const stop = ui.db.watch('recent', {}, ({ rows }) => render(rows), console.error);
+// In a click handler:
+await ui.db.execute('save', { body: 'Check Postgres plans' });
+const { rows, truncated } = await ui.db.query('search', { q: 'postgres' });
+// Call stop() on teardown.
+```
+
+- `:many` reads one query; `:one` additionally rejects multiple rows. Both return `{rows, truncated}`. Use distinct column names. Page in SQL with a deterministic order. Results stop at 500 rows or 1 MiB of row JSON; oversized first rows fail. Large integers return as strings; BLOB results aren't supported.
+- `:exec` commits up to 32 writes together, returning `{changes}`. Never retry uncertain writes automatically. Bind exactly the named JSON scalars (64 parameters, 256 KiB request). Use strings outside JavaScript's safe integer range.
+- `watch` returns an unsubscribe function. Within one activation, identical watches share a read and an immutable result. The first read runs immediately. Commits, including from other browsers, trigger refreshes in 100 ms windows. No polling. Reconnecting checks the revision before rereading. Reload stale tabs after extension changes.
+
+By default every commit refreshes every watch for this extension. To narrow updates, put matching `-- scope:` lines directly below the operation headers:
+
+```sql
+-- name: roster :many
+-- scope: rosters :project
+SELECT agent, avatar FROM roster WHERE project=:project ORDER BY agent;
+
+-- name: avatar :exec
+-- scope: rosters :project
+UPDATE roster SET avatar=:avatar WHERE project=:project AND agent=:agent;
+```
+
+Use consistent text or integer IDs. `-- scope: rosters` covers all projects in that group. An unscoped operation on either side matches everything. Scopes are promises, not inferred dependencies: include trigger effects and leave cross-group operations unscoped. Missed revisions force a full refresh.
+
+**SQL runs on the server.** Review before approving. For local or edited SQL, run `term-llm extensions approve-db <id>` interactively, then rescan. Approval binds the directory, ID and SQL content. SQL isn't served as an asset. All authenticated clients can call enabled operations. Restrictions on functions, schema changes and attached databases aren't a sandbox.
+
+Keep SQL under 64 KiB. Number immutable migrations consecutively (`001_name.sql`, `002_name.sql`). First use applies pending migrations and validates operations in one transaction. Migrations run without foreign-key cascades so table rebuilds preserve children. The host checks foreign keys before committing; normal writes enforce them. Changed history and older code targeting a newer schema fail closed. Check Settings and rescan after fixing errors. Operations have a two-second deadline; initialization gets ten.
+
+One server owns each database under `$XDG_DATA_HOME/term-llm/extension-data/<store>/ext-<id>.sqlite3` (default data home `~/.local/share`). Data is shared per session store and ID, survives uninstall, and counts toward a 16,384-page limit. Reusing an ID reuses its data. Upgrades save one `.previous` backup. To reset or restore, stop the server, move the database and sidecars aside and optionally copy a matching backup into place. Restoring loses later edits.
 
 ## Recovery
 
@@ -239,9 +386,9 @@ The specialist has two opt-in tools:
 - `ui_extensions`: current directory/config/flag provenance and reload, plus browser-loaded context when available.
 - `ui_get_source`: list, bounded read, or approved extraction of stock readable source; `target: compiled` exposes the exact shipped HTML/CSS/JS. Installed extension files are inspected with the ordinary file tools using paths from status.
 
-New release builds privately embed a compressed readable-source archive. It is extracted/read only on demand, not sent to ordinary browser sessions or dumped wholesale into model context. Source inspection never includes rendered HTML with injected credentials.
+Releases embed a compressed readable-source archive, extracted on demand, never sent to ordinary browsers or dumped wholesale into model context. Inspection excludes HTML with injected credentials.
 
-When exact readable source is unavailable, the resolver tries published source: most recent stable release for development builds, or the closest suitable release at/below the running version. Failing that, it returns compiled/minified assets. Provenance and mismatches are explicit; older source is guidance, not an exact representation of the running UI.
+Otherwise, the resolver tries published source (latest stable for development builds, nearest suitable release at/below the running version otherwise), then compiled assets. Check provenance: older source may differ.
 
 New releases publish:
 
@@ -260,4 +407,4 @@ From a source checkout:
 bash scripts/extensions_smoke.sh
 ```
 
-This builds the app, creates an isolated home/config/workspace with no user credentials, installs Dracula plus a JavaScript clock, exercises enabling and settings, deliberately breaks the theme, and repairs it through safe mode. It runs desktop/mobile Chromium tests and retains screenshots under `.cache/extensions-smoke/`. It uses the debug provider for infrastructure testing, not a live-model design evaluation.
+This builds the app and tests Dracula, a JavaScript clock, Settings, agent editing and safe-mode repair in an isolated workspace without user credentials. Desktop/mobile Chromium screenshots go under `.cache/extensions-smoke/`. Runs use the debug provider, not a live model.

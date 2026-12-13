@@ -6,6 +6,8 @@ export interface ModelOption {
   name: string;
   provider?: string;
   efforts?: string[];
+  input_modalities?: string[];
+  input_limit?: number;
   reasoning_modes?: string[];
   service_tiers?: Array<{ id?: string; name?: string; description?: string } | string | null>;
   additional_speed_tiers?: string[];

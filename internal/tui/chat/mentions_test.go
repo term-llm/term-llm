@@ -1052,6 +1052,9 @@ func TestAgentMentionInsideCollapsedPasteIsOrdinaryVisiblePayload(t *testing.T) 
 		t.Fatalf("collapsed pasted prose did not send: streaming=%v messages=%d footer=%q", m.streaming, len(m.messages), m.footerMessage)
 	}
 	last := m.messages[0]
+	if prompt, human := engine.StallGuardPrompt(last.ToLLMMessage()); !human || prompt != "please "+placeholder {
+		t.Fatalf("stall review saw expanded paste: %q", prompt)
+	}
 	if !strings.Contains(last.TextContent, pasted) || strings.Contains(last.TextContent, "term_llm_agent_mentions") {
 		t.Fatalf("visible pasted content = %q", last.TextContent)
 	}

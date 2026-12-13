@@ -268,6 +268,7 @@ var keySpecs = []KeySpec{
 	def("chat.terminal_progress", false),
 
 	def("commit.message_agent", "commit-message"),
+	def("commit.recovery_tests", []map[string]any{}, redactExplicit(), described("Trusted checkout roots and fixed test commands for AI-assisted push recovery")),
 
 	def("lifecycle.enabled", true),
 	def("lifecycle.adapters", []string{"auto"}),
@@ -532,6 +533,12 @@ var keySpecs = []KeySpec{
 	def("tools.grep_rerank.timeout_ms", DefaultGrepRerankTimeoutMS),
 	def("tools.grep_rerank.max_candidates", DefaultGrepRerankMaxCandidates),
 
+	optional("stall_guard.provider"),
+	def("stall_guard.shadow", false),
+	def("stall_guard.timeout_ms", DefaultStallGuardTimeoutMS),
+	def("stall_guard.threshold", DefaultStallGuardThreshold),
+	def("stall_guard.max_nudges", DefaultStallGuardMaxNudges),
+
 	def("tool_discovery.mode", DefaultToolDiscoveryMode),
 	def("tool_discovery.strategy", DefaultToolDiscoveryStrategy),
 	def("tool_discovery.threshold", DefaultToolDiscoveryThreshold),
@@ -590,6 +597,7 @@ var keySpecs = []KeySpec{
 	optional("serve.mcp.approval_mode", withoutResetTemplate()),
 	def("serve.projects.enabled", true),
 
+	def("web.default_agent", "", described("Agent a new Web UI conversation starts with outside projects. Empty starts a conversation without an agent.")),
 	def("web.project_default_agent", DefaultWebProjectDefaultAgent, described("Agent a new Web UI conversation starts with when a project is selected. Must name an available agent while projects are enabled.")),
 	def("web.agent_picker.common", DefaultWebAgentPickerCommon(), described("Ordered agents shown above the alphabetical agent list in the Web UI new-chat picker; an explicit list replaces the stock set and [] removes the split.")),
 

@@ -1,48 +1,39 @@
-import { APIError } from '../api/client';
+import type { RushOperation } from '../domain/steering';
+import { definitiveRejection } from '../api/client';
 import { errorMessage } from '../domain/text';
-import { rushActive, type RushOperation } from '../domain/steering';
 import { uuid } from './store-utils';
+import type { Attachment } from '../domain/types';
+import type { PendingIntent } from '../platform/storage';
 import type { PendingSteering, SendOptions } from './store-types';
-import type { RunEngine, RunEngineHost } from './run-engine';
-import type { SessionStore } from './session-store';
-import type { ComposerStore } from './composer-store';
-import type { AppStoreServices } from './app-store-services';
+import type { RunEngine } from './run-engine';
 
-export interface SteeringActions {
-  sessionStore: SessionStore;
-  composer: ComposerStore;
-  services: AppStoreServices;
-  host: Pick<RunEngineHost, 'publishSessionChange' | 'resumeResponse' | 'reconcile'>;
-  runs: RunEngine['runs'];
-  steering: RunEngine['steering'];
-  steeringCapabilities: RunEngine['steeringCapabilities'];
-  activeRush: RunEngine['activeRush'];
-  setSteering(entries: PendingSteering[]): void;
-  isDisposed?(): boolean;
+function update(actions: RunEngine, id: string, state?: PendingSteering['state']) {
+  const entries = actions.steering.peek();
+  actions.setSteering(
+    state
+      ? entries.map((entry) => (entry.id === id ? { ...entry, state } : entry))
+      : entries.filter((entry) => entry.id !== id),
+  );
 }
 
 export async function steer(
-  actions: SteeringActions,
+  actions: RunEngine,
   content: string,
-  options: SendOptions = {},
+  options: SendOptions,
+  draft: { text: string; revision: number; attachments: Attachment[] },
 ): Promise<void> {
-  const session = actions.sessionStore.activeSession.value;
+  const session = actions.sessionStore.activeSession.peek();
   const value = (options.inputText ?? content).trim();
   const displayContent = (options.displayContent ?? value).trim();
-  const attachments = options.contentParts ? [] : [...actions.composer.attachments.value];
-  const draftRevision = actions.composer.draftRevision();
+  const attachments = options.contentParts ? [] : draft.attachments;
   if (!session || (!value && !attachments.length && !options.contentParts?.length)) return;
-  const blockedAttachment = attachments.find(
-    (attachment) => attachment.status && attachment.status !== 'ready',
-  );
-  if (blockedAttachment) {
-    actions.services.toast(
-      blockedAttachment.error || `${blockedAttachment.name} is still being prepared.`,
-      'error',
-    );
-    return;
-  }
+  if (!actions.composer.attachmentsReady(attachments)) return;
   const id = uuid();
+  const run = actions.runs.peek()[session.id]?.run;
+  const responseId = run?.responseId || session.activeResponseId || '';
+  const epoch = run?.epoch || 0;
+  const canonical =
+    actions.steeringCapabilities.peek()[session.id]?.protocol === 1 && Boolean(epoch);
   const entry: PendingSteering = {
     id,
     sessionId: session.id,
@@ -50,13 +41,34 @@ export async function steer(
     state: 'sending',
     author: actions.sessionStore.authors.viewer.value,
   };
-  actions.setSteering([...actions.steering.value, entry]);
+  const intent: PendingIntent = {
+    kind: 'steering',
+    id,
+    clientMessageId: id,
+    content: entry.content,
+    created: Date.now(),
+    state: 'checking',
+    attachments,
+    steering: {
+      responseId,
+      epoch,
+      canonical,
+      draftText: options.preserveComposer ? undefined : draft.text,
+      draftRevision: draft.revision,
+    },
+  };
+  actions.setSteering([...actions.steering.peek(), entry]);
+  let dispatched = false;
   try {
     const attachmentParts = await actions.composer.attachmentInputs(attachments);
+    if (!actions.steering.peek().some((candidate) => candidate.id === id) || actions.isDisposed)
+      return;
+    if (actions.stops.peek()[session.id] || !actions.trackIntent(session.id, intent, true))
+      return update(actions, id);
+    if (options.onTransportStarted) actions.steeringReceipts.set(id, options.onTransportStarted);
     const parts = options.contentParts?.length ? options.contentParts : attachmentParts;
     const contentParts = [...parts, ...(value ? [{ type: 'input_text', text: value }] : [])];
-    const run = actions.runs.peek()[session.id]?.run;
-    const responseId = run?.responseId || session.activeResponseId;
+    dispatched = true;
     await actions.services.endpoints.interrupt(
       session.id,
       {
@@ -65,205 +77,114 @@ export async function steer(
         steering_id: id,
         client_message_id: id,
         ...(responseId ? { expected_response_id: responseId } : {}),
-        ...(run?.epoch ? { expected_run_epoch: run.epoch } : {}),
+        ...(epoch ? { expected_run_epoch: epoch } : {}),
         delivery: 'steer',
       },
       id,
-      actions.steeringCapabilities.peek()[session.id]?.protocol === 1 && Boolean(run?.epoch),
+      canonical,
     );
-    // Admission invalidates an earlier empty-queue capability snapshot. Do not
-    // wait for a state poll to make the newly accepted guidance actionable.
+    if (!actions.steeringIntent(session.id, id)) return; // Stream/state/Remove already accounted for it.
+    if (actions.steering.peek().find((candidate) => candidate.id === id)?.state === 'removing') {
+      await removeSteering(actions, entry, intent);
+      return;
+    }
+    actions.acceptSteering(session.id, id);
     const capability = actions.steeringCapabilities.peek()[session.id];
-    if (capability?.protocol === 1 && capability.unavailable_reason === 'no_user_steering')
+    if (
+      !actions.stops.peek()[session.id] &&
+      capability?.protocol === 1 &&
+      capability.unavailable_reason === 'no_user_steering'
+    )
       actions.steeringCapabilities.value = {
         ...actions.steeringCapabilities.peek(),
         [session.id]: { ...capability, can_rush: true, unavailable_reason: undefined },
       };
-    options.onTransportStarted?.();
-    actions.composer.releaseResources(attachments, true);
-    actions.setSteering(
-      actions.steering.value.map((candidate) =>
-        candidate.id === id ? { ...candidate, state: 'pending' } : candidate,
-      ),
-    );
-    actions.host.publishSessionChange(
-      'run-changed',
-      session.id,
-      actions.runs.peek()[session.id]?.run.responseId || '',
-      undefined,
-      id,
-    );
-    if (options.preserveComposer) return;
-    actions.composer.clearSubmitted(session.id, value, attachments, session.id, draftRevision);
+    update(actions, id, 'pending');
+    actions.host.publishSessionChange('run-changed', session.id, responseId, undefined, id);
   } catch (error) {
-    actions.setSteering(
-      actions.steering.value.map((candidate) =>
-        candidate.id === id ? { ...candidate, state: 'failed' } : candidate,
-      ),
-    );
+    if (actions.isDisposed || (dispatched && !actions.steeringIntent(session.id, id))) return;
+    // A transport failure is not rejection. Keep the draft and fence repeated
+    // Enter across reload until this exact id is found or explicitly removed.
+    if (dispatched && !definitiveRejection(error)) {
+      const removing =
+        actions.steering.peek().find((candidate) => candidate.id === id)?.state === 'removing';
+      const state = removing ? 'removing' : 'unconfirmed';
+      actions.trackIntent(session.id, { ...intent, state });
+      update(actions, id, state);
+      await actions.readSteeringState(session.id);
+      return;
+    }
+    actions.retireSteering(session.id, id);
+    update(actions, id);
     if (options.onTransportFailed) options.onTransportFailed(error);
     else actions.services.toast(error, 'error');
   }
 }
 
-const observers = new WeakMap<object, Map<string, Promise<RushOperation>>>();
+const removingSteering = new Set<string>();
 
-// One observer per operation, shared by the initiating tab and state hydration.
-// Navigation never cancels the server-owned operation; disposal only stops polling.
-export function observeRush(
-  actions: SteeringActions,
-  initial: RushOperation,
-): Promise<RushOperation> {
-  let active = observers.get(actions.activeRush);
-  if (!active) {
-    active = new Map();
-    observers.set(actions.activeRush, active);
-  }
-  const key = `${initial.session_id}/${initial.rush_id}`;
-  const existing = active.get(key);
-  if (existing) return existing;
-  const follow = async () => {
-    let op = initial;
-    while (!actions.isDisposed?.()) {
-      const current = actions.activeRush.peek();
-      if (current?.rush_id === op.rush_id && current.revision > op.revision) op = current;
-      else if (
-        !current ||
-        current.rush_id === op.rush_id ||
-        (!rushActive(current) && current.source_run_epoch <= op.source_run_epoch)
-      )
-        actions.activeRush.value = op;
-      if (!rushActive(op)) break;
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      if (actions.isDisposed?.()) return op;
-      op = await actions.services.endpoints.rushState(op.session_id, op.rush_id);
-    }
-    if (actions.isDisposed?.()) return op;
-    if (op.status === 'started' && op.replacement_response_id) {
-      const admitted = new Set(
-        op.steering_ids || op.entries?.map((entry) => entry.steering.id) || [],
-      );
-      actions.setSteering(
-        actions.steering
-          .peek()
-          .filter((entry) => entry.sessionId !== op.session_id || !admitted.has(entry.id)),
-      );
-      const run = actions.runs?.peek()[op.session_id]?.run;
-      if (
-        !run ||
-        run.responseId === op.source_response_id ||
-        run.responseId === op.replacement_response_id ||
-        run.epoch <= op.source_run_epoch
-      )
-        await actions.host.resumeResponse(op.session_id, op.replacement_response_id);
-    }
-    return op;
-  };
-  const promise = follow().finally(() => active!.delete(key));
-  active.set(key, promise);
-  return promise;
-}
-
-export async function continueRush(
-  actions: SteeringActions,
-  sessionId: string,
-  requestId: string,
-  body: Record<string, unknown>,
-): Promise<void> {
-  let rejected = false;
+export async function removeSteering(
+  actions: RunEngine,
+  entry: PendingSteering,
+  intent?: PendingIntent,
+) {
+  const { sessionId, id } = entry;
+  if (removingSteering.has(id)) return;
+  removingSteering.add(id);
+  const target = intent?.steering || actions.runs.peek()[sessionId]?.run;
+  const canonical =
+    intent?.steering?.canonical ?? actions.steeringCapabilities.peek()[sessionId]?.protocol === 1;
   try {
-    let op: RushOperation;
-    try {
-      op = await actions.services.endpoints.rush(sessionId, body);
-    } catch (error) {
-      rejected = error instanceof APIError && error.status >= 400 && error.status < 500;
-      if (rejected) throw error;
-      // A lost acceptance never becomes an independent fallback response.
-      try {
-        op = await actions.services.endpoints.rushState(sessionId, requestId);
-      } catch (lookupError) {
-        if (!(lookupError instanceof APIError) || lookupError.status !== 404) throw lookupError;
-        try {
-          op = await actions.services.endpoints.rush(sessionId, body);
-        } catch (retryError) {
-          rejected =
-            retryError instanceof APIError && retryError.status >= 400 && retryError.status < 500;
-          throw retryError;
-        }
-      }
-    }
-    op = await observeRush(actions, op);
-    if (op.status !== 'started' && op.reason) actions.services.toast(op.reason, 'error');
+    if (canonical) await actions.services.endpoints.deleteInterrupt(sessionId, id, target, true);
+    else await actions.services.endpoints.deleteInterrupt(sessionId, id);
+    actions.retireSteering(sessionId, id, true);
+    update(actions, id);
   } catch (error) {
-    actions.services.toast(`Could not confirm rush: ${errorMessage(error)}`, 'error');
-    if (rejected && actions.activeRush.peek()?.rush_id === requestId)
-      actions.activeRush.value = null;
-    void actions.host.reconcile('rush', true).catch(() => undefined);
+    const pending = actions.steeringIntent(sessionId, id);
+    actions.services.toast(`Could not remove steering: ${errorMessage(error)}`, 'error');
+    update(actions, id, pending ? 'unconfirmed' : 'pending');
+    if (pending) actions.trackIntent(sessionId, { ...pending, state: 'unconfirmed' });
+  } finally {
+    removingSteering.delete(id);
   }
 }
 
-export async function rush(
-  actions: SteeringActions,
-  run: import('../domain/types').ActiveRun,
-): Promise<void> {
-  const sessionId = run.sessionId;
-  if (
-    rushActive(actions.activeRush.peek()) ||
-    !actions.steeringCapabilities.peek()[sessionId]?.can_rush
-  )
+export async function cancelSteering(actions: RunEngine, id: string): Promise<void> {
+  const entry = actions.steering.peek().find((candidate) => candidate.id === id);
+  if (!entry || entry.state === 'removing') return;
+  const intent = actions.steeringIntent(entry.sessionId, id);
+  if (entry.state === 'sending' && !intent) {
+    update(actions, id);
     return;
-  const requestId = uuid();
-  const body = {
-    request_id: requestId,
-    expected_response_id: run.responseId,
-    expected_run_epoch: run.epoch,
-  };
-  // Capture intent synchronously so repeated Escape cannot stop a handoff.
-  actions.activeRush.value = {
-    rush_id: requestId,
-    session_id: sessionId,
-    source_response_id: run.responseId,
-    source_run_epoch: run.epoch,
-    status: 'interrupting',
-    revision: 0,
-  };
-  await continueRush(actions, sessionId, requestId, body);
-}
-
-export async function cancelSteering(actions: SteeringActions, id: string): Promise<void> {
-  const entry = actions.steering.value.find((candidate) => candidate.id === id);
-  if (!entry) return;
-  try {
-    if (actions.steeringCapabilities.peek()[entry.sessionId]?.protocol === 1)
-      await actions.services.endpoints.deleteInterrupt(
-        entry.sessionId,
-        id,
-        actions.runs.peek()[entry.sessionId]?.run,
-        true,
-      );
-    else await actions.services.endpoints.deleteInterrupt(entry.sessionId, id);
-    actions.setSteering(actions.steering.value.filter((candidate) => candidate.id !== id));
-  } catch (error) {
-    actions.services.toast(error, 'error');
+  }
+  if (intent) actions.trackIntent(entry.sessionId, { ...intent, state: 'removing' });
+  update(actions, id, 'removing');
+  // A run-fenced DELETE also wins against a POST still in transit.
+  if (!intent || intent.steering?.canonical) await removeSteering(actions, entry, intent);
+  else if (entry.state === 'unconfirmed') {
+    await actions.readSteeringState(entry.sessionId);
+    if (actions.steeringIntent(entry.sessionId, id) && !removingSteering.has(id)) {
+      update(actions, id, 'unconfirmed');
+      actions.services.toast('Removal unconfirmed. Stop the run before sending again.', 'error');
+    }
   }
 }
 
-export function reconcileRush(
-  actions: SteeringActions,
-  rush: RushOperation,
-): Promise<RushOperation> | undefined {
-  if (actions.isDisposed?.()) return;
-  const current = actions.activeRush.peek();
-  if (
-    !current ||
-    (current.rush_id === rush.rush_id && current.revision <= rush.revision) ||
-    (!rushActive(current) && current.source_run_epoch <= rush.source_run_epoch)
-  )
-    actions.activeRush.value = rush;
-  if (
-    rushActive(rush) ||
-    (rush.status === 'started' &&
-      actions.runs.peek()[rush.session_id]?.run.responseId === rush.source_response_id)
-  )
-    return observeRush(actions, rush);
+export async function admitRush(
+  actions: RunEngine,
+  op: RushOperation,
+): Promise<RushOperation | null> {
+  try {
+    return await actions.services.endpoints.rush(op.session_id, {
+      request_id: op.rush_id,
+      expected_response_id: op.source_response_id,
+      expected_run_epoch: op.source_run_epoch,
+    });
+  } catch (error) {
+    if (!actions.isDisposed && !actions.stops.peek()[op.session_id])
+      actions.services.toast(`Could not confirm rush: ${errorMessage(error)}`, 'error');
+    // Absence from a read is not a fence against a delayed POST. Hide progress
+    // but retain its exact source and ID for Stop.
+    return definitiveRejection(error) ? null : { ...op, status: 'unconfirmed' };
+  }
 }

@@ -117,6 +117,11 @@ func (r *ToolRegistry) register(tool core.Tool, visible, override bool, reason s
 	if core.IsWebMCPToolName(spec.Name) {
 		return fmt.Errorf("tool registry: %q is reserved for client/WebMCP tools", spec.Name)
 	}
+	// Projection, dispatch and compacted transcripts all recognize these
+	// names. Reject collisions explicitly instead of hiding an unrelated tool.
+	if _, scoped := tool.(recallSpecTool); !scoped && recallToolBit(spec.Name) != 0 {
+		return fmt.Errorf("tool registry: %q is reserved for session recall", spec.Name)
+	}
 	origin := core.ToolOriginOf(tool)
 	bindingID := core.ToolBindingIDOf(tool)
 

@@ -88,6 +88,9 @@ func (env *cmdRunEnvironment) Close() {
 }
 
 func (r *cmdRunner) Run(ctx context.Context, req runpkg.Request, sink runpkg.EventSink) (runpkg.Result, error) {
+	if req.Persistent != nil && (req.IsSubagent || req.Progressive != nil || req.Continuation != nil || (req.Platform != runpkg.PlatformConsole && req.Platform != runpkg.PlatformChat)) {
+		return runpkg.Result{}, fmt.Errorf("persistent reasoning requires a new root ask or chat turn")
+	}
 	if req.IsSubagent {
 		// Child sessions own their transcripts, not the invoking web response's
 		// fence, durability ledger, message identity, or turn boundaries.
@@ -233,19 +236,26 @@ func (r *cmdRunner) prepare(ctx context.Context, req runpkg.Request, sink runpkg
 	if req.Platform == "" {
 		req.Platform = runpkg.PlatformConsole
 	}
+	if req.ChildKind == runpkg.ChildRunCommitRecovery && (req.ProviderInstance != nil || req.Engine != nil) {
+		return nil, fmt.Errorf("push recovery requires its own isolated provider and engine")
+	}
 	cfg, agent, selected, policies, err := r.resolveRunModel(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	policy := policies.Effective
+	if req.Persistent != nil {
+		if err := policy.CheckPersistent(cfg, agents.PolicyIdentity(agent), selected.Provider, selected.Model); err != nil {
+			return nil, err
+		}
+	}
 	req.ModelPolicy = policies.Inherited
 	agent, _, _, agentSkills, agentName := prepareRunnerAgent(agent, req)
 	providerFlag := strings.TrimSpace(req.Provider)
 	if providerFlag == "" && req.ParentModel.Provider == "" && !req.IsSubagent {
 		providerFlag = strings.TrimSpace(r.defaults.Provider)
 	}
-	// Injected engines/providers reuse an admitted runtime for one turn; they are
-	// never a new model admission. In-place model changes are checked by the host.
+	// The host checks in-place model changes for injected runtimes.
 	if strings.TrimSpace(req.SessionID) == "" && !req.DeferSession {
 		req.SessionID = session.NewID()
 	}
@@ -296,7 +306,7 @@ func (r *cmdRunner) prepare(ctx context.Context, req runpkg.Request, sink runpkg
 	provider := req.ProviderInstance
 	providerOwned := provider == nil
 	if provider == nil {
-		provider, err = llm.NewProviderByName(cfg, selected.Provider, selected.Model)
+		provider, err = newChildAwareProvider(cfg, selected.Provider, selected.Model, req.ChildKind)
 		if err != nil {
 			return nil, fmt.Errorf("create selected provider %s:%s: %w", selected.Provider, selected.Model, err)
 		}
@@ -356,7 +366,7 @@ func (r *cmdRunner) prepare(ctx context.Context, req runpkg.Request, sink runpkg
 		if source == "" {
 			source = runapproval.ModeSourceCLI
 		}
-		engine, toolMgr, err = newServeEngineWithToolsMode(cfg, settings, provider, cfg.DefaultProvider, modelName, runapproval.ResolvedMode{Mode: approvalMode, Source: source}, runapproval.RuntimeOptions{
+		engine, toolMgr, err = prepareChildAwareEngine(req, cfg, settings, provider, selected.Provider, modelName, runapproval.ResolvedMode{Mode: approvalMode, Source: source}, runapproval.RuntimeOptions{
 			Headless:         r.defaults.ApprovalHeadless,
 			PrepareCallbacks: r.defaults.ApprovalPrepare,
 			WarningWriter:    r.errWriter(),
@@ -439,12 +449,11 @@ func (r *cmdRunner) prepare(ctx context.Context, req runpkg.Request, sink runpkg
 		mcpSetting:          settings.MCP,
 		agentName:           agentName,
 		mcpIdentity:         agents.PolicyIdentity(agent),
+		historyAgent:        agents.SessionHistoryIdentity(agent),
 		extensionBuilder:    agent != nil && agent.Name == "extension-builder" && agent.Source == agents.SourceBuiltin,
 		platform:            templatePlatform(req.Platform),
 	}
-	if agent != nil {
-		runtime.platformMessages = agent.PlatformMessages
-	}
+	runtime.platformMessages = runnerChildPlatformMessages(agent, req.ChildKind)
 	if askUser, ok := sink.(runpkg.AskUserPrompter); ok {
 		gate, gated := sink.(runpkg.AskUserPrompterGate)
 		if !gated || gate.AskUserAvailable() {
@@ -548,7 +557,8 @@ func (r *cmdRunner) prepare(ctx context.Context, req runpkg.Request, sink runpkg
 		ApprovalTranscriptPrefix: append([]core.Message(nil), req.ApprovalTranscriptPrefix...),
 	}
 
-	llmReq.Resume = req.Continuation
+	llmReq.Persistent, llmReq.Resume = req.Persistent, req.Continuation
+	applyRecoveryRequestPolicy(&llmReq, req)
 	inputMessages := requestInputMessages(req)
 	if role := strings.TrimSpace(req.ApprovalRole); role != "" {
 		for i := range inputMessages {
@@ -628,10 +638,7 @@ func (r *cmdRunner) resolveSettings(cfg *config.Config, agent *agents.Agent, req
 	if !configuredTools {
 		mcpFlag = ""
 	}
-	inputs := r.defaults.Inputs
-	if req.Engine != nil {
-		inputs = &SessionInputSelection{BasePrompt: req.SystemMessage, Prompt: req.SystemMessage, Tools: req.Tools}
-	}
+	inputs := runnerInputSelection(req, r.defaults.Inputs)
 	promptProvider, promptModel := activeLLMFlags(cfg)
 	settings, err := ResolveSettingsInDir(cfg, agent, CLIFlags{
 		Inputs:           inputs,

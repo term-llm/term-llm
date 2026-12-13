@@ -87,11 +87,14 @@ func (opts MineOptions) runMemoryEmbedPhase(ctx context.Context, cfg *config.Con
 				continue
 			}
 			frag := batch[j]
-			if err := store.UpsertEmbedding(ctx, frag.ID, providerName, modelName, len(emb.Vector), emb.Vector); err != nil {
+			written, err := store.UpsertEmbeddingForContent(ctx, frag.ID, frag.Content, providerName, modelName, len(emb.Vector), emb.Vector)
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "warning: failed to persist embedding for fragment %s: %v\n", frag.ID, err)
 				continue
 			}
-			embeddedCount++
+			if written {
+				embeddedCount++
+			}
 		}
 	}
 

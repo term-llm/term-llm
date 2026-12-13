@@ -161,6 +161,13 @@ func TestChildAskUserCanonicalGateEarlyAnswer(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("early answer = %d %s", rr.Code, rr.Body.String())
 	}
+	// A late alias must never be exposed as actionable, even transiently:
+	// another client can respond as soon as it receives the prompt event.
+	h.parentRun.coarseEvent = func(event string, _ map[string]any) {
+		if event == "response.ask_user.prompt" {
+			t.Error("published a parent prompt after the child already answered")
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	answers, err := h.handle.AskUser(core.ContextWithCallID(ctx, "call-ask"), questions)

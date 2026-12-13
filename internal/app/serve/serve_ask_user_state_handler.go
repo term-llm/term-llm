@@ -1,18 +1,16 @@
 package serve
 
 import (
-	"context"
-	"github.com/term-llm/term-llm/internal/app/serve/authorship"
 	"net/http"
 	"strings"
 
 	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
 	mcpstart "github.com/term-llm/term-llm/internal/app/runtime/mcpstart"
+	"github.com/term-llm/term-llm/internal/app/serve/authorship"
 	"github.com/term-llm/term-llm/internal/linkeddevices"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	planpkg "github.com/term-llm/term-llm/internal/plan"
-	"github.com/term-llm/term-llm/internal/restart"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools"
 )
@@ -112,9 +110,19 @@ func (s *serveServer) handleSessionState(w http.ResponseWriter, r *http.Request,
 	state.pendingItems = make([]map[string]any, 0)
 	state.pendingIDs = make(map[string]struct{})
 	s.loadSessionStatePendingSteering(&state, r, sessionID)
+	if t := s.responseRuns.steeringTransition(sessionID); t != nil && t.op == nil {
+		state.response["stopping"] = true
+	}
+	state.response["can_stop_background"] = tools.HasRunningAgents(sessionID)
 
 	s.addSessionStateRuntime(&state, sessionID)
 	s.addSessionStateResolvedInteractions(state.response, sessionID)
+	if s.responseRuns != nil {
+		if run, ok := s.responseRuns.get(s.responseRuns.activeRunID(sessionID)); ok && !run.rushStateful {
+			state.availability.CanRush = false
+			state.availability.UnavailableReason = "run_not_consuming"
+		}
+	}
 	s.finalizeSessionStateSteering(&state)
 	s.loadSessionStatePersistedMetadata(&state, r, sessionID)
 	s.addSessionStateMetadata(&state)
@@ -160,12 +168,6 @@ func (s *serveServer) addSessionStatePlan(resp map[string]any, r *http.Request, 
 func (s *serveServer) addSessionStateRush(resp map[string]any, r *http.Request, sessionID string) {
 	if rushStore, ok := session.AsRushStore(s.store); ok {
 		if op, err := rushStore.LatestRush(r.Context(), sessionID); err == nil {
-			if transition := s.ensureResponseRuns().steeringTransition(sessionID); transition != nil {
-				if failed := transition.failure.Load(); failed != nil {
-					_ = restart.Default.Go(r.Context(), func(context.Context) { s.finishSteeringRush(rushStore, transition, failed.status, failed.reason) })
-				}
-			}
-
 			// A missing process-local owner after restart is ambiguous external
 			// execution, not permission to start a replacement automatically.
 			if op.Status.Active() && s.ensureResponseRuns().steeringTransition(sessionID) == nil {
@@ -178,27 +180,31 @@ func (s *serveServer) addSessionStateRush(resp map[string]any, r *http.Request, 
 				}
 			}
 			resp["active_rush"] = op
+			if t := s.responseRuns.steeringTransition(sessionID); t != nil && t.op != nil && !op.Status.Active() && op.Status != session.RushStarted {
+				resp["stopping"] = true
+			}
 		}
 	}
 }
 
 func (s *serveServer) loadSessionStatePendingSteering(state *webSessionStateData, r *http.Request, sessionID string) {
-	if pendingStore, ok := session.AsPendingSteeringStore(s.store); ok {
-		if entries, err := pendingStore.ListPendingSteering(r.Context(), sessionID); err == nil {
+	if store, ok := session.AsUnsentSteeringStore(s.store); ok {
+		if entries, err := store.ListUnsentSteering(r.Context(), sessionID); err == nil {
+			unsent := make([]map[string]any, 0, len(entries))
+			for _, entry := range entries {
+				unsent = append(unsent, steeringStateItem(entry, "unsent"))
+			}
+			state.response["unsent_steering"] = unsent
+		}
+	}
+	if store, ok := session.AsPendingSteeringStore(s.store); ok {
+		if entries, err := store.ListPendingSteering(r.Context(), sessionID); err == nil {
 			state.pendingAuthoritative = true
 			for _, entry := range entries {
 				if entry.OwnerKind != "" {
 					continue
 				}
-				item := map[string]any{
-					"id":     entry.ID,
-					"text":   entry.DisplayText,
-					"origin": entry.Origin,
-					"status": string(core.SteeringQueued),
-				}
-				if entry.AttachmentSummary != "" {
-					item["attachment_summary"] = entry.AttachmentSummary
-				}
+				item := steeringStateItem(entry, string(core.SteeringQueued))
 				authorship.AddSteeringAuthor(s.store, item, &entry.Message)
 				state.pendingItems = append(state.pendingItems, item)
 				state.pendingIDs[entry.ID] = struct{}{}
@@ -207,9 +213,20 @@ func (s *serveServer) loadSessionStatePendingSteering(state *webSessionStateData
 	}
 }
 
+func steeringStateItem(entry session.PendingSteering, status string) map[string]any {
+	item := map[string]any{"id": entry.ID, "text": entry.DisplayText, "origin": entry.Origin, "status": status}
+	if entry.AttachmentSummary != "" {
+		item["attachment_summary"] = entry.AttachmentSummary
+	}
+	return item
+}
+
 func (s *serveServer) addSessionStateRuntime(state *webSessionStateData, sessionID string) {
 	if s.sessionMgr != nil {
 		if rt, ok := s.sessionMgr.Get(sessionID); ok && rt != nil {
+			if rt.hasActiveSideQuestion() || (rt.engine != nil && rt.engine.HasLiveCodeModeCells(sessionID)) {
+				state.response["can_stop_background"] = true
+			}
 			activeRun := rt.hasActiveRun()
 			state.response["active_run"] = activeRun
 			if s.approvalDefault != tools.ModeYolo {

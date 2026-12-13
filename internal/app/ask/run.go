@@ -23,6 +23,7 @@ import (
 	runpkg "github.com/term-llm/term-llm/internal/run"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools"
+	"github.com/term-llm/term-llm/internal/tools/sessionrecall"
 	"github.com/term-llm/term-llm/internal/ui"
 )
 
@@ -44,6 +45,9 @@ func Run(ctx context.Context, args []string, opts Options, deps Dependencies) er
 		Timeout:      opts.Timeout,
 		StopWhen:     progressive.StopWhen(strings.TrimSpace(opts.StopWhen)),
 		ContinueWith: opts.ContinueWith,
+	}
+	if opts.Persistent && opts.Progressive {
+		return fmt.Errorf("--persistent requires one root turn, not --progressive")
 	}
 	if err := progressive.ValidateAskOptions(&progressiveOpts); err != nil {
 		return err
@@ -103,6 +107,12 @@ func Run(ctx context.Context, args []string, opts Options, deps Dependencies) er
 	askSelected, askPolicy, err := appruntime.SelectRunModel(ctx, cfg, appruntime.ModelSelectionInput{Agent: agent, CmdProvider: cfg.Ask.Provider, CmdModel: cfg.Ask.Model, ProviderFlag: opts.Provider, Fast: opts.Fast})
 	if err != nil {
 		return err
+	}
+
+	if opts.Persistent {
+		if err := askPolicy.CheckPersistent(cfg, agents.PolicyIdentity(agent), askSelected.Provider, askSelected.Model); err != nil {
+			return err
+		}
 	}
 
 	bootstrap.InitThemeFromConfig(cfg)
@@ -209,6 +219,11 @@ func Run(ctx context.Context, args []string, opts Options, deps Dependencies) er
 		if agent != nil {
 			agentName = agent.Name
 		}
+		if opts.Persistent {
+			if err := askPolicy.CheckPersistent(cfg, agentName, askSelected.Provider, askSelected.Model); err != nil {
+				return err
+			}
+		}
 		if err := askPolicy.CheckWithConfig(cfg, agentName, askSelected.Provider, askSelected.Model); err != nil {
 			return err
 		}
@@ -296,6 +311,7 @@ func Run(ctx context.Context, args []string, opts Options, deps Dependencies) er
 		return err
 	}
 	sess, sessionID, settings = preparedConversation.session, preparedConversation.sessionID, preparedConversation.settings
+	ctx = sessionrecall.Bind(ctx, store, sessionID, agents.SessionHistoryIdentity(agent))
 	messages, instructions := preparedConversation.messages, preparedConversation.instructions
 	historyHasSystem, conversationStartedAt := preparedConversation.historyHasSystem, preparedConversation.startedAt
 	// Restore exact-file grants from structured parts only. On resume, scan the
@@ -487,6 +503,12 @@ func Run(ctx context.Context, args []string, opts Options, deps Dependencies) er
 		OnCompaction:              compactionCallback,
 		OnSyntheticUserMessage:    persistSyntheticUserMessage,
 		ContextEstimate:           savedEstimate,
+	}
+	if opts.Persistent {
+		baseRunReq.Persistent = core.NewPersistentTurnForContext(ctx)
+		if opts.Text && !opts.Porcelain && !opts.JSON {
+			fmt.Fprintf(deps.Stderr, "Persistent · stops by %s · turn limit: %d\n", baseRunReq.Persistent.Deadline().Format(time.RFC3339), baseRunReq.MaxTurns)
+		}
 	}
 	applyRunResult := func(result runpkg.Result) {
 		if result.ProviderInstance != nil {

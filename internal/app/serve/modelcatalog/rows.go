@@ -38,6 +38,12 @@ func Rows(cfg *config.Config, provider string, models []core.ModelInfo) []map[st
 			item["input_price"] = m.InputPrice
 			item["output_price"] = m.OutputPrice
 		}
+		if len(m.InputModalities) > 0 {
+			item["input_modalities"] = m.InputModalities
+		}
+		if m.PersistentBudgetSeconds > 0 {
+			item["persistent_budget_seconds"] = m.PersistentBudgetSeconds
+		}
 		if len(m.ReasoningEfforts) > 0 {
 			item["reasoning_efforts"] = m.ReasoningEfforts
 		}

@@ -19,7 +19,7 @@ const (
 	ReverseFrameResponseEnd   = "response_end"
 )
 
-// ReverseRequest is a request sent from the Hub to a reverse-connected node.
+// ReverseRequest is a request or control frame sent from the Hub to a reverse-connected node.
 type ReverseRequest struct {
 	Type   string      `json:"type,omitempty"`
 	ID     string      `json:"id"`
@@ -27,6 +27,9 @@ type ReverseRequest struct {
 	Path   string      `json:"path,omitempty"`
 	Header http.Header `json:"header,omitempty"`
 	Body   []byte      `json:"body,omitempty"`
+
+	// Consumed is the cumulative frame count on a negotiated response_ack.
+	Consumed uint64 `json:"consumed,omitempty"`
 }
 
 // ReverseResponse is a response frame sent by the reverse-connected node.

@@ -523,6 +523,9 @@ func (r *responseRun) recoveryToolPayloadLocked(tool responseRunRecoveryTool) ma
 	if len(tool.GuardianReviews) > 0 {
 		toolEntry["guardianReviews"] = r.recoveryGuardianReviewsPayloadLocked(tool.GuardianReviews)
 	}
+	if len(tool.ContentParts) > 0 {
+		toolEntry["contentParts"] = cloneRecoveryMaps(tool.ContentParts)
+	}
 	if len(tool.Images) > 0 {
 		images := make([]string, len(tool.Images))
 		copy(images, tool.Images)

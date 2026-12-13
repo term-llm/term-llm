@@ -6,11 +6,13 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/term-llm/term-llm/internal/agents"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
@@ -19,7 +21,9 @@ import (
 	runpkg "github.com/term-llm/term-llm/internal/run"
 	"github.com/term-llm/term-llm/internal/runboundary"
 	"github.com/term-llm/term-llm/internal/session"
+	"github.com/term-llm/term-llm/internal/testutil"
 	"github.com/term-llm/term-llm/internal/tooldiscovery"
+	"github.com/term-llm/term-llm/internal/tools/sessionrecall"
 	"github.com/term-llm/term-llm/internal/ui"
 )
 
@@ -282,6 +286,19 @@ func TestTerminalEventsApplyAllCompactionsForCurrentGeneration(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPendingAssistantCompaction(t *testing.T) {
+	testutil.CheckStreamingCompaction(t, func(store session.Store, sess *session.Session) testutil.StreamingCompactionCallbacks {
+		m := newTestChatModel(false)
+		m.store, m.sess = store, sess
+		snapshot, finish, _ := m.streamPersistenceCallbacks(time.Now())
+		return testutil.StreamingCompactionCallbacks{
+			Snapshot: snapshot,
+			Compact:  m.streamCompactionCallback(sess, m.streamGeneration),
+			Finish:   finish,
+		}
+	})
 }
 
 func TestDeferredBoundaryDoesNotClobberPostCompactionStreamingContext(t *testing.T) {
@@ -1410,5 +1427,44 @@ func TestRunnerStreamPropagatesDiscoveryOptIn(t *testing.T) {
 				t.Fatal("stream command did not finish")
 			}
 		})
+	}
+}
+
+func TestSysadminRecallTerminalFirstTurn(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	agentsRegistry, err := agents.NewRegistry(agents.RegistryConfig{UseBuiltin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := agentsRegistry.Get("sysadmin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{false, true} {
+		m := newTestChatModel(false)
+		agent := *a
+		agent.SessionHistory = enabled
+		m.SetCurrentAgent(&agent)
+		m.sess = &session.Session{ID: session.NewID(), Agent: "sysadmin", Origin: session.OriginTUI, Mode: session.ModeChat, CompactionSeq: -1}
+		m.store = testutil.NewSessionInputStore(t, filepath.Join(t.TempDir(), "sessions.db"))
+		if err := m.store.Create(t.Context(), m.sess); err != nil {
+			t.Fatal(err)
+		}
+		p := mockprovider.NewMockProvider("mock").WithCapabilities(core.Capabilities{ToolCalls: true}).AddTextResponse("done")
+		reg := engine.NewToolRegistry()
+		if err := reg.Register(sessionrecall.New(core.SessionSearchToolName)); err != nil {
+			t.Fatal(err)
+		}
+		m.provider, m.engine = p, engine.NewEngine(p, reg)
+		_ = m.startStream("hello")()
+		select {
+		case <-m.streamDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("stream did not finish")
+		}
+		calls := p.RecordedRequests()
+		if len(calls) != 1 || slices.ContainsFunc(calls[0].Tools, func(spec core.ToolSpec) bool { return spec.Name == core.SessionSearchToolName }) != enabled {
+			t.Fatalf("session_history=%v did not control first-turn search", enabled)
+		}
 	}
 }

@@ -157,13 +157,24 @@ func (p *OpenAIProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 
 	models := make([]ModelInfo, 0, len(modelsResp.Data))
 	for _, m := range modelsResp.Data {
-		models = append(models, ModelInfo{
-			ID:         m.ID,
-			Created:    m.Created,
-			InputLimit: InputLimitForModel(m.ID),
-		})
+		info := ModelInfo{ID: m.ID, Created: m.Created, InputLimit: InputLimitForModel(m.ID)}
+		if m.ID == Astra63 && p.endpoint.BaseURL == openaiapi.DefaultBaseURL {
+			info = OpenAIAstra63()
+			info.Created = m.Created
+		}
+		models = append(models, info)
 	}
 	return models, nil
+}
+
+// A delegated API root is not evidence of OpenAI support by itself. Check
+// the actual Responses operation: a more specific binding can shadow its root.
+func (p *OpenAIProvider) supportsAstraMedia() bool {
+	if p.endpoint.BaseURL == openaiapi.DefaultBaseURL {
+		return true
+	}
+	b, ok := proxyclient.Lookup(p.endpoint.URL("responses"))
+	return ok && b.InferenceProfile == "openai" && proxyclient.SameRoot(p.endpoint.BaseURL, b.Root) && b.SamePrincipal(proxyclient.Binding{Token: p.apiKey})
 }
 
 func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (Stream, error) {
@@ -183,19 +194,7 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (Stream, error
 		}
 	}
 
-	// Effort precedence: req.ReasoningEffort wins over model suffix, which wins over provider-level effort.
-	reqModel, reqEffort := parseOpenAIModelEffort(p.providerName, req.Model)
-	model := chooseModel(reqModel, p.model)
-	effort := p.effort
-	if reqEffort != "" {
-		effort = reqEffort
-	}
-	if v := strings.TrimSpace(req.ReasoningEffort); v != "" {
-		effort = v
-	}
-
-	responsesOptions := mergeResponsesOptions(p.responsesOptions, req.Responses, req.Ephemeral)
-	responsesOptions, err := validateResponsesOptions("openai", model, &responsesOptions, req.Tools)
+	model, effort, responsesOptions, err := p.openAIRequestSelection(req)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +206,9 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (Stream, error
 		tools = append([]any{webSearchTool}, tools...)
 	}
 
+	astraMedia := model == Astra63 && p.supportsAstraMedia()
 	responsesReq := ResponsesRequest{
+		AudioInput:                     astraMedia,
 		Model:                          model,
 		Messages:                       req.Messages,
 		IncludeDeveloperInContinuation: req.IncludeDeveloperInContinuation,
@@ -233,7 +234,6 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (Stream, error
 	if req.ToolChoice.Mode != "" {
 		responsesReq.ToolChoice = BuildResponsesToolChoice(req.ToolChoice)
 	}
-	guardReplayedWebSearch(&responsesReq, scanResponsesHistory(req.Messages))
 	if len(tools) > 0 {
 		responsesReq.ParallelToolCalls = boolPtr(req.ParallelToolCalls)
 	}
@@ -248,43 +248,22 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (Stream, error
 	if req.MaxOutputTokens > 0 {
 		responsesReq.MaxOutputTokens = req.MaxOutputTokens
 	}
-	responsesReq.Reasoning = &ResponsesReasoning{}
-	if !responsesOptions.MultiAgent.Enabled {
-		responsesReq.Reasoning.Summary = "auto"
+	effort = configureOpenAIReasoning(&responsesReq, req, effort, responsesOptions)
+	if astraMedia && !p.disableEncryptedReasoning && !responsesOptions.MultiAgent.Enabled && req.ToolMap["inspect_media"] == "" {
+		responsesReq.EnableClientVideo(req.Tools)
 	}
-	if effort != "" {
-		responsesReq.Reasoning.Effort = effort
-	}
-	responsesReq.Reasoning.Mode = responsesOptions.ReasoningMode
-	responsesReq.Reasoning.Context = responsesOptions.ReasoningContext
-	if responsesOptions.MultiAgent.Enabled {
-		responsesReq.MultiAgent = &ResponsesMultiAgent{
-			Enabled:                true,
-			MaxConcurrentSubagents: responsesOptions.MultiAgent.MaxConcurrentSubagents,
-		}
-		// Multi-agent WebSocket streams require response.inject support. Until
-		// that bidirectional protocol is implemented, use the fully supported
-		// HTTP/SSE transport for these requests even when WebSocket is configured.
-		responsesReq.ForceHTTP = true
-		responsesReq.ExtraHeaders = map[string]string{"OpenAI-Beta": "responses_multi_agent=v1"}
-	}
-	if responsesOptions.PromptCache.Mode != "" || responsesOptions.PromptCache.TTL != "" {
-		responsesReq.PromptCacheOptions = &ResponsesPromptCacheOptions{Mode: responsesOptions.PromptCache.Mode, TTL: responsesOptions.PromptCache.TTL}
-	}
-	if responsesReq.Reasoning.Effort == "" && responsesReq.Reasoning.Summary == "" && responsesReq.Reasoning.Mode == "" && responsesReq.Reasoning.Context == "" {
-		responsesReq.Reasoning = nil
-	}
+	guardReplayedWebSearch(&responsesReq, scanResponsesHistory(req.Messages))
 
 	if req.Debug {
-		responsesReq.Input = BuildResponsesInputWithFilePolicy(req.Messages, responsesReq.FileUploadPolicy)
+		input := BuildResponsesInputWithFilePolicy(req.Messages, responsesReq.FileUploadPolicy)
 		systemPreview := collectRoleText(req.Messages, RoleSystem)
 		userPreview := collectRoleText(req.Messages, RoleUser)
 		runtimeoutput.Printf("%s\n", "=== DEBUG: OpenAI Stream Request ===")
 		runtimeoutput.Printf("Provider: %s\n", p.Name())
 		runtimeoutput.Printf("Developer: %s\n", truncate(systemPreview, 200))
 		runtimeoutput.Printf("User: %s\n", truncate(userPreview, 200))
-		runtimeoutput.Printf("Input Items: %d\n", len(responsesReq.Input))
-		runtimeoutput.Printf("Tools: %d\n", len(tools))
+		runtimeoutput.Printf("Input Items: %d\n", len(input))
+		runtimeoutput.Printf("Tools: %d\n", len(responsesReq.Tools))
 		runtimeoutput.Printf("%s\n", "===================================")
 	}
 

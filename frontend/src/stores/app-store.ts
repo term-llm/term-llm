@@ -1,7 +1,6 @@
 import { authorFrom } from '../domain/authors';
 import type { AgentChoice } from '../domain/agent-choice';
 import { ThinkingStore } from './thinking-store';
-import type { RushOperation } from '../domain/steering';
 import {
   computed,
   effect,
@@ -49,6 +48,7 @@ import { deletePersistentUICaches, type PersistentCache } from '../platform/pers
 import { clearHubAgents } from '../platform/hub-agent-cache';
 import { restoredSession, type StartupSnapshot } from './workspace-cache';
 import type { SessionLoadOutcome } from './selection-store';
+import type { ExtensionProjects } from './extension-projects';
 import { RuntimeStore } from './runtime-store';
 import { InteractionStore } from './interaction-store';
 import { SideQuestionStore } from './side-question-store';
@@ -86,6 +86,7 @@ import type {
   RuntimeOption,
   SendOptions,
   ShareTarget,
+  SideAction,
   SideQuestionState,
   Toast,
 } from './store-types';
@@ -131,6 +132,7 @@ const STARTUP_CACHE_READ_TIMEOUT_MS = 500;
 const EVENT_FEED_HEAD_START_MS = 150;
 
 export class AppStore {
+  readonly extensionProjects = signal<ExtensionProjects | null>(null);
   readonly thinking: ThinkingStore;
   readonly services: AppStoreServices;
   readonly runtime: RuntimeStore;
@@ -237,7 +239,7 @@ export class AppStore {
   readonly interactions: Signal<Record<string, InteractionRecord>>;
   readonly interactionOrder: Signal<string[]>;
   readonly sideQuestion: Signal<SideQuestionState>;
-  readonly activeRush: Signal<RushOperation | null>;
+  readonly activeRush: RunEngine['activeRush'];
   readonly steeringCapabilities: RunEngine['steeringCapabilities'];
   readonly steering: Signal<PendingSteering[]>;
   readonly diff: Signal<DiffState>;
@@ -463,6 +465,14 @@ export class AppStore {
       activeSessionId: this.activeSessionId,
       draftActive: this.draftActive,
       modal: this.modal,
+      currentResponseId: () =>
+        this.canSteer.peek()
+          ? this.activeProjection.peek()?.run.responseId ||
+            this.activeSession.peek()?.activeResponseId ||
+            undefined
+          : undefined,
+      refreshSteering: () => this.refreshPendingSteering(),
+      refreshSessions: () => this.refreshSidebar(),
     });
     this.sideQuestion = this.sideQuestions.state;
     this.mcpStore = new MCPStore(this.services, {
@@ -545,6 +555,10 @@ export class AppStore {
           this.applyResponseEvent(sessionId, event, owner),
         draftMCPEnabled: (draftId) => this.mcpStore.enabledFor(draftId),
         pendingMCPSelection: (id) => this.mcpStore.pendingSelection(id),
+        contextPolicy: (id) =>
+          this.linkedDevicesMode.peek()
+            ? undefined
+            : this.extensionProjects.peek()?.contextPolicies.forSession(id),
         rekeyMCP: (oldId, newId) => {
           this.mcpStore.rekey(oldId, newId);
           this.webMCP.rekey(oldId, newId);
@@ -716,9 +730,13 @@ export class AppStore {
       acknowledgeAttention: () => this.attentionAck.evaluate(),
       descendantActivityActive: () => this.childSessionStore.activityActive.peek(),
     });
+    const agentsChanged = () => {
+      void this.runtime.refreshAgents().catch(() => undefined);
+    };
     this.serverEventCoordinator = new ServerEventCoordinator(this.services, {
       startupDone: this.startupDone,
       activeSessionId: this.activeSessionId,
+      agentsChanged,
       reconcileCatalog: () => this.refreshSidebar(false),
       reconcileStatus: () => this.refreshStatus(true),
       reconcileActiveSession: (revision) => this.reconcileServerEventActive(revision),
@@ -730,7 +748,10 @@ export class AppStore {
       reconcileChildren: async (parentSessionId) => {
         this.childSessionStore.childrenChanged(parentSessionId);
       },
-      authoritativeRecovery: (reason) => this.authoritativeRecovery(reason),
+      authoritativeRecovery: (reason) => {
+        agentsChanged();
+        return this.authoritativeRecovery(reason);
+      },
       eventFeedHealthChanged: () => this.startStatusPoll(),
     });
     this.workspaceNotice = computed(() => {
@@ -1237,6 +1258,7 @@ export class AppStore {
       this.networkState.value = 'offline';
       return;
     }
+    if (options.authoritative) this.serverEventCoordinator.extensionDBChanged?.();
     if (reason === 'focus') {
       await this.refreshStatus(options.authoritative).catch(() => undefined);
       await this.refreshSidebar(false).catch(() => undefined);
@@ -1510,11 +1532,15 @@ export class AppStore {
 
   private async reconcilePeerSessionChange(): Promise<void> {
     await this.reconcile('peer', { authoritative: true }).catch(() => undefined);
+    await this.refreshPendingSteering();
+  }
+
+  private async refreshPendingSteering(): Promise<void> {
     const sessionId = this.activeSessionId.peek();
     if (!sessionId) return;
     const steeringRevision = this.steeringRevision;
     const state = await this.endpoints.sessionState(sessionId).catch(() => null);
-    if (state && this.activeSessionId.peek() === sessionId)
+    if (state && !this.disposed && this.activeSessionId.peek() === sessionId)
       this.reconcilePendingSteering(sessionId, state, steeringRevision);
   }
 
@@ -1988,9 +2014,6 @@ export class AppStore {
   setAgentChoice(choice: AgentChoice): void {
     this.runtime.setAgentChoice(choice);
   }
-  currentAgentChoiceValue(): string {
-    return this.runtime.currentAgentChoiceValue();
-  }
   async saveSettings(token: string): Promise<void> {
     if (token.trim() !== this.token.peek()) await this.connect(token);
     else await this.bootstrap(true);
@@ -2046,8 +2069,17 @@ export class AppStore {
     await this.sideQuestions.recover(sessionId);
   }
 
-  async askSideQuestion(question: string): Promise<void> {
-    await this.sideQuestions.ask(question);
+  async askSideQuestion(
+    question: string,
+    action?: SideAction,
+    expectedResponseId?: string,
+  ): Promise<void> {
+    await this.sideQuestions.ask(question, action, expectedResponseId);
+  }
+
+  async openSideSession(id: string): Promise<void> {
+    if (!id.trim()) return;
+    await this.resolveAndSelectSession(id, false, { newChatOnMiss: false });
   }
 
   cancelSideQuestion(): void {

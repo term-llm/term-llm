@@ -1,0 +1,199 @@
+.commit-recovery {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.commit-recovery h3 {
+  margin: 4px 0 8px;
+  font-size: 1.1rem;
+}
+
+.commit-recovery h3:focus {
+  outline: none;
+}
+
+.commit-recovery p {
+  margin: 0 0 10px;
+}
+
+.commit-recovery-context,
+.commit-recovery-evidence {
+  color: var(--text-muted);
+}
+
+.commit-recovery-summary,
+.commit-recovery-question,
+.commit-recovery-tools p {
+  white-space: pre-wrap;
+}
+
+.commit-recovery-question {
+  border-inline-start: 2px solid var(--accent);
+  padding: 6px 10px;
+}
+
+.commit-recovery-losses ul {
+  margin: 5px 0 0;
+  padding-inline-start: 20px;
+}
+
+.commit-recovery-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+  justify-content: space-between;
+  border-block: 1px solid var(--border);
+  padding: 10px 0;
+  margin-top: 12px;
+}
+
+.commit-recovery-tools > div {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.commit-recovery-tools p {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+}
+
+.commit-recovery-steering,
+.commit-recovery-diff {
+  margin-top: 12px;
+}
+
+.commit-recovery-graph {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 4px 10px;
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+.commit-recovery-rail {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 64px;
+  stroke: var(--text-muted);
+  stroke-width: 1.5;
+  fill: none;
+}
+
+.commit-recovery-remote {
+  stroke: var(--accent-blue);
+  fill: var(--accent-blue);
+}
+
+.commit-recovery-local {
+  stroke: var(--accent-amber);
+  fill: var(--accent-amber);
+}
+
+.commit-recovery-graph ul {
+  flex: 1;
+  min-width: 0;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.commit-recovery-graph li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-height: 32px;
+  padding: 3px 0;
+}
+
+.commit-recovery-graph span {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.commit-recovery-spark {
+  color: var(--accent-blue);
+}
+
+.commit-recovery-passed .glyph-icon {
+  color: var(--accent-green);
+}
+
+.commit-recovery-steering-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.commit-recovery-steering-row .settings-input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.commit-recovery textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin: 0 0 8px;
+  resize: vertical;
+}
+
+.commit-recovery-hunk {
+  min-width: 0;
+  border: 1px solid var(--border);
+  padding: 10px;
+  border-radius: var(--radius-md);
+  margin-bottom: 8px;
+}
+
+.commit-recovery-hunk h4 {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+}
+
+.commit-recovery-snippets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+}
+
+.commit-recovery-snippet {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.commit-recovery-snippet pre {
+  overflow: auto;
+  max-height: 175px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+  margin: 4px 0 8px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.commit-recovery-hunk summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.commit-recovery-edit {
+  margin-top: 10px;
+}
+
+.commit-recovery-edit textarea {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}

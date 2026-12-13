@@ -1,5 +1,10 @@
 import { expect, test as base, type Page } from '@playwright/test';
 
+const onePixelPNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4//8/AwAI/AL+KDvV3wAAAABJRU5ErkJggg==',
+  'base64',
+);
+
 interface ResponseGate {
   prompt: string;
   waitStarted(): Promise<void>;
@@ -145,10 +150,7 @@ test('sending an image with an edited caption leaves no phantom draft', async ({
   await page.locator('#fileInput').setInputFiles({
     name: 'draft-regression.png',
     mimeType: 'image/png',
-    buffer: Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4//8/AwAI/AL+KDvV3wAAAABJRU5ErkJggg==',
-      'base64',
-    ),
+    buffer: onePixelPNG,
   });
   // Upload completion saves "describe"; finishing the caption does not save it again.
   await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled({ timeout: 15_000 });
@@ -186,10 +188,7 @@ test('keeps the local screenshot mounted until the saved image is fully loaded',
     await page.locator('#fileInput').setInputFiles({
       name: 'screenshot-preview.png',
       mimeType: 'image/png',
-      buffer: Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4//8/AwAI/AL+KDvV3wAAAABJRU5ErkJggg==',
-        'base64',
-      ),
+      buffer: onePixelPNG,
     });
     await page.getByRole('textbox', { name: 'Message' }).fill(responseGate.prompt);
     await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled({
@@ -678,3 +677,53 @@ test('real status endpoint honors browser conditional requests', async ({ page }
   expect(result.etag).not.toBe('');
   expect(result.second).toBe(304);
 });
+
+for (const action of ['Steer now', 'Stop']) {
+  test(`${action} accounts for pending guidance on the first web turn`, async ({
+    page,
+    responseGate,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'exercise ordinary first-party admission once');
+    await page.goto('./?new=1');
+    const input = page.getByRole('textbox', { name: 'Message' });
+    await input.fill(responseGate.prompt);
+    await input.press('Enter');
+    await responseGate.waitStarted();
+    await input.fill('correction for the first turn');
+    if (action === 'Stop') {
+      await page
+        .locator('#fileInput')
+        .setInputFiles({ name: 'correction.png', mimeType: 'image/png', buffer: onePixelPNG });
+      await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeEnabled();
+    }
+    await input.press('Enter');
+    await expect(page.getByRole('button', { name: 'Steer now', exact: true })).toBeVisible();
+    await input.fill('newer unsent draft');
+    const receipt = page.waitForResponse((r) =>
+      r.url().endsWith(action === 'Stop' ? '/cancel' : '/steering/rush'),
+    );
+    await page.getByRole('button', { name: action, exact: true }).click();
+    expect((await receipt).status()).toBe(action === 'Stop' ? 200 : 202);
+    if (action === 'Stop') {
+      const recover = page.getByRole('button', { name: 'Recover', exact: true });
+      await expect(recover).toBeVisible();
+      await page.reload();
+      await recover.click();
+      await page.getByRole('button', { name: 'Send recovered' }).click();
+      await expect(
+        page.getByRole('heading', { name: 'Debug Provider Output' }).last(),
+      ).toBeVisible();
+      await page.reload();
+      await expect(
+        page.getByRole('heading', { name: 'Debug Provider Output' }).last(),
+      ).toBeVisible();
+      await expect(recover).toHaveCount(0);
+      await expect(page.locator('.message.user .message-attachments img')).toHaveCount(1);
+    } else {
+      await expect(
+        page.getByRole('heading', { name: 'Debug Provider Output' }).last(),
+      ).toBeVisible();
+    }
+    await expect(input).toHaveValue('newer unsent draft');
+  });
+}

@@ -32,7 +32,6 @@ import (
 	"github.com/term-llm/term-llm/internal/app/serve/modelcatalog"
 	"github.com/term-llm/term-llm/internal/app/serve/servepath"
 	"github.com/term-llm/term-llm/internal/app/serve/uiasset"
-	"github.com/term-llm/term-llm/internal/app/serve/webagents"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/app/uploads"
 	buildinfo "github.com/term-llm/term-llm/internal/buildinfo"
@@ -165,29 +164,33 @@ func uiAssetContentType(name string) string {
 }
 
 func (s *serveServer) renderIndexHTML() []byte {
-	s.indexHTMLMu.Lock()
-	cached := s.cachedIndexHTML
-	s.indexHTMLMu.Unlock()
-	if cached != nil {
-		return cached
+	for {
+		s.indexHTMLMu.Lock()
+		choices := s.agentChoices.Load()
+		if s.cachedIndexHTML != nil && s.cachedIndexAgentChoices == choices {
+			cached := s.cachedIndexHTML
+			s.indexHTMLMu.Unlock()
+			return cached
+		}
+		s.indexHTMLMu.Unlock()
+		// Resolve outside the HTML lock so a vault failure does not serialize page requests.
+		publicKey, err := appnotify.WebPushPublicKey(s.cfgRef)
+		html, scopeFinal := s.buildIndexHTMLCacheable(publicKey)
+		s.indexHTMLMu.Lock()
+		if s.agentChoices.Load() != choices {
+			// An edit invalidated this build. Do not publish or serve its old globals.
+			s.indexHTMLMu.Unlock()
+			continue
+		}
+		if s.cachedIndexHTML != nil && s.cachedIndexAgentChoices == choices {
+			html = s.cachedIndexHTML
+		} else if err == nil && scopeFinal && (publicKey != "" || s.cfgRef == nil || !s.cfgRef.Serve.WebPush.PublicKeyRef().Configured()) {
+			s.cachedIndexHTML, s.cachedIndexAgentChoices = html, choices
+		}
+		// Transient credential/scope errors still serve a shell and retry next time.
+		s.indexHTMLMu.Unlock()
+		return html
 	}
-	// Resolve outside the HTML lock. The credential cache shares concurrent
-	// lookups, so a vault failure does not serialize a queue of page requests.
-	publicKey, err := appnotify.WebPushPublicKey(s.cfgRef)
-	html, scopeFinal := s.buildIndexHTMLCacheable(publicKey)
-	s.indexHTMLMu.Lock()
-	defer s.indexHTMLMu.Unlock()
-	if s.cachedIndexHTML != nil {
-		return s.cachedIndexHTML
-	}
-	// A transient cache-scope lookup failure must not disable fast reopen for
-	// the process lifetime: retry it on the next page request.
-	if err == nil && scopeFinal && (publicKey != "" || s.cfgRef == nil || !s.cfgRef.Serve.WebPush.PublicKeyRef().Configured()) {
-		s.cachedIndexHTML = html
-	}
-	// A locked vault must not permanently remove push support from the shell.
-	// Serve the rest of the UI and retry the key on the next page request.
-	return html
 }
 
 func (s *serveServer) buildIndexHTML(vapidKey string) []byte {
@@ -220,7 +223,7 @@ func (s *serveServer) buildIndexHTMLCacheable(vapidKey string) ([]byte, bool) {
 	}
 	sidebarEscaped, _ := json.Marshal(sidebarSessions)
 	headSnippet += `<script>window.TERM_LLM_SIDEBAR_SESSIONS=` + string(sidebarEscaped) + `;</script>`
-	headSnippet = webagents.AppendGlobals(headSnippet, s.cfg.agentName, s.cfg.agentNames, s.cfg.projectDefaultAgent, s.cfg.agentPickerCommon, s.cfg.agentApprovalActions)
+	headSnippet = s.appendAgentGlobals(headSnippet)
 	titleEscaped, _ := json.Marshal(s.cfg.uiTitle)
 	headSnippet += `<script>window.TERM_LLM_UI_TITLE=` + string(titleEscaped) + `;</script>`
 	headSnippet += `<script>window.TERM_LLM_LOCATION_SHARING_ENABLED=` + strconv.FormatBool(!s.cfg.locationSharingDisabled) + `;</script>`
@@ -1019,6 +1022,7 @@ type webSessionEntry struct {
 	Number                   int64                    `json:"number,omitempty"`
 	Name                     string                   `json:"name,omitempty"`
 	ShortTitle               string                   `json:"short_title"`
+	TitleGenerated           bool                     `json:"title_generated,omitempty"`
 	LongTitle                string                   `json:"long_title"`
 	Mode                     session.SessionMode      `json:"mode,omitempty"`
 	Origin                   session.SessionOrigin    `json:"origin,omitempty"`
@@ -1466,7 +1470,7 @@ func (s *serveServer) sessionMessageEntryForMessage(msg *session.Message, index 
 	// provider context rather than human-authored transcript rows. Path notes
 	// are explicitly marked and expose only their display text/provenance.
 	pathNote, isPathNote := msg.PathNoteProvenance()
-	if msg.Role == core.RoleSystem || (msg.Role == core.RoleDeveloper && !isPathNote) || msg.IsGoalSteering() {
+	if msg.Role == core.RoleSystem || (msg.Role == core.RoleDeveloper && !isPathNote) || msg.IsHiddenHarnessPrompt() {
 		return sessionMessageEntry{}, false
 	}
 	entryRole := string(msg.Role)
@@ -1650,7 +1654,7 @@ func (s *serveServer) appendSessionMessageToolResult(entry *sessionMessageEntry,
 		spawnResult, spawnToolCalls = s.sessionMessageSpawnResult(index.parentSessionID, result)
 	}
 	agentIDs := s.agentResultSessionIDs(index.parentSessionID, result.Name, result.Content)
-	includeResult := tools.IsCodeModeTool(result.Name) || result.IsError || len(result.Images) > 0 || len(result.Media) > 0 || len(result.GuardianReviews) > 0 || isPlanResult || isAskUserResult || spawnResult != nil || len(agentIDs) > 0
+	includeResult := tools.IsCodeModeTool(result.Name) || result.IsError || core.ToolResultHasDisplayMedia(result) || len(result.GuardianReviews) > 0 || isPlanResult || isAskUserResult || spawnResult != nil || len(agentIDs) > 0
 	if !includeResult {
 		return
 	}
@@ -1775,7 +1779,7 @@ func (s *serveServer) handleSessionByID(w http.ResponseWriter, r *http.Request) 
 		suffix = parts[1]
 	}
 
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.ensureResponseRuns().steeringTransition(sessionID) != nil && !strings.HasPrefix(suffix, "steering/rush") && suffix != "interrupt" {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.ensureResponseRuns().steeringTransition(sessionID) != nil && !strings.HasPrefix(suffix, "steering/rush") && suffix != "interrupt" && suffix != "stop" && !strings.HasPrefix(suffix, "steering/unsent/") {
 		writeOpenAIError(w, 409, "session_busy", "steering transition in progress")
 		return
 	}
@@ -1822,15 +1826,17 @@ func (s *serveServer) handleSessionInterrupt(w http.ResponseWriter, r *http.Requ
 	}
 	if transition := s.ensureResponseRuns().steeringTransition(sessionID); transition != nil {
 		if action, immediate := engine.ClassifyInterruptImmediate(req.Message); immediate && action == engine.InterruptCancel && req.Delivery != "steer" {
-			if store, ok := session.AsRushStore(s.store); ok {
-				op, err := s.cancelSteeringRush(r.Context(), store, sessionID, transition.owner.OperationID)
-				if err != nil {
-					writeOpenAIError(w, 409, "rush_conflict", err.Error())
-					return
-				}
-				writeJSON(w, 200, map[string]any{"action": "cancel", "rush": op})
+			target := stopTarget{ResponseID: req.ExpectedResponseID, Epoch: req.ExpectedRunEpoch}
+			if target.ResponseID == "" && transition.source != nil {
+				target.ResponseID, target.Epoch = transition.source.id, transition.source.runEpoch
+			}
+			_, err := s.stopConversation(r.Context(), sessionID, target)
+			if err != nil {
+				writeStopError(w, err)
 				return
 			}
+			writeJSON(w, 200, map[string]any{"action": "cancel"})
+			return
 		}
 		writeOpenAIError(w, 409, "session_busy", "steering transition in progress")
 		return
@@ -1950,25 +1956,17 @@ func (s *serveServer) handleSessionInterrupt(w http.ResponseWriter, r *http.Requ
 		writeOpenAIError(w, http.StatusConflict, "conflict_error", interruptErr.Error())
 		return
 	}
-	if action == engine.InterruptCancel && !replayed && s.store != nil {
-		goalCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), goalPersistTimeout)
-		defer cancel()
-		if sess, err := s.store.Get(goalCtx, sessionID); err == nil && sess != nil && sess.Goal != nil && sess.Goal.IsActive() {
-			goal := sess.Goal.Clone()
-			goal.Status = session.GoalStatusPaused
-			goal.PausedAt = time.Now()
-			goal.UpdatedAt = goal.PausedAt
-			goal.LastReason = "paused because the active run was stopped"
-			_ = session.UpdateGoal(goalCtx, s.store, sessionID, goal)
-		}
-	}
-
 	actionName := "steer"
-	switch action {
-	case engine.InterruptCancel:
+	if action == engine.InterruptCancel {
 		actionName = "cancel"
-	case engine.InterruptSteer:
-		actionName = "steer"
+		if !replayed && currentResponseID != "" {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), goalPersistTimeout)
+			defer cancel()
+			if _, err := s.stopConversation(ctx, sessionID, stopTarget{ResponseID: currentResponseID, Epoch: req.ExpectedRunEpoch}); err != nil {
+				writeStopError(w, err)
+				return
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"action":              actionName,
@@ -2041,20 +2039,19 @@ func (s *serveServer) handleSessionSteeringCancel(w http.ResponseWriter, r *http
 	boundary := manager.sessionBoundary(sessionID)
 	boundary.Lock()
 	defer boundary.Unlock()
-	if strings.Contains(r.URL.Path, "/steering/") {
-		active := manager.activeRunID(sessionID)
-		if active != "" {
-			expected := r.URL.Query().Get("expected_response_id")
-			epoch, err := strconv.ParseInt(r.URL.Query().Get("expected_run_epoch"), 10, 64)
-			if expected == "" || err != nil || epoch <= 0 {
-				writeOpenAIError(w, 400, "invalid_request_error", "expected response and positive run epoch are required")
-				return
-			}
-			run, ok := manager.get(active)
-			if !ok || active != expected || run.runEpoch != epoch {
-				writeOpenAIError(w, 409, "response_owner_conflict", "active response changed")
-				return
-			}
+	active := manager.activeRunID(sessionID)
+	versioned := strings.Contains(r.URL.Path, "/steering/") && active != ""
+	if versioned {
+		expected := r.URL.Query().Get("expected_response_id")
+		epoch, err := strconv.ParseInt(r.URL.Query().Get("expected_run_epoch"), 10, 64)
+		if expected == "" || err != nil || epoch <= 0 {
+			writeOpenAIError(w, 400, "invalid_request_error", "expected response and positive run epoch are required")
+			return
+		}
+		run, ok := manager.get(active)
+		if !ok || active != expected || run.runEpoch != epoch {
+			writeOpenAIError(w, 409, "response_owner_conflict", "active response changed")
+			return
 		}
 	}
 
@@ -2063,42 +2060,20 @@ func (s *serveServer) handleSessionSteeringCancel(w http.ResponseWriter, r *http
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "steering id is required")
 		return
 	}
+	var rt *serveRuntime
 	if s.sessionMgr != nil {
-		if rt, ok := s.sessionMgr.Get(sessionID); ok && rt != nil && rt.engine != nil {
-			cancelled, err := rt.cancelPendingSteering(r.Context(), sessionID, steeringID)
-			if err != nil {
-				writeOpenAIError(w, http.StatusInternalServerError, "server_error", "failed to cancel pending steering")
-				return
-			}
-			if !cancelled {
-				writeOpenAIError(w, http.StatusConflict, "conflict_error", "steering is not queued or has already been committed")
-				return
-			}
-			s.publishEvent(serveEventInput{Type: serveEventSessionRuntimeChanged, SessionID: sessionID, Reason: "steering_cancelled"})
-			writeJSON(w, http.StatusOK, map[string]any{"cancelled": true, "steering_id": steeringID})
-			return
-		}
+		rt, _ = s.sessionMgr.Get(sessionID)
 	}
-
-	cancelled := false
-	if pendingStore, ok := session.AsPendingSteeringStore(s.store); ok {
-		entries, err := pendingStore.ListPendingSteering(r.Context(), sessionID)
-		if err != nil {
-			writeOpenAIError(w, http.StatusInternalServerError, "server_error", "failed to read pending steering")
-			return
-		}
-		for _, entry := range entries {
-			if entry.ID == steeringID && entry.OwnerKind == "" {
-				cancelled = true
-				break
-			}
-		}
-		if cancelled {
-			if err := pendingStore.DeletePendingSteering(r.Context(), sessionID, steeringID); err != nil {
-				writeOpenAIError(w, http.StatusInternalServerError, "server_error", "failed to cancel pending steering")
-				return
-			}
-		}
+	var cancelled bool
+	var err error
+	if rt != nil && rt.engine != nil {
+		cancelled, err = rt.cancelPendingSteering(r.Context(), sessionID, steeringID, versioned)
+	} else {
+		cancelled, err = removeIdleSteering(r.Context(), s.store, sessionID, steeringID)
+	}
+	if err != nil {
+		writeOpenAIError(w, 500, "server_error", "failed to cancel pending steering")
+		return
 	}
 	if !cancelled {
 		writeOpenAIError(w, http.StatusConflict, "conflict_error", "steering is not queued or has already been committed")
@@ -2622,27 +2597,17 @@ func runtimeHasAgent(rt *serveRuntime, agentName string) bool {
 }
 
 func (s *serveServer) createRequestRuntime(ctx context.Context, request serveRuntimeRequest) (*serveRuntime, error) {
-	if request.SessionID != "" && !request.fresh {
-		key, keyErr := sessionInputKey(s.store, request.SessionID)
-		if keyErr != nil {
-			return nil, keyErr
+	if request.SessionID != "" && !request.fresh && !request.RefreshInputs {
+		selected, dir, err := ProcessSessionInputs().ResolvePrepared(s.store, request.SessionID, InputBinding(request.Agent, request.RuntimeDir))
+		if err != nil {
+			return nil, err
 		}
-		c := ProcessSessionInputs()
-		c.mu.Lock()
-		entry := c.entries[key]
-		if entry != nil && entry.selection != nil {
-			if normalizeRuntimeAgent(request.Agent) != normalizeRuntimeAgent(entry.binding.Agent) || (request.RuntimeDir != "" && request.RuntimeDir != entry.binding.Dir) {
-				c.mu.Unlock()
-				return nil, fmt.Errorf("session input binding differs from the prepared conversation")
-			}
-			if request.Inputs == nil {
-				request.Inputs = entry.selection
-			}
-			if request.RuntimeDir == "" {
-				request.RuntimeDir = entry.binding.Dir
-			}
+		if request.Inputs == nil {
+			request.Inputs = selected
 		}
-		c.mu.Unlock()
+		if request.RuntimeDir == "" {
+			request.RuntimeDir = dir
+		}
 	}
 	agentName := request.Agent
 	var (

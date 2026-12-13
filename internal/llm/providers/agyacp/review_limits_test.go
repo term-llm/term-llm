@@ -19,6 +19,8 @@ import (
 
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/core/stream"
+	"github.com/term-llm/term-llm/internal/llm/providers/mcpcontent"
+	"github.com/term-llm/term-llm/internal/mcphttp"
 )
 
 func TestReviewProviderEnvRefusesOverridesButKeepsAmbientNetwork(t *testing.T) {
@@ -140,6 +142,49 @@ func TestReviewImageOnlyToolPartsPreserveCaption(t *testing.T) {
 		t.Fatalf("%+v %v", result, err)
 	}
 }
+func TestFormatResultKeepsToolPartOrder(t *testing.T) {
+	p := fixtureProvider(t)
+	output := core.ToolOutput{ContentParts: []core.ToolContentPart{
+		{Type: core.ToolContentPartText, Text: "Metadata."},
+		{Type: core.ToolContentPartText, Text: "Frame at 0 ms."},
+		{Type: core.ToolContentPartImageData, ImageData: &core.ToolImageData{MediaType: "image/jpeg", Base64: "YQ=="}},
+		{Type: core.ToolContentPartText, Text: "Frame at 500 ms."},
+		{Type: core.ToolContentPartImageData, ImageData: &core.ToolImageData{MediaType: "image/jpeg", Base64: "not base64"}},
+		{Type: core.ToolContentPartImageData, ImageData: &core.ToolImageData{MediaType: "image/jpeg", Base64: "Yg=="}},
+		{Type: core.ToolContentPartAudioData, AudioData: &core.ToolAudioData{MediaType: "audio/wav", Base64: "ZA=="}},
+	}}
+	result, err := p.formatResult(output, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, part := range result.Parts {
+		if part.Type == mcphttp.ContentPartImage {
+			got = append(got, "image:"+string(part.Data))
+		} else {
+			got = append(got, part.Text)
+		}
+	}
+	want := []string{"Metadata.\nFrame at 0 ms.", "image:a", "Frame at 500 ms.", "image:b", core.AudioUnsupportedNotice}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Parts = %q, want %q", got, want)
+	}
+	if !strings.HasSuffix(result.Content, core.AudioUnsupportedNotice) {
+		t.Fatalf("Content = %q, want audio notice", result.Content)
+	}
+
+	p.outputBudget.Store(200)
+	output.ContentParts[0].Text = strings.Repeat("x", 1000)
+	result, err = p.formatResult(output, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Parts) != 3 || result.Parts[0].Text != result.Content || !strings.Contains(result.Content, "read_spill") ||
+		result.Parts[1].Type != mcphttp.ContentPartImage || result.Parts[2].Type != mcphttp.ContentPartImage {
+		t.Fatalf("spilled Parts = %+v, want budgeted text then images", result.Parts)
+	}
+}
+
 func setupBridge(t *testing.T) (*Provider, *handler) {
 	t.Helper()
 	p := fixtureProvider(t)
@@ -285,8 +330,10 @@ func TestReviewToolErrorsKeepImagesAndTextWithoutLeadingNewline(t *testing.T) {
 		if err != nil || !result.IsError || strings.HasPrefix(result.Content, "\n") || !strings.Contains(result.Content, "tool failed") {
 			t.Fatalf("%+v %v", result, err)
 		}
-		if len(original.ContentParts) > 0 && len(result.Parts) != 2 {
-			t.Fatal("image lost")
+		if len(original.ContentParts) > 0 {
+			if !mcpcontent.HasImage(result.Parts) || !strings.Contains(mcpcontent.Text(result.Parts), "tool failed") {
+				t.Fatalf("image or error text lost: %+v", result.Parts)
+			}
 		}
 		if original.Content != "" && !strings.Contains(result.Content, original.Content) {
 			t.Fatal("caption lost")

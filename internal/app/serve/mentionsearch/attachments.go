@@ -26,7 +26,7 @@ func AugmentMessages(ctx context.Context, root string, messages []core.Message) 
 		attachments := mentions.LoadEagerAttachments(ctx, root, visibleText, allowed)
 		if suffix := mentions.FormatEagerAttachments(attachments); suffix != "" {
 			messages[i].DisplayText = visibleText
-			messages[i].Parts = append(messages[i].Parts, core.Part{Type: core.PartText, Text: suffix})
+			messages[i].Parts = append(messages[i].Parts, core.UserPromptPart("", suffix))
 		}
 	}
 }

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+
 	"github.com/term-llm/term-llm/internal/llm/core"
 )
 
@@ -70,15 +71,28 @@ func (e *Engine) FreezeSteering(owner SteeringTransition) ([]QueuedSteering, err
 // ReleaseSteeringFreeze rolls admission back without moving input or changing
 // identity. On successful handoff, consume removes only this owner's snapshot.
 func (e *Engine) ReleaseSteeringFreeze(owner SteeringTransition, consume bool) bool {
+	return e.releaseSteeringFreeze(owner, consume, consume)
+}
+
+// ParkSteeringFreeze drops this owner's frozen queue without marking it
+// committed. The caller is responsible for parking its durable rows and
+// preventing the stopped source from resuming on release.
+func (e *Engine) ParkSteeringFreeze(owner SteeringTransition) bool {
+	return e.releaseSteeringFreeze(owner, true, false)
+}
+
+func (e *Engine) releaseSteeringFreeze(owner SteeringTransition, discard, commit bool) bool {
 	e.callbackMu.Lock()
 	defer e.callbackMu.Unlock()
 	if e.steeringTransition == nil || *e.steeringTransition != owner {
 		return false
 	}
-	if consume {
+	if commit {
 		for _, entry := range e.pendingSteering {
 			e.rememberCommittedSteeringIDLocked(entry.ID)
 		}
+	}
+	if discard {
 		e.pendingSteering = nil
 	}
 	e.steeringTransition = nil
@@ -90,50 +104,22 @@ func (e *Engine) ReleaseSteeringFreeze(owner SteeringTransition, consume bool) b
 // Dispatch waits on admission rather than manufacturing a cancellation before
 // durable intent exists. Rollback wakes the source with its original queue.
 func (e *Engine) awaitSteeringDispatch(ctx context.Context) error {
+	id := core.SessionIDFromContext(ctx)
 	for {
 		e.callbackMu.RLock()
 		done := e.steeringTransitionDone
+		interrupted := e.sessionWorkFencedLocked(id)
 		e.callbackMu.RUnlock()
+		if interrupted {
+			return context.Canceled
+		}
 		if done == nil {
 			return ctx.Err()
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-done:
-		}
-	}
-}
-
-// beginSteeringTool and actualSteeringToolDone track actual Execute lifetime,
-// not the synthetic cancellation result seen by the run. No unsafe overlap is
-// permitted even if the source stream has already returned.
-func (e *Engine) beginSteeringTool(ctx context.Context) error {
-	for {
-		if err := e.awaitSteeringDispatch(ctx); err != nil {
+		if err := WaitForSettlement(ctx, done); err != nil {
 			return err
 		}
-		e.callbackMu.Lock()
-		if e.steeringTransition != nil {
-			e.callbackMu.Unlock()
-			continue
-		}
-		if e.activeSteeringTools == 0 {
-			e.steeringToolsSettled = make(chan struct{})
-		}
-		e.activeSteeringTools++
-		e.callbackMu.Unlock()
-		return nil
 	}
-}
-func (e *Engine) actualSteeringToolDone() {
-	e.callbackMu.Lock()
-	e.activeSteeringTools--
-	if e.activeSteeringTools == 0 {
-		close(e.steeringToolsSettled)
-		e.steeringToolsSettled = nil
-	}
-	e.callbackMu.Unlock()
 }
 
 // WaitSteeringSettlement is independent of synthetic tool results. The freeze
@@ -144,17 +130,9 @@ func (e *Engine) WaitSteeringSettlement(ctx context.Context, owner SteeringTrans
 		e.callbackMu.RUnlock()
 		return ErrSteeringTransition
 	}
-	done := e.steeringToolsSettled
+	done := e.toolWork.done
 	e.callbackMu.RUnlock()
-	if done == nil {
-		return nil
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-done:
-		return nil
-	}
+	return WaitForSettlement(ctx, done)
 }
 
 func (e *Engine) SteeringTransitioning() bool {
@@ -177,5 +155,5 @@ func SteeringOriginForMessage(message core.Message) SteeringOrigin {
 func (e *Engine) ActiveToolExecutions() int {
 	e.callbackMu.RLock()
 	defer e.callbackMu.RUnlock()
-	return e.activeSteeringTools
+	return e.toolWork.active
 }

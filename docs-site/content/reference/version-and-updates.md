@@ -13,8 +13,11 @@ term-llm automatically checks for updates once per day and notifies you when a n
 ```bash
 term-llm version       # Show version info
 term-llm upgrade       # Upgrade to latest version
-term-llm upgrade --version v0.2.0  # Install specific version
+term-llm upgrade --version v0.2.0  # Upgrade to a specific newer release
 ```
+
+If you're running a release build, requesting the same version or an older one
+with `--version` exits successfully without changing the installed binary.
 
 To disable update checks, set `TERM_LLM_SKIP_UPDATE_CHECK=1`.
 

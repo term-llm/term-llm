@@ -34,12 +34,14 @@ func LookupOfflinePricing(provider, model string) (OfflinePricing, bool) {
 		return OfflinePricing{Currency: "USD", Source: "Bundled TypeSafe list pricing (docs.typesafe.ai/models)", AsOf: "2026-11-22", Base: OfflineTokenPrices{Input: 42_000}}, true
 	case "openai":
 		switch model {
+		case "gpt-6.3-astra":
+			result.AsOf, result.CacheWriteTTL = "2026-12-11", "30m"
 		case "gpt-5.5", "gpt-5.6-terra", "gpt-5.3-codex":
+			result.AsOf = "2026-09-15"
 		default:
 			return result, false
 		}
 		result.Source = "Bundled OpenAI list pricing (developers.openai.com)"
-		result.AsOf = "2026-09-15"
 	case "anthropic":
 		switch model {
 		case "claude-opus-5", "claude-opus-4-8":

@@ -223,6 +223,27 @@ func (s *Service) updateDefaults(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Service) updateStripRequestHeaders(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Revision            int64    `json:"revision"`
+		StripRequestHeaders []string `json:"strip_request_headers"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.StripRequestHeaders == nil {
+		fail(w, 400, "strip_request_headers must be an array")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.checkConfigEdit(w, in.Revision) {
+		c := s.snap.config
+		c.StripRequestHeaders = in.StripRequestHeaders
+		s.commitProviderEdit(w, r, c, s.snap.secrets, "", nil, http.StatusOK)
+	}
+}
+
 func (s *Service) commitProviderEdit(w http.ResponseWriter, r *http.Request, c Config, secrets map[string]material, add string, remove []string, status int) {
 	var err error
 	c.Money, err = s.currentMoneySettingsLocked(r.Context())
@@ -239,7 +260,7 @@ func (s *Service) commitProviderEdit(w http.ResponseWriter, r *http.Request, c C
 		return
 	}
 	if err := s.store.saveProviderEdit(r.Context(), next, add, remove); err != nil {
-		fail(w, 503, "Could not commit provider change; active configuration unchanged")
+		fail(w, 503, "Could not commit configuration change; active configuration unchanged")
 		return
 	}
 	s.reconcileSockets(next)

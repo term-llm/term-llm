@@ -72,6 +72,7 @@ func (m *Model) restoreSessionTransitionSource(transition *sessionTransition) {
 // never leaves the alternate screen (no relaunch flash). Otherwise it uses the
 // historical quit-and-relaunch path driven by RequestedResumeSessionID.
 func (m *Model) beginSessionSwitch(request SessionSwitchRequest) (tea.Model, tea.Cmd) {
+	m.cancelAttachmentLoad()
 	if m.sessionSwitcher == nil {
 		m.pendingAttention = nil
 		prefill := request.BranchPrefill

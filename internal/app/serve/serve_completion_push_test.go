@@ -64,14 +64,14 @@ func TestCompletionPushTimeoutDoesNotStarveOutbox(t *testing.T) {
 				return next
 			}
 			ctx := context.Background()
-			attemptTimeout := time.Millisecond
+			const attemptTimeout = 20 * time.Second
 			var cancelBatch context.CancelFunc
 			if exhaustBatch {
 				ctx, cancelBatch = context.WithCancel(ctx)
 				defer cancelBatch()
-				attemptTimeout = time.Second
 			}
 			var calls []string
+			var slowAttempt context.Context
 			send := func(ctx context.Context, _ *session.PushSubscription, payload []byte, _ *webpush.Options) (int, time.Duration, error) {
 				var envelope completionPushPayload
 				if err := json.Unmarshal(payload, &envelope); err != nil {
@@ -79,14 +79,25 @@ func TestCompletionPushTimeoutDoesNotStarveOutbox(t *testing.T) {
 				}
 				calls = append(calls, envelope.ResponseID)
 				if envelope.ResponseID == "slow" {
-					// Exhaust the batch only once a send is in flight, so database
-					// setup and claiming cannot consume a wall-clock deadline.
-					if cancelBatch != nil {
-						cancelBatch()
-						cancelBatch = nil
+					if _, ok := ctx.Deadline(); !ok {
+						t.Fatal("slow send has no attempt deadline")
 					}
+					if len(calls) == 1 {
+						slowAttempt = ctx
+						if cancelBatch == nil {
+							// Simulate a transport timeout without imposing a 1 ms
+							// deadline on the healthy send in the same batch.
+							return 0, 0, fmt.Errorf("send: %w", context.DeadlineExceeded)
+						}
+						cancelBatch()
+					}
+					// Only slow is eligible in the retry loop, so it can exercise
+					// actual attempt expiry without racing a healthy sender.
 					<-ctx.Done()
 					return 0, 0, fmt.Errorf("send: %w", ctx.Err())
+				}
+				if slowAttempt == nil || slowAttempt.Err() == nil {
+					t.Fatal("healthy send started before slow attempt was cancelled")
 				}
 				if err := ctx.Err(); err != nil {
 					t.Fatalf("healthy send received expired context: %v", err)
@@ -116,7 +127,7 @@ func TestCompletionPushTimeoutDoesNotStarveOutbox(t *testing.T) {
 				if _, err := db.Exec(`UPDATE completion_push_outbox SET next_attempt_at = datetime('now', '+1 day') WHERE response_id = 'slow'`); err != nil {
 					t.Fatal(err)
 				}
-				s.dispatchCompletionPushesWithSender(context.Background(), time.Millisecond, send)
+				s.dispatchCompletionPushesWithSender(context.Background(), attemptTimeout, send)
 			}
 			assertRow("healthy", "delivered", 1)
 

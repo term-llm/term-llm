@@ -538,3 +538,23 @@ func TestResponsesTerminalFinalCompletesStreamedTextAndReplayOnce(t *testing.T) 
 		})
 	}
 }
+
+func TestResponsesRefusalTerminationReason(t *testing.T) {
+	const item = `{"type":"message","id":"msg","phase":"final_answer","role":"assistant","status":"completed","content":[{"type":"refusal","refusal":"I cannot do that."}]}`
+	for _, tc := range []struct {
+		item         string
+		terminalOnly bool
+	}{
+		{item, false}, {item, true}, {strings.Replace(item, `"phase":"final_answer",`, "", 1), true},
+	} {
+		var sse strings.Builder
+		if !tc.terminalOnly {
+			fmt.Fprintf(&sse, "data: {\"type\":\"response.output_item.done\",\"item\":%s}\n\n", tc.item)
+		}
+		fmt.Fprintf(&sse, "data: {\"type\":\"response.completed\",\"response\":{\"output\":[%s]}}\n\n", tc.item)
+		events := streamResponsesFixture(t, sse.String(), ResponsesRequest{Model: "gpt-test", Stream: true})
+		if len(events) == 0 || events[len(events)-1].TerminationReason != "refusal" {
+			t.Fatalf("terminalOnly=%v: events = %+v", tc.terminalOnly, events)
+		}
+	}
+}

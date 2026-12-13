@@ -30,8 +30,17 @@ func TestBuiltinSysadmin(t *testing.T) {
 	if !strings.Contains(a.SystemPrompt, "{{host_facts}}") || !strings.Contains(a.SystemPrompt, "{{host_notes}}") || !strings.Contains(a.SystemPrompt, "Always use absolute paths") {
 		t.Fatal("prompt missing host variables or guidance")
 	}
-	if !slices.Contains(a.Tools.Enabled, "show_media") {
-		t.Fatal("show_media must be enabled")
+	for _, name := range []string{"show_media", "session_search", "session_read"} {
+		if !slices.Contains(a.Tools.Enabled, name) {
+			t.Fatalf("%s must be enabled", name)
+		}
+	}
+	if SessionHistoryIdentity(a) != "sysadmin" {
+		t.Fatal("built-in sysadmin must opt in to its own history")
+	}
+	developer, err := getBuiltinAgent("developer")
+	if err != nil || SessionHistoryIdentity(developer) != "" {
+		t.Fatalf("developer should have current-session recall only: %v", err)
 	}
 	for _, tool := range a.Tools.Enabled {
 		if tool == "spawn_agent" {

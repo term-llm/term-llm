@@ -11,6 +11,7 @@ declare global {
     TERM_LLM_SIDEBAR_SESSIONS?: string[] | string;
     TERM_LLM_AGENT_NAME?: string;
     TERM_LLM_AGENT_NAMES?: string[];
+    TERM_LLM_DEFAULT_AGENT?: string;
     TERM_LLM_PROJECT_DEFAULT_AGENT?: string;
     TERM_LLM_AGENT_PICKER_COMMON?: string[];
     TERM_LLM_AGENT_APPROVAL_ACTIONS?: Record<string, boolean>;
@@ -44,6 +45,8 @@ export interface AppConfig {
   sidebarCategories: string[];
   agentName: string;
   agentNames: string[];
+  /** Agent a new no-project conversation starts with when the choice is automatic. */
+  defaultAgent?: string;
   /** Agent a new project conversation starts with when the choice is automatic. */
   projectDefaultAgent?: string;
   /** Ordered common-agent block; omitted uses stock defaults and [] disables the split. */
@@ -111,6 +114,7 @@ export function readInjectedConfig(target: Window = window): AppConfig {
     agentNames: Array.isArray(target.TERM_LLM_AGENT_NAMES)
       ? [...new Set(target.TERM_LLM_AGENT_NAMES.map(String).filter(Boolean))]
       : [],
+    defaultAgent: String(target.TERM_LLM_DEFAULT_AGENT || ''),
     projectDefaultAgent: String(target.TERM_LLM_PROJECT_DEFAULT_AGENT || ''),
     agentPickerCommon: Array.isArray(target.TERM_LLM_AGENT_PICKER_COMMON)
       ? [...new Set(target.TERM_LLM_AGENT_PICKER_COMMON.map(String).filter(Boolean))]

@@ -12,11 +12,17 @@ import (
 // ErrClosed reports that the bridge DataChannel closed.
 var ErrClosed = errors.New("peer: data channel closed")
 
+type dataChannelWriter interface {
+	BufferedAmount() uint64
+	SendText(string) error
+	Close() error
+}
+
 // conn serialises frame writes onto one DataChannel and applies send-side
 // backpressure: a writer blocks while the channel's buffered amount is above
 // the high-water mark, until Pion reports the buffer has drained.
 type conn struct {
-	dc     *webrtc.DataChannel
+	dc     dataChannelWriter
 	limits Limits
 
 	sendGate           chan struct{}
@@ -67,6 +73,12 @@ func (c *conn) close() {
 }
 
 func (c *conn) send(ctx context.Context, f *Frame) error {
+	return c.sendWithCommit(ctx, f, nil)
+}
+
+// sendWithCommit runs commit after backpressure clears, just before the peer
+// can observe the frame. The send gate keeps later frames from overtaking it.
+func (c *conn) sendWithCommit(ctx context.Context, f *Frame, commit func()) error {
 	b, err := encodeFrame(f, c.limits.MaxFrameBytes)
 	if err != nil {
 		return err
@@ -99,6 +111,9 @@ func (c *conn) send(ctx context.Context, f *Frame) error {
 	case <-c.closed:
 		return ErrClosed
 	default:
+	}
+	if commit != nil {
+		commit()
 	}
 	if err := c.dc.SendText(string(b)); err != nil {
 		return fmt.Errorf("send %s frame: %w", f.Type, err)

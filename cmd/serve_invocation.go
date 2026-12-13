@@ -15,6 +15,7 @@ func captureServeInvocation(cmd *cobra.Command, opts *ServeOptions) appserve.Inv
 	approval, auto, yolo := opts.Approval, opts.Auto, opts.Yolo
 	return appserve.Invocation{
 		Flags: serveFlagState{
+			DefaultAgent:           flags.Changed("default-agent") || flags.Changed("default_agent"),
 			Projects:               flags.Changed("projects"),
 			NoProjects:             flags.Changed("no-projects"),
 			ResponseTimeout:        flags.Changed("response-timeout"),

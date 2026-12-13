@@ -194,7 +194,7 @@ func pathNotesMessages(source []core.Message) []core.Message {
 	for _, msg := range source {
 		switch msg.Role {
 		case core.RoleUser, core.RoleAssistant, core.RoleTool:
-			if !IsInternalCompactionSummaryText(core.MessageText(msg)) {
+			if !core.IsStallGuardNudgeMessage(msg) && !IsInternalCompactionSummaryText(core.MessageText(msg)) {
 				out = append(out, msg)
 			}
 		case core.RoleDeveloper:

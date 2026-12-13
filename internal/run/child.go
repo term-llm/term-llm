@@ -12,10 +12,11 @@ import (
 type ChildRunKind string
 
 const (
-	ChildRunSpawnAgent    ChildRunKind = "spawn_agent"
-	ChildRunIsolatedSkill ChildRunKind = "isolated_skill"
-	ChildRunCommitScope   ChildRunKind = "commit_scope"
-	ChildRunCommitDraft   ChildRunKind = "commit_draft"
+	ChildRunSpawnAgent     ChildRunKind = "spawn_agent"
+	ChildRunIsolatedSkill  ChildRunKind = "isolated_skill"
+	ChildRunCommitScope    ChildRunKind = "commit_scope"
+	ChildRunCommitDraft    ChildRunKind = "commit_draft"
+	ChildRunCommitRecovery ChildRunKind = "commit_recovery"
 )
 
 // SkillRunMetadata carries the resolved activation into a child engine without

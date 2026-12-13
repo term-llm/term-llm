@@ -27,13 +27,7 @@ func (s *serveServer) Start() (startErr error) {
 	if err := s.installWebReload(); err != nil {
 		return fmt.Errorf("restore response continuations: %w", err)
 	}
-	s.autoTitleMu.Lock()
-	if s.autoTitleCancel != nil {
-		s.autoTitleCancel()
-	}
-	s.autoTitleCtx, s.autoTitleCancel = context.WithCancel(context.Background())
-	s.autoTitleStopping = false
-	s.autoTitleMu.Unlock()
+	s.autoTitles.Start()
 	s.skillRunsMu.Lock()
 	s.skillRunsStopping = false
 	s.skillRunsMu.Unlock()
@@ -155,6 +149,11 @@ func (s *serveServer) httpHandler() http.Handler {
 	}
 	if s.extensions != nil {
 		s.registerExtensionRoutes(inner)
+	}
+	if s.cfg.ui {
+		inner.HandleFunc("GET /admin/jobs", s.auth(s.cors(s.handleOwnerJobs)))
+		inner.HandleFunc("/admin/agents/files", s.auth(s.cors(s.handleOwnerAgentFiles)))
+		inner.HandleFunc("/admin/memory", s.auth(s.cors(s.handleOwnerMemory)))
 	}
 	inner.HandleFunc("/v1/capabilities", s.auth(s.cors(s.handleCapabilities)))
 	inner.HandleFunc("/v1/sharing/capabilities", s.auth(s.cors(func(w http.ResponseWriter, r *http.Request) {

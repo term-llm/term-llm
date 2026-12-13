@@ -1,9 +1,7 @@
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals';
-import { decodeSSE } from '../api/client';
 import { errorMessage } from '../domain/text';
 import type { Session } from '../domain/types';
-import type { Modal, SideQuestionState } from './store-types';
-import { recordValue } from './store-utils';
+import type { Modal, SideAction, SideQuestionState } from './store-types';
 import type { AppStoreServices } from './app-store-services';
 
 export interface SideQuestionOptions {
@@ -11,6 +9,16 @@ export interface SideQuestionOptions {
   activeSessionId: ReadonlySignal<string>;
   draftActive: ReadonlySignal<boolean>;
   modal: Signal<Modal>;
+  currentResponseId(): string | undefined;
+  refreshSteering(): Promise<void>;
+  refreshSessions(): Promise<void>;
+}
+
+export interface SideTask {
+  controller: AbortController;
+  generation: number;
+  submitting: boolean;
+  pollTimer?: ReturnType<typeof setTimeout>;
 }
 
 /** Owns the independent side-question stream and its stale-result guards. */
@@ -26,22 +34,41 @@ export class SideQuestionStore {
     history: [],
   });
 
-  private abort: AbortController | null = null;
-  private epoch = 0;
+  private task?: SideTask;
 
   constructor(
     private readonly services: AppStoreServices,
     private readonly options: SideQuestionOptions,
   ) {}
 
+  private stop(owner: string, running: boolean): void {
+    const pending = this.task;
+    this.dispose();
+    const generation = pending?.generation;
+    if (!running || !owner) return;
+    // Before headers, abort the POST itself. An unscoped DELETE could stop
+    // somebody else's turn if this request never reached the server.
+    if (generation) {
+      // Cancellation after admission cannot undo an action. Reconcile the
+      // receipt, but never displace a subsequent turn or reopen the overlay.
+      void this.services.endpoints
+        .cancelSideQuestion(owner, generation)
+        .catch(() => undefined)
+        .then(() => {
+          if (
+            !this.task &&
+            this.options.modal.peek() === 'side' &&
+            this.state.peek().sessionId === owner
+          )
+            void this.recover(owner);
+        });
+    } else if (!pending?.submitting)
+      void this.services.endpoints.cancelSideQuestion(owner).catch(() => undefined);
+  }
+
   reset(): void {
     const state = this.state.peek();
-    const owner = state.sessionId;
-    this.epoch += 1;
-    this.abort?.abort();
-    this.abort = null;
-    if (state.running && owner)
-      void this.services.endpoints.cancelSideQuestion(owner).catch(() => undefined);
+    this.stop(state.sessionId, state.running);
     if (this.options.modal.peek() === 'side') this.options.modal.value = '';
     this.state.value = {
       sessionId: '',
@@ -68,14 +95,14 @@ export class SideQuestionStore {
       void this.ask(value);
       return true;
     }
-    const epoch = ++this.epoch;
+    if (this.state.peek().running && this.task) return true;
     this.state.value = {
       ...this.state.peek(),
       sessionId: session.id,
       loading: true,
       error: '',
     };
-    void this.recover(session.id, epoch);
+    void this.recover(session.id);
     return true;
   }
 
@@ -84,43 +111,42 @@ export class SideQuestionStore {
       this.state.value = { ...this.state.peek(), draft: value };
   }
 
-  async recover(
-    sessionId = this.options.activeSession.peek()?.id || '',
-    epoch = ++this.epoch,
+  async recover(sessionId = this.options.activeSession.peek()?.id || ''): Promise<void> {
+    if (!sessionId || (this.task && this.state.peek().running)) return;
+    await this.exchange(sessionId);
+  }
+
+  private async exchange(
+    sessionId: string,
+    question?: string,
+    action?: SideAction,
+    target?: string,
   ): Promise<void> {
-    if (!sessionId) return;
+    this.dispose();
+    const task: SideTask = {
+      controller: new AbortController(),
+      generation: 0,
+      submitting: Boolean(question),
+    };
+    this.task = task;
     try {
-      const value = await this.services.endpoints.sideQuestionState(sessionId);
-      if (
-        epoch !== this.epoch ||
-        this.options.activeSessionId.peek() !== sessionId ||
-        this.state.peek().sessionId !== sessionId
-      )
-        return;
-      const running = Boolean(value.running);
-      this.state.value = {
-        ...this.state.peek(),
-        sessionId,
-        loading: false,
-        running,
-        question: running ? String(value.question || '') : '',
-        response: running ? String(value.response || '') : '',
-        error: String(value.error || ''),
-        history: Array.isArray(value.history)
-          ? (value.history as SideQuestionState['history'])
-          : [],
-      };
+      const { SideExchange } = await import('./side-question-exchange');
+      if (this.task !== task || this.options.activeSessionId.peek() !== sessionId) return;
+      const exchange = new SideExchange(this.services, this.options, this.state, sessionId, task);
+      if (question) await exchange.send(question, action, target);
+      else await exchange.readState();
     } catch (error) {
-      if (epoch !== this.epoch) return;
-      this.state.value = {
-        ...this.state.peek(),
-        loading: false,
-        error: errorMessage(error),
-      };
+      if (this.task === task)
+        this.state.value = {
+          ...this.state.peek(),
+          loading: false,
+          running: false,
+          error: errorMessage(error),
+        };
     }
   }
 
-  async ask(question: string): Promise<void> {
+  async ask(question: string, action?: SideAction, expectedResponseId?: string): Promise<void> {
     const session = this.options.activeSession.peek();
     const value = question.trim();
     if (!session || !value) return;
@@ -128,10 +154,6 @@ export class SideQuestionStore {
       this.state.value = { ...this.state.peek(), error: 'A side question is already running.' };
       return;
     }
-    this.abort?.abort();
-    const controller = new AbortController();
-    const epoch = ++this.epoch;
-    this.abort = controller;
     this.state.value = {
       ...this.state.peek(),
       sessionId: session.id,
@@ -142,53 +164,15 @@ export class SideQuestionStore {
       response: '',
       error: '',
     };
-    try {
-      const response = await this.services.endpoints.startSideQuestion(session.id, value);
-      if (!response.ok || !response.body)
-        throw new Error((await response.text()) || `Side question failed (${response.status})`);
-      let answer = '';
-      let generation = Number(response.headers.get('x-side-generation') || 0);
-      for await (const frame of decodeSSE(response.body, controller.signal)) {
-        if (epoch !== this.epoch || this.options.activeSessionId.peek() !== session.id) return;
-        let event: Record<string, unknown>;
-        try {
-          event = JSON.parse(frame.data) as Record<string, unknown>;
-        } catch {
-          continue;
-        }
-        const eventGeneration = Number(event.generation || 0);
-        if (!generation && eventGeneration) generation = eventGeneration;
-        if (generation && eventGeneration && eventGeneration !== generation) continue;
-        if (event.type === 'text_delta') answer += String(event.text || '');
-        else if (event.type === 'attempt_discard') answer = '';
-        else if (event.type === 'done' && recordValue(event.result))
-          answer = String(recordValue(event.result)?.response || answer);
-        if (this.state.peek().response !== answer)
-          this.state.value = { ...this.state.peek(), response: answer };
-      }
-      if (!controller.signal.aborted && epoch === this.epoch) await this.recover(session.id, epoch);
-    } catch (error) {
-      if (!controller.signal.aborted && epoch === this.epoch) {
-        void this.services.endpoints.cancelSideQuestion(session.id).catch(() => undefined);
-        this.state.value = {
-          ...this.state.peek(),
-          loading: false,
-          running: false,
-          error: errorMessage(error),
-        };
-      }
-    } finally {
-      if (this.abort === controller) this.abort = null;
-    }
+    // Explicit notify is pinned when armed, never retargeted at send time.
+    const target = action ? expectedResponseId : this.options.currentResponseId();
+    await this.exchange(session.id, value, action, target);
   }
 
   cancel(): void {
     const state = this.state.peek();
     const owner = state.sessionId;
-    const wasRunning = state.running;
-    this.epoch += 1;
-    this.abort?.abort();
-    this.abort = null;
+    this.stop(owner, state.running);
     this.state.value = {
       ...state,
       loading: false,
@@ -197,18 +181,22 @@ export class SideQuestionStore {
       response: '',
       error: '',
     };
-    if (wasRunning && owner)
-      void this.services.endpoints.cancelSideQuestion(owner).catch(() => undefined);
+    if (
+      this.options.modal.peek() === 'side' &&
+      state.history.some((entry) => entry.receipt?.status === 'queued')
+    )
+      void this.recover(owner);
   }
 
   close(): void {
     if (this.options.modal.peek() === 'side') this.options.modal.value = '';
     if (this.state.peek().running || this.state.peek().loading) this.cancel();
+    else this.dispose();
   }
 
   dispose(): void {
-    this.epoch += 1;
-    this.abort?.abort();
-    this.abort = null;
+    clearTimeout(this.task?.pollTimer);
+    this.task?.controller.abort();
+    this.task = undefined;
   }
 }

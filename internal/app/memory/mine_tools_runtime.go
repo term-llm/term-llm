@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -22,6 +23,7 @@ type memoryExtractionResult struct {
 	Rejected      int
 	DetectorIDs   []string
 	AffectedPaths []string
+	affectedIDs   map[string]string
 	FinalText     string
 }
 
@@ -35,19 +37,18 @@ func (r memoryExtractionResult) rejectionSummary() string {
 }
 
 type memoryExtractionCollector struct {
-	mu        sync.Mutex
-	created   int
-	updated   int
-	skipped   int
-	affected  []string
-	seen      map[string]struct{}
-	rejected  int
-	pending   map[string]bool
-	detectors map[string]struct{}
+	mu          sync.Mutex
+	created     int
+	updated     int
+	skipped     int
+	affectedIDs map[string]string
+	rejected    int
+	pending     map[string]bool
+	detectors   map[string]struct{}
 }
 
 func newMemoryExtractionCollector() *memoryExtractionCollector {
-	return &memoryExtractionCollector{seen: map[string]struct{}{}, pending: map[string]bool{}}
+	return &memoryExtractionCollector{affectedIDs: map[string]string{}, pending: map[string]bool{}}
 }
 
 func writeKey(p string) string {
@@ -84,30 +85,30 @@ func (c *memoryExtractionCollector) pendingError() error {
 	return fmt.Errorf("%w: %d unresolved write(s); batch cursor retained; retry a corrected write to the same path", errMemorySafety, len(c.pending))
 }
 
-func (c *memoryExtractionCollector) noteCreated(path string) {
+func (c *memoryExtractionCollector) noteCreated(path, id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.pending, writeKey(path))
 	c.created++
-	c.addPath(path)
+	c.affectedIDs[path] = id
 }
 
-func (c *memoryExtractionCollector) noteUpdated(path string) {
+func (c *memoryExtractionCollector) noteUpdated(path, id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.pending, writeKey(path))
 	c.updated++
-	c.addPath(path)
+	c.affectedIDs[path] = id
 }
 
 // An exact already-stored correction is an accepted examined no-op, not a
 // missing fragment or a fictitious update. Still attribute the inspected range.
-func (c *memoryExtractionCollector) noteUnchanged(p string) {
+func (c *memoryExtractionCollector) noteUnchanged(p, id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.pending, writeKey(p))
 	c.skipped++
-	c.addPath(p)
+	c.affectedIDs[p] = id
 }
 
 func (c *memoryExtractionCollector) noteSkipped() {
@@ -116,32 +117,17 @@ func (c *memoryExtractionCollector) noteSkipped() {
 	c.skipped++
 }
 
-func (c *memoryExtractionCollector) addPath(path string) {
-	if _, ok := c.seen[path]; ok {
-		return
-	}
-	c.seen[path] = struct{}{}
-	c.affected = append(c.affected, path)
-}
-
 func (c *memoryExtractionCollector) result(finalText string) memoryExtractionResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	affected := make([]string, len(c.affected))
-	copy(affected, c.affected)
-	sort.Strings(affected)
-	ids := make([]string, 0, len(c.detectors))
-	for id := range c.detectors {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
 	res := memoryExtractionResult{
-		DetectorIDs:   ids,
+		DetectorIDs:   slices.Sorted(maps.Keys(c.detectors)),
 		Created:       c.created,
 		Updated:       c.updated,
 		Skipped:       c.skipped,
 		Rejected:      c.rejected,
-		AffectedPaths: affected,
+		AffectedPaths: slices.Sorted(maps.Keys(c.affectedIDs)),
+		affectedIDs:   maps.Clone(c.affectedIDs),
 		FinalText:     strings.TrimSpace(finalText),
 	}
 	if res.Created == 0 && res.Updated == 0 && res.Skipped == 0 && len(c.pending) == 0 {
@@ -203,11 +189,8 @@ func (t *memoryCreateFragmentTool) Execute(ctx context.Context, args json.RawMes
 		return core.ToolOutput{}, err
 	}
 	content := strings.TrimSpace(payload.Content)
-	if content == "" {
-		return core.ToolOutput{}, fmt.Errorf("content cannot be empty")
-	}
-	if len([]byte(content)) > 8192 {
-		return core.ToolOutput{}, fmt.Errorf("content exceeds 8192 bytes")
+	if err := validateFragmentContent(content); err != nil {
+		return core.ToolOutput{}, err
 	}
 	if protectionOrDefault(t.protection).excluded(fragPath) {
 		t.collector.noteSkipped()
@@ -216,12 +199,13 @@ func (t *memoryCreateFragmentTool) Execute(ctx context.Context, args json.RawMes
 	if err := protectionOrDefault(t.protection).fragment(payload.Path, payload.Content); err != nil {
 		return core.ToolOutput{}, err
 	}
+	f := &memorydb.Fragment{Agent: t.agent, Path: fragPath, Content: content, Source: memorydb.DefaultSourceMine}
 	if !t.dryRun {
-		if err := t.store.CreateFragment(ctx, &memorydb.Fragment{Agent: t.agent, Path: fragPath, Content: content, Source: memorydb.DefaultSourceMine}); err != nil {
+		if err := t.store.CreateFragment(ctx, f); err != nil {
 			return core.ToolOutput{}, err
 		}
 	}
-	t.collector.noteCreated(fragPath)
+	t.collector.noteCreated(fragPath, f.ID)
 	return core.TextOutput(fmt.Sprintf("created %s", protectionOrDefault(t.protection).sanitize(fragPath))), nil
 }
 
@@ -278,11 +262,8 @@ func (t *memoryUpdateFragmentTool) Execute(ctx context.Context, args json.RawMes
 		return core.ToolOutput{}, err
 	}
 	content := strings.TrimSpace(payload.Content)
-	if content == "" {
-		return core.ToolOutput{}, fmt.Errorf("content cannot be empty")
-	}
-	if len([]byte(content)) > 8192 {
-		return core.ToolOutput{}, fmt.Errorf("content exceeds 8192 bytes")
+	if err := validateFragmentContent(content); err != nil {
+		return core.ToolOutput{}, err
 	}
 	if protectionOrDefault(t.protection).excluded(fragPath) {
 		t.collector.noteSkipped()
@@ -291,27 +272,22 @@ func (t *memoryUpdateFragmentTool) Execute(ctx context.Context, args json.RawMes
 	if err := protectionOrDefault(t.protection).fragment(payload.Path, payload.Content); err != nil {
 		return core.ToolOutput{}, err
 	}
+	var id string
 	if !t.dryRun {
-		ok, err := t.store.UpdateFragment(ctx, t.agent, fragPath, content)
+		var updated bool
+		id, updated, err = t.store.UpdateFragmentWithID(ctx, t.agent, fragPath, content)
 		if err != nil {
 			return core.ToolOutput{}, err
 		}
-		if !ok {
-			existing, err := t.store.GetFragment(ctx, t.agent, fragPath)
-			if err != nil {
-				return core.ToolOutput{}, err
-			}
-			if existing == nil {
-				return core.ToolOutput{}, fmt.Errorf("fragment %s does not exist", fragPath)
-			}
-			if existing.Content != content {
-				return core.ToolOutput{}, fmt.Errorf("fragment changed concurrently; inspect and retry")
-			}
-			t.collector.noteUnchanged(fragPath)
+		if id == "" {
+			return core.ToolOutput{}, fmt.Errorf("fragment %s does not exist", fragPath)
+		}
+		if !updated {
+			t.collector.noteUnchanged(fragPath, id)
 			return core.TextOutput(fmt.Sprintf("unchanged %s; corrected proposal already matches stored content", protectionOrDefault(t.protection).sanitize(fragPath))), nil
 		}
 	}
-	t.collector.noteUpdated(fragPath)
+	t.collector.noteUpdated(fragPath, id)
 	return core.TextOutput(fmt.Sprintf("updated %s", protectionOrDefault(t.protection).sanitize(fragPath))), nil
 }
 

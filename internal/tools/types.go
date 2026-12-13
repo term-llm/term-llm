@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	planpkg "github.com/term-llm/term-llm/internal/plan"
+	"github.com/term-llm/term-llm/internal/tools/localmedia"
 )
 
 // ToolKind categorizes tools for permission grouping.
@@ -133,6 +134,7 @@ const (
 	ViewImageToolName        = "view_image"
 	ShowImageToolName        = "show_image"
 	ShowMediaToolName        = "show_media"
+	InspectMediaToolName     = localmedia.InspectToolName
 	ImageGenerateToolName    = "image_generate"
 	AskUserToolName          = "ask_user"
 	SpawnAgentToolName       = "spawn_agent"

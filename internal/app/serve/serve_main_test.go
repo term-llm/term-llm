@@ -52,6 +52,14 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// A detached maintenance process can remove .git/objects/maintenance.lock
+// while os.CopyFS is copying the template. Older Git runs auto-gc directly.
+func templateGitCommand(args ...string) *exec.Cmd {
+	cmd := exec.Command("git", append([]string{"-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
+	cmd.Env = bindingTestGitEnv()
+	return cmd
+}
+
 func ensureBindingTestRepoTemplate(t testing.TB) string {
 	t.Helper()
 	bindingRepoTemplateOnce.Do(func() {
@@ -67,9 +75,8 @@ func ensureBindingTestRepoTemplate(t testing.TB) string {
 					return
 				}
 			}
-			cmd := exec.Command("git", args...)
+			cmd := templateGitCommand(args...)
 			cmd.Dir = dir
-			cmd.Env = bindingTestGitEnv()
 			if out, err := cmd.CombinedOutput(); err != nil {
 				bindingRepoTemplateErr = fmt.Errorf("initialize git template with git %v: %w\n%s", args, err, out)
 				return
@@ -102,9 +109,8 @@ func ensureCommitTestRepoTemplate(t testing.TB) string {
 			{"add", "-A"},
 			{"commit", "-qm", "base"},
 		} {
-			cmd := exec.Command("git", args...)
+			cmd := templateGitCommand(args...)
 			cmd.Dir = dir
-			cmd.Env = bindingTestGitEnv()
 			if out, err := cmd.CombinedOutput(); err != nil {
 				commitRepoTemplateErr = fmt.Errorf("initialize commit git template with git %v: %w\n%s", args, err, out)
 				return
@@ -135,8 +141,7 @@ func newEmptyGitRepoForTest(t testing.TB) string {
 			emptyGitRepoTemplateErr = fmt.Errorf("create empty git template: %w", err)
 			return
 		}
-		cmd := exec.Command("git", "init", "-q", dir)
-		cmd.Env = bindingTestGitEnv()
+		cmd := templateGitCommand("init", "-q", dir)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			emptyGitRepoTemplateErr = fmt.Errorf("git init unavailable: %w: %s", err, out)
 			return

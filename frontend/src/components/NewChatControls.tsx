@@ -17,7 +17,7 @@ export function NewChatControls() {
     .filter((project) => !project.archived && project.available !== false)
     .sort((left, right) => left.name.localeCompare(right.name));
   const projectActive = Boolean(store.activeProjectId.value);
-  const pinned = !store.config.agentNames.length && store.config.agentName;
+  const pinned = store.runtime.pinnedAgent;
   const effective = store.effectiveAgent.value;
   // A resolved project default always matches its agent option. When a server
   // or shell cannot resolve one, keep an honest automatic entry rather than
@@ -30,7 +30,7 @@ export function NewChatControls() {
   const menu = pinned
     ? null
     : buildAgentMenu({
-        agentNames: store.config.agentNames,
+        agentNames: store.runtime.agentNames.value,
         common: agentPickerCommon(store.config.agentPickerCommon),
         projectActive,
       });

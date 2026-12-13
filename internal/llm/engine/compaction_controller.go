@@ -15,10 +15,12 @@ import (
 // attempts, turn counters, callbacks, cancellation, and tool ownership remain
 // with runLoop.
 type runCompactionController struct {
-	engine *Engine
-	ctx    context.Context
-	send   corestream.Sender
-	req    *core.Request
+	engine     *Engine
+	ctx        context.Context
+	send       corestream.Sender
+	req        *core.Request
+	recall     *recallRun
+	cachedTurn bool // manual compaction starts from the last projected provider request
 
 	config       *CompactionConfig
 	inputLimit   int
@@ -58,7 +60,7 @@ func newRunCompactionController(ctx context.Context, e *Engine, req *core.Reques
 		}
 	}
 	soft, hard := EffectiveCompactionThresholdRatios(config)
-	return &runCompactionController{engine: e, ctx: ctx, send: send, req: req, config: config, inputLimit: inputLimit, systemPrompt: systemPrompt, softRatio: soft, hardRatio: hard, lifecycle: newCompactionLifecycle(send)}
+	return &runCompactionController{engine: e, ctx: ctx, send: send, req: req, recall: recallRunFrom(ctx), config: config, inputLimit: inputLimit, systemPrompt: systemPrompt, softRatio: soft, hardRatio: hard, lifecycle: newCompactionLifecycle(send)}
 }
 
 func (c *runCompactionController) thresholdState(messages []core.Message) (estimate, soft, hard int) {
@@ -85,6 +87,8 @@ func (c *runCompactionController) apply(result *CompactionResult) bool {
 		return false
 	}
 	result.NewMessages = restoreToolDiscoveryReplay(result.NewMessages, collectToolDiscoveryReplay(c.req.Messages))
+	result.NewMessages = restorePersistentDeadline(result.NewMessages, c.req.Messages, c.req.Persistent)
+	result.NewMessages = preservePendingStallGuardNudge(result.NewMessages, c.req.Messages)
 	if err := c.engine.PrepareCompactionContext(c.ctx, c.req.SessionID, c.req.Tools, result); err != nil {
 		runtimeoutput.Warn("compaction plan restoration failed; continuing without it", "error", err)
 	}
@@ -250,10 +254,10 @@ func (c *runCompactionController) beforeTurn() error {
 	if c.config == nil || !c.eligible(c.req.Messages) {
 		return nil
 	}
-	softReached := !c.softInjected && len(c.req.Tools) > 0 && c.softReached(c.req.Messages)
+	softReached := !c.softInjected && !pendingStallGuardNudge(c.req.Messages) && len(c.req.Tools) > 0 && c.softReached(c.req.Messages)
 	// Providers that execute tools inside their stream must use the isolated
 	// helper, even at the soft threshold, rather than a tool-enabled brief.
-	if c.hardReached(c.req.Messages) || (softReached && c.engine.provider.Capabilities().InlineToolLoop) {
+	if c.hardReached(c.req.Messages) || (softReached && (c.req.Persistent != nil || c.engine.provider.Capabilities().InlineToolLoop)) {
 		c.lifecycle.begin()
 		if err := c.send.Send(core.Event{Type: core.EventPhase, Text: PhaseCompactingSummarizeHistory}); err != nil {
 			c.lifecycle.end(err)

@@ -1,37 +1,27 @@
 import { authorFrom } from '../domain/authors';
 import { admitResponse, assertResponseBudget } from '../api/response-admission';
-import { normalizeSteering, rushActive, type RushOperation } from '../domain/steering';
+import {
+  normalizeSteering,
+  rushActive,
+  type RushOperation,
+  type SessionStopTarget,
+  type UnsentSteering,
+} from '../domain/steering';
 import { extensionRuntime } from './extension-runtime';
 import { batch, computed, effect, signal, untracked, type ReadonlySignal } from '@preact/signals';
-import { APIError, decodeSSE, responseError } from '../api/client';
+import { APIError, definitiveRejection, decodeSSE, responseError } from '../api/client';
 import {
   initialProjection,
-  projectModelSwapProgress,
   reduceResponse,
-  responseSubagentProgress,
   ResponseProtocolError,
   type ResponseEvent,
   type ResponseProjection,
 } from '../domain/response';
-import { parsePendingToolCalls, type ClientToolOutputItem } from '../domain/client-tools';
+import { type ClientToolOutputItem } from '../domain/client-tools';
 import { applyRuntimeToRequest } from '../domain/runtime';
 import { errorMessage } from '../domain/text';
-import {
-  mergeDurableProjection,
-  convertServerMessages,
-  olderTranscriptAnchors,
-  sanitizeContextUsage,
-} from '../domain/transcript';
-import type {
-  ActiveRun,
-  ApprovalPrompt,
-  AskUserPrompt,
-  Attachment,
-  CurrentPlan,
-  Message,
-  Session,
-  ToolCall,
-} from '../domain/types';
+import { mergeDurableProjection, sanitizeContextUsage } from '../domain/transcript';
+import type { ActiveRun, Attachment, Message, Session } from '../domain/types';
 import {
   persistPendingIntent,
   readPendingIntents,
@@ -39,7 +29,6 @@ import {
   type PendingIntentRegistry,
 } from '../platform/storage';
 import { updateSessionRoute } from '../platform/routing';
-import { rebaseHubAssetURL } from '../app/config';
 import type { AppStoreServices } from './app-store-services';
 import type { ComposerStore } from './composer-store';
 import type { SessionStore } from './session-store';
@@ -51,10 +40,19 @@ import { StreamSupervisors, type StreamSupervisor } from './stream-supervisor';
 import type { PendingSteering, SendOptions } from './store-types';
 import { ClientToolRunner } from './client-tool-runner';
 import type { ClientToolBridge } from './webmcp-store';
-import { approvalPrompt, array, askUserPrompt, listFrom, recordValue, uuid } from './store-utils';
+import { array, recordValue, uuid } from './store-utils';
+import type { ContextPolicyRequest } from './extension-context-policies';
 import type { TabEventType } from '../platform/tab-sync';
 
 const loadSteeringActions = () => import('./steering-actions');
+const stoppableRun = (run?: ActiveRun) =>
+  Boolean(run && ['connecting', 'checking', 'streaming', 'cancelling'].includes(run.status));
+type StopRequest = {
+  phase: 'waiting' | 'requesting' | 'settling' | 'unconfirmed';
+  responseId?: string;
+  clientMessageId?: string;
+  sessionTarget?: SessionStopTarget;
+};
 
 // Supervisor backoff guarantees seven consecutive failures represent more than
 // thirty seconds without a successfully attached response transport.
@@ -80,22 +78,6 @@ function sessionBusy(error: unknown): boolean {
   );
 }
 
-function retainInitiatingMessages(existing: Message[], incoming: Message[]): Message[] {
-  const incomingIDs = new Set(incoming.map((message) => message.id));
-  const incomingClientIDs = new Set(
-    incoming.map((message) => message.clientMessageId).filter(Boolean),
-  );
-  const initiating = existing.filter(
-    (message) =>
-      message.role === 'user' &&
-      Boolean(message.clientMessageId) &&
-      message.id === `pending_${message.clientMessageId}` &&
-      !incomingIDs.has(message.id) &&
-      !incomingClientIDs.has(message.clientMessageId),
-  );
-  return [...initiating, ...incoming];
-}
-
 export interface RunEngineHost {
   loadSession: (id: string, epoch?: number) => Promise<void>;
   refreshSidebar: (authoritative?: boolean) => Promise<void>;
@@ -119,6 +101,7 @@ export interface RunEngineHost {
   applyResponseEvent: (sessionId: string, event: ResponseEvent, owner?: StreamSupervisor) => void;
   draftMCPEnabled: (draftId: string) => string[];
   pendingMCPSelection: (sessionId: string) => Promise<boolean> | undefined;
+  contextPolicy: (sessionId: string) => Readonly<ContextPolicyRequest> | undefined;
   rekeyMCP: (oldId: string, newId: string) => void;
   clientTools: ClientToolBridge;
 }
@@ -126,7 +109,17 @@ export interface RunEngineHost {
 /** Owns response creation, transport, recovery, intents, steering, and run projections. */
 export class RunEngine {
   readonly admissionInstance = signal('');
-  readonly activeRush = signal<RushOperation | null>(null);
+  readonly stops = signal<Record<string, StopRequest>>({});
+  readonly unsentSteering = signal<Record<string, UnsentSteering[]>>({});
+  private readonly backgroundStop = signal<Record<string, boolean>>({});
+  private readonly stoppedRushes = new Set<string>();
+  private readonly steeringChecks = new Set<string>();
+  readonly steeringReceipts = new Map<string, () => void>();
+  private readonly removedSteering = new Set<string>();
+  private readonly rushes = signal<Record<string, RushOperation | null>>({});
+  readonly activeRush = computed(
+    () => this.rushes.value[this.sessionStore.activeSessionId.value] || null,
+  );
   readonly steeringCapabilities = signal<
     Record<
       string,
@@ -145,6 +138,7 @@ export class RunEngine {
   readonly streaming: ReadonlySignal<boolean>;
   readonly runLivenessUnknown: ReadonlySignal<boolean>;
   readonly canStop: ReadonlySignal<boolean>;
+  readonly canRush: ReadonlySignal<boolean>;
   readonly canSteer: ReadonlySignal<boolean>;
   readonly compacting: ReadonlySignal<boolean>;
   readonly sendBlocked: ReadonlySignal<boolean>;
@@ -162,17 +156,17 @@ export class RunEngine {
   private readonly retiredResponses = new Set<string>();
   private readonly titleRefreshTimers = new Map<string, number[]>();
   private steeringRevision = 0;
-  private readonly clientTools: ClientToolRunner;
+  readonly clientTools: ClientToolRunner;
 
   constructor(
-    private readonly services: AppStoreServices,
-    private readonly sessionStore: SessionStore,
-    private readonly composer: ComposerStore,
+    readonly services: AppStoreServices,
+    readonly sessionStore: SessionStore,
+    readonly composer: ComposerStore,
     private readonly runtime: RuntimeStore,
-    private readonly interactionsStore: InteractionStore,
-    private readonly plans: PlanStore,
+    readonly interactionsStore: InteractionStore,
+    readonly plans: PlanStore,
     private readonly review: ReviewStore,
-    private readonly host: RunEngineHost,
+    readonly host: RunEngineHost,
   ) {
     this.pendingIntents.value = readPendingIntents(services.storage, services.keys.pendingIntents);
     // A previous process cannot safely replay an ephemeral server claim. Pause
@@ -180,6 +174,17 @@ export class RunEngine {
     for (const [id, intents] of Object.entries(this.pendingIntents.peek()))
       for (const intent of intents)
         if (intent.state === 'checking') this.trackIntent(id, { ...intent, state: 'unconfirmed' });
+    this.steering.value = Object.entries(this.pendingIntents.peek()).flatMap(
+      ([sessionId, intents]) =>
+        intents
+          .filter((intent) => intent.kind === 'steering')
+          .map((intent) => ({
+            id: intent.clientMessageId,
+            sessionId,
+            content: intent.content,
+            state: 'unconfirmed',
+          })),
+    );
     this.activeProjection = computed(() => {
       const session = sessionStore.activeSession.value;
       return session ? this.runs.value[session.id] || null : null;
@@ -204,7 +209,7 @@ export class RunEngine {
       const now = Date.now();
       const deadline = activeIntents.value.reduce(
         (latest, intent) =>
-          intent.state === 'unconfirmed'
+          intent.state === 'unconfirmed' && intent.kind !== 'steering'
             ? Math.max(latest, Math.min(now, intent.created) + UNCONFIRMED_SEND_GRACE_MS)
             : latest,
         0,
@@ -218,7 +223,7 @@ export class RunEngine {
       const intents = activeIntents.value;
       const unconfirmed = new Set(
         intents
-          .filter((intent) => intent.state === 'unconfirmed')
+          .filter((intent) => intent.state === 'unconfirmed' && intent.kind !== 'steering')
           .map((intent) => intent.clientMessageId),
       );
       const messages = mergeDurableProjection(durableMessages.value, projectedMessages.value);
@@ -233,7 +238,7 @@ export class RunEngine {
           messages[index] = { ...message, interruptState: undefined };
       }
       const pending = intents
-        .filter((intent) => intent.kind !== 'tool-output' && !clientIDs.has(intent.clientMessageId))
+        .filter((intent) => !intent.kind && !clientIDs.has(intent.clientMessageId))
         .map((intent) => ({
           id: intent.id,
           role: 'user' as const,
@@ -252,7 +257,7 @@ export class RunEngine {
       const projection = this.activeProjection.value;
       return Boolean(
         projection &&
-        ['connecting', 'checking', 'streaming', 'cancelling'].includes(projection.run.status) &&
+        stoppableRun(projection.run) &&
         this.hasActiveResponseTransport(projection.run.sessionId, projection.run.responseId),
       );
     });
@@ -281,7 +286,7 @@ export class RunEngine {
       // receiving a contradictory status sample starts recovery; neither is a
       // terminal transition. Only a terminal response event/snapshot may make
       // this projection stop presenting as running.
-      return ['connecting', 'checking', 'streaming', 'cancelling'].includes(projection.run.status);
+      return stoppableRun(projection.run);
     });
     // Compatibility alias for consumers that mean "a response is running", not
     // "this tab currently owns an event-stream body".
@@ -289,18 +294,35 @@ export class RunEngine {
       () => this.runActive.value && this.services.networkState.value !== 'offline',
     );
     this.canStop = computed(() => {
-      if (
-        rushActive(this.activeRush.value) &&
-        this.activeRush.value?.session_id === sessionStore.activeSession.value?.id
-      )
-        return true;
+      const session = sessionStore.activeSession.value;
+      if (!session) return false;
+      const online = this.services.networkState.value !== 'offline';
+      const stop = this.stops.value[session.id];
+      if (stop) return online && stop.phase === 'unconfirmed';
       if (runningClientTools.value) return true;
-      const projection = this.activeProjection.value;
+      if (!online) return false;
+      const rush = this.activeRush.value;
       return Boolean(
-        this.streaming.value &&
-        projection &&
-        !projection.run.responseId.startsWith('pending_') &&
-        ['connecting', 'streaming', 'cancelling'].includes(projection.run.status),
+        this.stoppableRush(
+          session.id,
+          this.activeProjection.value?.run.responseId || session.activeResponseId,
+          rush,
+        ) ||
+        stoppableRun(this.activeProjection.value?.run) ||
+        (session.activeRun && session.activeResponseId) ||
+        this.backgroundStop.value[session.id],
+      );
+    });
+    this.canRush = computed(() => {
+      const run = this.activeProjection.value?.run;
+      return Boolean(
+        run &&
+        !this.stops.value[run.sessionId] &&
+        !this.stoppableRush(run.sessionId, run.responseId, this.activeRush.value) &&
+        this.steeringCapabilities.value[run.sessionId]?.can_rush &&
+        this.steering.value.some(
+          (entry) => entry.sessionId === run.sessionId && entry.state === 'pending',
+        ),
       );
     });
     this.compacting = computed(() =>
@@ -314,7 +336,12 @@ export class RunEngine {
       const projection = this.activeProjection.value;
       const responseId =
         projection?.run.responseId || sessionStore.activeSession.value?.activeResponseId;
-      return Boolean(this.runActive.value && responseId && !responseId.startsWith('pending_'));
+      return Boolean(
+        !this.stops.value[sessionStore.activeSessionId.value] &&
+        this.runActive.value &&
+        responseId &&
+        !responseId.startsWith('pending_'),
+      );
     });
     this.runLivenessUnknown = computed(() => {
       const projection = this.activeProjection.value;
@@ -333,19 +360,22 @@ export class RunEngine {
     });
     this.sendBlocked = computed(() => {
       const projection = this.activeProjection.value;
-      const projectedRunPending = Boolean(
-        projection &&
-        ['connecting', 'checking', 'streaming', 'cancelling'].includes(projection.run.status) &&
-        !this.canSteer.value,
-      );
+      const sessionId = sessionStore.activeSessionId.value;
+      const projectedRunPending = stoppableRun(projection?.run) && !this.canSteer.value;
       return (
         (this.compacting.value && !this.canSteer.value) ||
         composer.sendPending.value ||
+        Boolean(this.stops.value[sessionId]) ||
         runningClientTools.value ||
         projectedRunPending ||
         Boolean(sessionStore.activeSession.value?.activeRun && !this.canSteer.value) ||
         unconfirmedSendBlocked.value ||
-        activeIntents.value.some((intent) => intent.state === 'checking')
+        activeIntents.value.some((intent) => intent.state === 'checking') ||
+        this.steering.value.some(
+          (entry) =>
+            entry.sessionId === sessionId &&
+            ['sending', 'unconfirmed', 'removing'].includes(entry.state),
+        )
       );
     });
     // Leaving a conversation or hiding the tab releases response transports;
@@ -505,7 +535,7 @@ export class RunEngine {
     }
   }
 
-  private setSteering(entries: PendingSteering[]): void {
+  setSteering(entries: PendingSteering[]): void {
     this.steeringRevision += 1;
     this.steering.value = entries;
   }
@@ -517,20 +547,55 @@ export class RunEngine {
   ): void {
     if (expectedRevision !== undefined && expectedRevision !== this.steeringRevision) return;
     state = normalizeSteering(state);
+    const rush = recordValue(state.active_rush) as unknown as RushOperation | null;
+    this.reconcileRush(
+      sessionId,
+      rush,
+      state.stopping === true ? undefined : state.active_response_id,
+    );
+    this.reconcileStop(sessionId, state);
+    if (typeof state.can_stop_background === 'boolean')
+      this.backgroundStop.value = {
+        ...this.backgroundStop.peek(),
+        [sessionId]: state.can_stop_background,
+      };
+    if (Array.isArray(state.unsent_steering)) {
+      const unsent = (state.unsent_steering as UnsentSteering[]).filter(
+        (entry) =>
+          entry?.status === 'unsent' &&
+          typeof entry.id === 'string' &&
+          typeof entry.text === 'string',
+      );
+      this.unsentSteering.value = { ...this.unsentSteering.peek(), [sessionId]: unsent };
+      const ids = new Set(unsent.map(({ id }) => id));
+      for (const id of ids) this.acceptSteering(sessionId, id);
+      const queue = this.steering.peek();
+      if (queue.some((entry) => entry.sessionId === sessionId && ids.has(entry.id)))
+        this.setSteering(
+          queue.filter((entry) => entry.sessionId !== sessionId || !ids.has(entry.id)),
+        );
+    }
     const capability = recordValue(state.steering);
     if (capability)
       this.steeringCapabilities.value = {
         ...this.steeringCapabilities.peek(),
         [sessionId]: capability,
       };
-    const rush = recordValue(state.active_rush) as unknown as RushOperation | null;
-    if (rush)
-      void loadSteeringActions()
-        .then(({ reconcileRush }) => reconcileRush(this.steeringActions(), rush))
-        .catch(() => undefined);
+    const projection = this.runs.peek()[sessionId];
+    const epoch = Number(state.run_epoch);
+    if (
+      projection &&
+      projection.run.responseId === state.active_response_id &&
+      Number.isSafeInteger(epoch) &&
+      epoch > projection.run.epoch
+    )
+      this.runs.value = {
+        ...this.runs.peek(),
+        [sessionId]: { ...projection, run: { ...projection.run, epoch } },
+      };
     if (!Object.hasOwn(state, 'pending_steering')) return;
     const rawEntries = array(state.pending_steering);
-    const committed = new Set(
+    const accounted = new Set(
       [
         ...(this.sessionStore.sessions.peek().find((session) => session.id === sessionId)
           ?.messages || []),
@@ -549,19 +614,109 @@ export class RunEngine {
         author: authorFrom(entry.author),
         state: 'pending' as const,
       }))
-      .filter((entry) => entry.id && !committed.has(entry.id));
-    const remoteIDs = new Set(remote.map((entry) => entry.id));
-    const retained = this.steering
-      .peek()
       .filter(
-        (entry) =>
-          entry.sessionId !== sessionId ||
-          entry.state === 'sending' ||
-          (entry.state === 'failed' && !committed.has(entry.id)) ||
-          remoteIDs.has(entry.id),
+        (entry) => entry.id && !accounted.has(entry.id) && !this.removedSteering.has(entry.id),
       );
-    const retainedIDs = new Set(retained.map((entry) => entry.id));
-    this.setSteering([...retained, ...remote.filter((entry) => !retainedIDs.has(entry.id))]);
+    for (const id of accounted) this.acceptSteering(sessionId, id);
+    const remoteIDs = new Set(remote.map((entry) => entry.id));
+    // Absence alone proves nothing while a delayed POST can still arrive.
+    // Once the source is gone, remove the local guard but keep the draft.
+    if (!state.stopping && !rushActive(rush)) {
+      for (const intent of this.pendingIntents.peek()[sessionId] || []) {
+        const fence = intent.steering;
+        if (
+          fence?.responseId &&
+          intent.state !== 'checking' &&
+          !remoteIDs.has(intent.clientMessageId) &&
+          (state.active_run === false ||
+            (state.active_response_id && state.active_response_id !== fence.responseId) ||
+            epoch > fence.epoch)
+        ) {
+          this.retireSteering(sessionId, intent.clientMessageId);
+          accounted.add(intent.clientMessageId);
+        }
+      }
+    }
+    this.setSteering([
+      ...remote.map((entry) => this.observeQueuedSteering(entry)),
+      ...this.steering
+        .peek()
+        .filter(
+          (entry) =>
+            entry.sessionId !== sessionId ||
+            (entry.state !== 'pending' && !remoteIDs.has(entry.id) && !accounted.has(entry.id)),
+        ),
+    ]);
+  }
+
+  steeringIntent(sessionId: string, id: string) {
+    return this.pendingIntents
+      .peek()
+      [sessionId]?.find((intent) => intent.kind === 'steering' && intent.clientMessageId === id);
+  }
+
+  acceptSteering(sessionId: string, id: string): void {
+    const intent = this.steeringIntent(sessionId, id);
+    if (!intent?.steering) return;
+    const { draftText, draftRevision } = intent.steering;
+    if (draftText !== undefined)
+      this.composer.clearSubmitted(
+        sessionId,
+        draftText,
+        intent.attachments || [],
+        sessionId,
+        draftRevision,
+        true,
+      );
+    this.steeringReceipts.get(id)?.();
+    this.retireSteering(sessionId, id);
+  }
+
+  private observeQueuedSteering(entry: PendingSteering): PendingSteering {
+    const existing = this.steering.peek().find((candidate) => candidate.id === entry.id);
+    const intent = this.steeringIntent(entry.sessionId, entry.id);
+    if (intent?.state === 'removing') {
+      void loadSteeringActions().then(({ removeSteering }) => removeSteering(this, entry, intent));
+      return { ...entry, state: 'removing' };
+    }
+    this.acceptSteering(entry.sessionId, entry.id);
+    return {
+      ...entry,
+      content: entry.content || existing?.content || '',
+      author: entry.author || existing?.author,
+    };
+  }
+
+  async readSteeringState(sessionId: string): Promise<void> {
+    if (this.disposed) return;
+    const revision = this.steeringRevision;
+    const state = await this.services.endpoints.sessionState(sessionId).catch(() => null);
+    if (this.disposed) return;
+    if (state) this.reconcilePendingSteering(sessionId, state, revision);
+    else if (revision === this.steeringRevision) {
+      const stop = this.stops.peek()[sessionId];
+      if (stop?.phase === 'settling') this.setStop(sessionId, { ...stop, phase: 'unconfirmed' });
+    }
+  }
+
+  private watchSteeringState(sessionId: string): void {
+    if (this.steeringChecks.has(sessionId)) return;
+    this.steeringChecks.add(sessionId);
+    this.services.schedule(async () => {
+      const shouldWatch = () => {
+        const op = this.rushes.peek()[sessionId];
+        return (
+          this.stops.peek()[sessionId]?.phase === 'settling' ||
+          (this.sessionStore.activeSessionId.peek() === sessionId &&
+            op?.session_id === sessionId &&
+            rushActive(op || null) &&
+            !this.stoppedRushes.has(op.rush_id))
+        );
+      };
+      if (shouldWatch()) await this.readSteeringState(sessionId);
+      this.steeringChecks.delete(sessionId);
+      if (shouldWatch()) this.watchSteeringState(sessionId);
+    }, 700);
   }
 
   async send(options: SendOptions = {}): Promise<void> {
@@ -574,26 +729,22 @@ export class RunEngine {
     if (
       (!inputText && !attachments.length && !options.contentParts?.length) ||
       this.streaming.value ||
-      this.sendBlocked.peek()
+      this.sendBlocked.peek() ||
+      (options.recoveredSteeringId &&
+        this.pendingIntents
+          .peek()
+          [composerDraftId]?.some(
+            (intent) => intent.clientMessageId === options.recoveredSteeringId,
+          ))
     )
       return;
-    const blockedAttachment = attachments.find(
-      (attachment) => attachment.status && attachment.status !== 'ready',
-    );
-    if (blockedAttachment) {
-      this.services.toast(
-        blockedAttachment.error || `${blockedAttachment.name} is still being prepared.`,
-        'error',
-      );
-      return;
-    }
+    if (!this.composer.attachmentsReady(attachments)) return;
     // This reservation must happen before the first await. The run projection
     // cannot serve as the entry lock because attachment materialization yields.
     this.composer.sendPending.value = true;
-    const clientMessageId = uuid();
+    const clientMessageId = options.recoveredSteeringId || uuid();
     const requestId = uuid();
-    let admissionInstance = this.admissionInstance.peek();
-    let refreshedAdmission = false;
+    const admissionInstance = this.admissionInstance.peek();
 
     let session = this.sessionStore.activeSession.value;
     const newSession = !session;
@@ -696,29 +847,8 @@ export class RunEngine {
         composerDraftId,
         composerDraftRev,
       );
-    const run: ActiveRun = {
-      responseId: `pending_${uuid()}`,
-      sessionId,
-      epoch: 1,
-      status: 'connecting',
-      lastSequence: 0,
-      startedRev: session.transcriptRev || 0,
-      startedAt: Date.now(),
-      reconnects: 0,
-      requestId,
-    };
-    // Keep the initiating row in the live projection as well as the session.
-    // A selected-session hydration can briefly return pre-commit transcript
-    // bodies; the projection owns this row until the durable handoff catches up.
-    this.runs.value = {
-      ...this.runs.value,
-      [sessionId]: { ...initialProjection(run), messages: [optimistic] },
-    };
-    // Ownership changes before any previous controller is touched. The POST
-    // stream and every later subscription share this same generation.
-    const streamOwner = this.supervisors.begin(sessionId, run.responseId);
+    const streamOwner = this.beginAdmission(session, requestId, clientMessageId, optimistic);
     this.composer.sendPending.value = false;
-    let ownerID = sessionId;
     const parts = options.contentParts?.length ? options.contentParts : attachmentParts;
     const inputContent: unknown = parts.length
       ? [...parts, ...(inputText ? [{ type: 'input_text', text: inputText }] : [])]
@@ -732,6 +862,7 @@ export class RunEngine {
     const requestBody: Record<string, unknown> = {
       ...this.responseRequestBody(session),
       client_message_id: clientMessageId,
+      recover_unsent: options.recoveredSteeringId ? true : undefined,
       input: [
         {
           type: 'message',
@@ -741,118 +872,217 @@ export class RunEngine {
         },
       ],
     };
+    // Only a human submission can opt in. Shared request defaults are also used
+    // for steering, so never put this on the session or in responseRequestBody.
+    if (options.persistent) {
+      requestBody.persistent = true;
+      delete requestBody.reasoning;
+      delete requestBody.reasoning_effort;
+    }
+    // The registry belongs to the live extension host, not request defaults.
+    // Capture its immutable value once before admission (and any POST retry).
+    if (
+      options.fromComposer &&
+      !options.recoveredSteeringId &&
+      !requestBody.model_swap &&
+      !newSession &&
+      session.lastResponseId &&
+      session.origin === 'web' &&
+      session.mode === 'chat' &&
+      !session.archived &&
+      !session.delegated &&
+      !session.parentSessionId &&
+      !session.branchParentSessionId &&
+      this.sessionStore.activeSessionId.peek() === sessionId &&
+      this.sessionStore.activeSession.peek()?.lastResponseId === session.lastResponseId
+    ) {
+      const policy = this.host.contextPolicy(sessionId);
+      if (policy) requestBody.context_policy = policy;
+    }
     this.clientTools.userTurn(sessionId);
 
-    let unknownAttempts = 0;
-    const admissionDeadline = Date.now() + 100_000;
-    const restoreRejectedComposer = (): void => {
-      if (
-        !options.preserveComposer &&
-        this.sessionStore.activeSessionId.peek() === ownerID &&
-        !this.composer.prompt.peek()
-      ) {
-        this.composer.prompt.value = promptContent;
-        this.composer.attachments.value = attachments;
-        this.composer.persist();
-      }
+    await this.submitResponse(
+      streamOwner,
+      requestBody,
+      requestId,
+      clientMessageId,
+      admissionInstance,
+      {
+        attachments,
+        options,
+        notificationOrigin,
+        restoreDraft: () => {
+          if (
+            !options.preserveComposer &&
+            this.sessionStore.activeSessionId.peek() === sessionId &&
+            !this.composer.prompt.peek()
+          ) {
+            this.composer.prompt.value = promptContent;
+            this.composer.attachments.value = attachments;
+            this.composer.persist();
+          }
+        },
+      },
+    );
+  }
+
+  private beginAdmission(
+    session: Session,
+    requestId: string,
+    clientMessageId: string,
+    optimistic?: Message,
+    continuationOf?: string,
+  ) {
+    const sessionId = session.id;
+    const run: ActiveRun = {
+      responseId: `pending_${uuid()}`,
+      sessionId,
+      epoch: 1,
+      status: 'connecting',
+      lastSequence: 0,
+      startedRev: session.transcriptRev || 0,
+      startedAt: Date.now(),
+      reconnects: 0,
+      requestId,
+      clientMessageId,
+      continuationOf,
     };
-    const submit = async (signal: AbortSignal): Promise<void> => {
-      if (Date.now() >= admissionDeadline) {
-        this.pauseUnconfirmed(streamOwner, clientMessageId);
-        return;
-      }
+    // Keep the initiating row in the live projection as well as the session.
+    // A selected-session hydration can briefly return pre-commit transcript
+    // bodies; the projection owns this row until the durable handoff catches up.
+    this.runs.value = {
+      ...this.runs.value,
+      [sessionId]: { ...initialProjection(run), messages: optimistic ? [optimistic] : [] },
+    };
+    // Ownership changes before any previous controller is touched. The POST
+    // stream and every later subscription share this same generation.
+    return this.supervisors.begin(sessionId, run.responseId);
+  }
+
+  // Human input and client-tool results must have the same Stop boundary. A
+  // retry never changes the request id, handoff cursor or notification origin.
+  private async submitResponse(
+    streamOwner: StreamSupervisor,
+    requestBody: Record<string, unknown>,
+    requestId: string,
+    clientMessageId: string,
+    admissionInstance: string,
+    input: {
+      options?: SendOptions;
+      attachments?: Attachment[];
+      notificationOrigin?: Promise<Record<string, string>>;
+      restoreDraft?: () => void;
+      continuationOf?: string;
+    },
+  ): Promise<void> {
+    const { sessionId } = streamOwner;
+    const { options, continuationOf } = input;
+    const deadline = Date.now() + 100_000;
+    let unknownAttempts = 0;
+    let busyRetries = 0;
+    let refreshed = false;
+    const submit = async (): Promise<void> => {
+      if (this.admissionStop(streamOwner))
+        return this.pauseStoppedAdmission(streamOwner, clientMessageId);
+      if (Date.now() >= deadline) return this.pauseUnconfirmed(streamOwner, clientMessageId);
       try {
         const response = await this.createResponse(
           requestBody,
           sessionId,
           requestId,
-          signal,
-          notificationOrigin,
-          Math.min(30_000, admissionDeadline - Date.now()),
+          streamOwner.abort.signal,
+          input.notificationOrigin,
+          Math.min(30_000, deadline - Date.now()),
           admissionInstance,
         );
-        ownerID = await this.acceptCreatedResponse({
+        await this.acceptCreatedResponse({
           response,
           streamOwner,
           sessionId,
           clientMessageId,
           requestId,
-          attachments,
+          attachments: input.attachments,
           options,
           offersClientTools: 'tools' in requestBody,
         });
       } catch (sendError) {
         let error = sendError;
         if (!this.supervisors.owns(streamOwner)) return;
-        // Once x-response-id has been adopted, delivery is known and only the
-        // resumable response stream needs recovery.
-        if (!streamOwner.responseId.startsWith('pending_')) {
-          this.scheduleSupervisorRetry(streamOwner, error);
-          return;
-        }
-        if (this.definitiveSendRejection(error) && unknownAttempts > 0) {
-          this.pauseUnconfirmed(streamOwner, clientMessageId);
-          return;
-        }
-        if (staleAdmissionInstance(error)) {
-          // The first POST was rejected before admission. Only in this case
-          // may we refresh its fence; an ambiguous POST must keep the old one.
-          if (!refreshedAdmission) {
-            refreshedAdmission = true;
+        // After admission only the stream needs recovery. Before it, any earlier
+        // ambiguous POST rules out inferring rejection from the latest attempt.
+        if (!streamOwner.responseId.startsWith('pending_'))
+          return this.scheduleSupervisorRetry(streamOwner, error);
+        const rejected = definitiveRejection(error);
+        const stopped = this.admissionStop(streamOwner);
+        if (stopped && (!rejected || unknownAttempts))
+          return this.pauseStoppedAdmission(streamOwner, clientMessageId);
+        if (rejected && unknownAttempts) return this.pauseUnconfirmed(streamOwner, clientMessageId);
+        if (!stopped && !options?.recoveredSteeringId && staleAdmissionInstance(error)) {
+          if (!refreshed && (!continuationOf || admissionInstance)) {
+            refreshed = true;
             const instance = await this.refreshRejectedAdmissionInstance(admissionInstance);
             if (!this.supervisors.owns(streamOwner)) return;
             if (instance) {
               admissionInstance = instance;
-              await submit(signal);
-              return;
+              return submit();
             }
           }
-          error = new APIError(
-            'The server restarted before your message was sent. Your draft is still available; please try sending again.',
-            409,
-            '',
-            'server_instance_changed',
-          );
+          if (!continuationOf)
+            error = new APIError(
+              'The server restarted before your message was sent. Your draft is still available; please try sending again.',
+              409,
+              '',
+              'server_instance_changed',
+            );
         }
-        if (this.definitiveSendRejection(error)) {
-          options.onTransportFailed?.(error);
-          this.rollbackOptimisticIntent(ownerID, clientMessageId);
-          this.failRun(ownerID, error);
-          restoreRejectedComposer();
+        const busy = continuationOf && !stopped && sessionBusy(error);
+        const wait = busy ? CONTINUATION_BUSY_RETRY_MS[busyRetries++] : undefined;
+        if (rejected && wait === undefined) {
+          if (stopped) this.setStop(sessionId);
+          options?.onTransportFailed?.(error);
+          if (continuationOf) this.retireIntent(sessionId, clientMessageId);
+          else this.rollbackOptimisticIntent(sessionId, clientMessageId);
+          this.failRun(sessionId, error);
+          input.restoreDraft?.();
           this.supervisors.retire(streamOwner);
+          if (continuationOf && !stopped)
+            await this.abortToolContinuation(continuationOf).catch((e) => {
+              if (!this.disposed)
+                this.services.toast(`Could not confirm stop: ${errorMessage(e)}`, 'error');
+            });
           return;
         }
-
-        // A browser transport exception is not evidence that the mutation was
-        // rejected. Keep the idempotency key and intent, expose a durable
-        // checking state, and replay exactly the same logical operation.
-        unknownAttempts += 1;
-        if (!admissionInstance || unknownAttempts >= 3 || Date.now() >= admissionDeadline) {
-          this.pauseUnconfirmed(streamOwner, clientMessageId);
-          return;
+        if (
+          !busy &&
+          (options?.recoveredSteeringId ||
+            !admissionInstance ||
+            ++unknownAttempts >= 3 ||
+            Date.now() >= deadline)
+        )
+          return this.pauseUnconfirmed(streamOwner, clientMessageId);
+        if (!continuationOf) {
+          this.markIntentChecking(sessionId, clientMessageId);
+          const projection = this.runs.peek()[sessionId];
+          if (projection)
+            this.runs.value = {
+              ...this.runs.peek(),
+              [sessionId]: {
+                ...projection,
+                phase: 'Checking whether this was sent…',
+                run: { ...projection.run, status: 'checking', error: undefined },
+              },
+            };
         }
-        this.markIntentChecking(ownerID, clientMessageId);
-        const projection = this.runs.peek()[ownerID];
-        if (projection)
-          this.runs.value = {
-            ...this.runs.peek(),
-            [ownerID]: {
-              ...projection,
-              phase: 'Checking whether this was sent…',
-              run: { ...projection.run, status: 'checking', error: undefined },
-            },
-          };
         this.supervisors.scheduleRetry(
           streamOwner,
           () => {
-            const retryAbort = this.supervisors.replaceAbort(streamOwner);
-            if (retryAbort) void submit(retryAbort.signal);
+            if (this.supervisors.replaceAbort(streamOwner)) void submit();
           },
-          unknownAttempts === 1 ? 1_000 : 3_000,
+          wait ?? (unknownAttempts === 1 ? 1_000 : 3_000),
         );
       }
     };
-    await submit(streamOwner.abort.signal);
+    await submit();
   }
 
   /**
@@ -964,15 +1194,6 @@ export class RunEngine {
     return '';
   }
 
-  private definitiveSendRejection(error: unknown): boolean {
-    return (
-      error instanceof APIError &&
-      error.status >= 400 &&
-      error.status < 500 &&
-      ![408, 425, 429].includes(error.status)
-    );
-  }
-
   private async acceptCreatedResponse(input: {
     response: Response;
     streamOwner: StreamSupervisor;
@@ -982,7 +1203,7 @@ export class RunEngine {
     attachments?: Attachment[];
     options?: SendOptions;
     offersClientTools: boolean;
-  }): Promise<string> {
+  }): Promise<void> {
     const {
       response,
       streamOwner,
@@ -1001,19 +1222,22 @@ export class RunEngine {
         `Response request returned ${response.status}`,
       );
       if (response.status === 409 && error.type === 'client_message_already_committed') {
-        if (!this.supervisors.owns(streamOwner)) return streamOwner.sessionId;
+        if (!this.supervisors.owns(streamOwner)) return;
         const runs = { ...this.runs.peek() };
         if (runs[sessionId]?.run.responseId === streamOwner.responseId) {
           delete runs[sessionId];
           this.runs.value = runs;
         }
+        if (this.admissionStop(streamOwner))
+          this.pauseStoppedAdmission(streamOwner, clientMessageId);
         this.retireIntent(sessionId, clientMessageId);
         this.supervisors.retire(streamOwner);
         await this.host.loadSession(sessionId);
-        return sessionId;
+        return;
       }
       throw error;
     }
+    const stop = this.admissionStop(streamOwner);
     const durableSessionId = response.headers.get('x-session-id') || sessionId;
     const rawSessionNumber = Number(response.headers.get('x-session-number'));
     const sessionNumber =
@@ -1021,13 +1245,13 @@ export class RunEngine {
     const responseId = response.headers.get('x-response-id') || '';
     if (!responseId) throw new Error('Server did not return a response id.');
     options.onTransportStarted?.();
-    this.composer.releaseResources(attachments, true);
-    if (!this.supervisors.owns(streamOwner)) return streamOwner.sessionId;
-    if (!this.supervisors.adoptResponse(streamOwner, responseId)) return streamOwner.sessionId;
-    if (offersClientTools) this.clientTools.recordOffer(responseId);
+    this.composer.releaseResources(attachments);
+    if (!this.supervisors.owns(streamOwner)) return;
+    if (!this.supervisors.adoptResponse(streamOwner, responseId)) return;
+    if (offersClientTools && !stop) this.clientTools.recordOffer(responseId);
     let ownerID = sessionId;
     if (durableSessionId !== sessionId) {
-      if (!this.supervisors.rekey(streamOwner, durableSessionId)) return streamOwner.sessionId;
+      if (!this.supervisors.rekey(streamOwner, durableSessionId)) return;
       this.rekeySession(sessionId, durableSessionId, undefined, sessionNumber);
       ownerID = durableSessionId;
     } else if (sessionNumber) {
@@ -1061,19 +1285,23 @@ export class RunEngine {
         },
       },
     };
+    if (stop) {
+      if (ownerID !== sessionId) this.setStop(sessionId);
+      await this.dispatchStop(ownerID, { phase: 'requesting', responseId });
+      return;
+    }
     if (!this.followsResponse(ownerID, responseId)) {
       // The user left before admission finished; the run continues server-side.
       this.parkResponse(streamOwner);
-      return ownerID;
+      return;
     }
     const transportGeneration = streamOwner.transportGeneration;
     this.markResponseTransportActive(ownerID, responseId, transportGeneration);
     await this.consumeResponseBody(response.body, streamOwner, transportGeneration);
-    if (!this.supervisors.ownsTransport(streamOwner, transportGeneration)) return ownerID;
+    if (!this.supervisors.ownsTransport(streamOwner, transportGeneration)) return;
     const current = this.runs.value[ownerID];
     if (current && ['connecting', 'streaming'].includes(current.run.status))
       await this.recoverSupervisor(streamOwner);
-    return ownerID;
   }
 
   private markIntentChecking(
@@ -1126,8 +1354,10 @@ export class RunEngine {
 
   /** User-acknowledged uncertainty, not rejection or server cancellation. */
   dismissUnconfirmed(sessionId: string): void {
+    const stop = this.stops.peek()[sessionId];
+    if (stop?.phase === 'unconfirmed' && stop.clientMessageId) this.setStop(sessionId);
     for (const intent of this.pendingIntents.peek()[sessionId] || [])
-      if (intent.state === 'unconfirmed')
+      if (intent.state === 'unconfirmed' && intent.kind !== 'steering')
         this.trackIntent(sessionId, { ...intent, state: 'dismissed-unconfirmed' });
     const projection = this.runs.peek()[sessionId];
     if (projection?.run.status === 'unconfirmed') {
@@ -1244,7 +1474,12 @@ export class RunEngine {
   }
 
   async streamResponse(responseId: string, sessionId: string, after: number): Promise<void> {
-    if (this.retiredResponses.has(responseId) || !this.followsResponse(sessionId, responseId))
+    if (
+      this.retiredResponses.has(responseId) ||
+      this.locallyStoppedResponses.has(responseId) ||
+      this.stops.peek()[sessionId] ||
+      !this.followsResponse(sessionId, responseId)
+    )
       return;
     const current = this.supervisors.current(sessionId);
     if (
@@ -1506,6 +1741,7 @@ export class RunEngine {
     }
     if (event.type === 'response.steering') {
       const clientID = String(event.client_message_id || event.steering_id || '');
+      this.acceptSteering(sessionId, clientID);
       this.setSteering(this.steering.value.filter((entry) => entry.id !== clientID));
     }
     if (event.type === 'response.steering.queued') {
@@ -1523,33 +1759,18 @@ export class RunEngine {
             .map((message) => message.clientMessageId)
             .filter((id): id is string => Boolean(id)),
         );
-        if (!committed.has(clientID)) {
-          const existing = this.steering.peek().find((entry) => entry.id === clientID);
-          if (!existing) {
-            const content = String(event.text ?? event.content ?? event.message ?? '').trim();
-            this.setSteering([
-              ...this.steering.peek(),
-              {
-                id: clientID,
-                sessionId,
-                content,
-                state: 'pending',
-                author: authorFrom(event.author),
-              },
-            ]);
-          } else if (existing.state === 'sending') {
-            this.setSteering(
-              this.steering.peek().map((entry) =>
-                entry.id === clientID
-                  ? {
-                      ...entry,
-                      state: 'pending' as const,
-                      ...(authorFrom(event.author) ? { author: authorFrom(event.author) } : {}),
-                    }
-                  : entry,
-              ),
-            );
-          }
+        if (!committed.has(clientID) && !this.removedSteering.has(clientID)) {
+          const queued = this.observeQueuedSteering({
+            id: clientID,
+            sessionId,
+            content: String(event.text ?? event.content ?? event.message ?? '').trim(),
+            state: 'pending',
+            author: authorFrom(event.author),
+          });
+          this.setSteering([
+            ...this.steering.peek().filter((entry) => entry.id !== clientID),
+            queued,
+          ]);
           // Admission invalidates an earlier empty-queue capability snapshot,
           // exactly like typed steering admission in steering-actions.
           const capability = this.steeringCapabilities.peek()[sessionId];
@@ -1664,75 +1885,23 @@ export class RunEngine {
     try {
       const steeringRevision = this.steeringRevision;
       const stateRequest = this.services.endpoints.sessionState(sessionId).catch(() => null);
-      const selected = await this.services.endpoints.selectedSession(sessionId);
+      const [selected, { mergeTranscript }] = await Promise.all([
+        this.services.endpoints.selectedSession(sessionId),
+        import('./response-recovery'),
+      ]);
       if (expectedResponseId && this.runs.peek()[sessionId]?.run.responseId !== expectedResponseId)
         return;
-      const source = recordValue(selected.selected_session);
-      const sideload = recordValue(selected.selected_transcript);
-      const bodies = recordValue(sideload?.bodies);
-      if (!source || !bodies) return;
-      const incomingRevision = Number(bodies.rev ?? source.transcript_rev ?? source.rev);
-      const incoming = {
-        ...this.sessionStore.sessionFrom({
-          ...source,
-          // The bodies revision is the generation of the messages being installed.
-          // Prefer it over summary metadata, which may have advanced independently.
-          transcript_rev: bodies.rev ?? source.transcript_rev ?? source.rev,
-          messages: listFrom(bodies, 'messages', 'items'),
-        }),
-        olderTranscriptAnchors: olderTranscriptAnchors(sideload || {}),
-        ...(Number.isFinite(incomingRevision) ? { messageBodiesRev: incomingRevision } : {}),
-      };
-      const incomingRev = incoming.messageBodiesRev || 0;
-      const currentSession = this.sessionStore.sessions
-        .peek()
-        .find((session) => session.id === sessionId);
-      const currentRev = currentSession?.messageBodiesRev ?? currentSession?.transcriptRev ?? 0;
-      if (incomingRev < currentRev) return;
-      // Never combine a terminal projection with transcript bodies whose
-      // generation cannot prove that they contain the durable handoff.
-      if (targetRev && incomingRev < targetRev) return;
       const projection = this.runs.peek()[sessionId];
-      const finalRev = projection?.run.finalRev || 0;
-      const retireProjection = Boolean(
-        projection &&
-        ['completed', 'cancelled', 'failed'].includes(projection.run.status) &&
-        projection.run.durableHandoff === true &&
-        finalRev > 0 &&
-        incomingRev >= finalRev,
+      const incoming = mergeTranscript(
+        selected,
+        sessionId,
+        targetRev,
+        preserveLiveRun || stoppableRun(projection?.run),
+        this.sessionStore,
+        this.runs,
+        this.retiredResponses,
       );
-      const preserveCurrentLiveRun = Boolean(
-        preserveLiveRun ||
-        (projection &&
-          ['connecting', 'checking', 'streaming', 'cancelling'].includes(projection.run.status)),
-      );
-      batch(() => {
-        this.sessionStore.update(sessionId, (session) =>
-          // Selected-session payloads own transcript bodies, not live response
-          // ownership. An active projection remains the lifecycle authority
-          // until a terminal event/snapshot is installed.
-          this.sessionStore.mergeSession(session, incoming, true, preserveCurrentLiveRun),
-        );
-        if (retireProjection && projection) {
-          this.retiredResponses.add(projection.run.responseId);
-          // Keep only compact terminal run-center history. Durable transcript
-          // bodies are now authoritative, so retaining projected messages can
-          // duplicate old rows that predate response identity metadata.
-          const summary = [...projection.messages]
-            .reverse()
-            .find((message) => message.role === 'assistant' && message.content.trim())
-            ?.content.trim()
-            .slice(0, 160);
-          this.runs.value = {
-            ...this.runs.peek(),
-            [sessionId]: {
-              ...projection,
-              messages: [],
-              run: { ...projection.run, summary: summary || projection.run.summary },
-            },
-          };
-        }
-      });
+      if (!incoming) return;
       this.reconcileLoadedIntents(
         sessionId,
         incoming.messages,
@@ -1776,6 +1945,13 @@ export class RunEngine {
   }
 
   async resumeResponse(sessionId: string, responseId: string): Promise<void> {
+    const admission = this.supervisors.current(sessionId);
+    if (
+      admission?.responseId.startsWith('pending_') ||
+      this.stops.peek()[sessionId] ||
+      this.locallyStoppedResponses.has(responseId)
+    )
+      return;
     if (this.retiredResponses.has(responseId) || !this.followsResponse(sessionId, responseId))
       return;
     const projected = this.runs.peek()[sessionId];
@@ -1824,7 +2000,7 @@ export class RunEngine {
       session.activeResponseId ||
       (transcriptRev > 0 && (session.messageBodiesRev || 0) < transcriptRev) ||
       projection?.run.responseId !== responseId ||
-      !['connecting', 'checking', 'streaming', 'cancelling'].includes(projection.run.status)
+      !stoppableRun(projection.run)
     )
       return;
 
@@ -1872,334 +2048,27 @@ export class RunEngine {
     const { sessionId, responseId } = owner;
     const sampledActivity = this.sessionStore.activity.capture();
     try {
-      const snapshot = await this.services.endpoints.response(responseId, abort.signal);
+      const [snapshot, { projectSnapshot, installSnapshot }] = await Promise.all([
+        this.services.endpoints.response(responseId, abort.signal),
+        import('./response-recovery'),
+      ]);
       if (!this.supervisors.ownsTransport(owner, transportGeneration) || abort.signal.aborted)
         return;
       const activity = recordValue(snapshot.activity);
       if (activity && (snapshot.status === 'in_progress' || activity.status !== 'running'))
         this.sessionStore.activity.observe(sessionId, activity, sampledActivity);
-      const recovery = recordValue(snapshot.recovery) || {};
-      const existing =
-        this.runs.value[sessionId] ||
-        initialProjection({
-          responseId,
-          sessionId,
-          epoch: Number(snapshot.run_epoch) || 1,
-          status: 'streaming',
-          lastSequence: 0,
-          startedRev: Number(snapshot.started_rev) || 0,
-          startedAt: Number(snapshot.started_at) || undefined,
-          endedAt: Number(snapshot.ended_at) || undefined,
-          reconnects: 0,
-        });
-      const rawMessages = listFrom(recovery, 'messages').length
-        ? listFrom(recovery, 'messages')
-        : listFrom(snapshot, 'messages');
-      const projected: Message[] = rawMessages
-        .map((raw, index) => {
-          if (Array.isArray(raw.parts))
-            return convertServerMessages([raw], {
-              rebaseAssetURL: (url) => rebaseHubAssetURL(this.services.config, url),
-            })[0];
-          const clientMessageId = String(raw.clientMessageId || raw.client_message_id || '').trim();
-          const projectedResponseId = String(
-            raw.responseId || raw.response_id || responseId,
-          ).trim();
-          const segmentOrdinal = Number(
-            raw.assistantSegmentOrdinal ?? raw.assistant_segment_ordinal,
-          );
-          const segmentStartSequence = Number(
-            raw.segmentStartSequence ?? raw.segment_start_sequence,
-          );
-          const segmentEndSequence = Number(raw.segmentEndSequence ?? raw.segment_end_sequence);
-          const interruptState = String(raw.interruptState || raw.interrupt_state || '').trim();
-          const rawRole = String(raw.role || 'assistant');
-          const role = rawRole === 'compaction-ref' ? 'compaction-boundary' : rawRole;
-          const eventSequence = Number(
-            raw.eventSequence ?? raw.event_sequence ?? raw.compaction_sequence,
-          );
-          const compactionSeq = Number(raw.compactionSeq ?? raw.compaction_seq);
-          const compactionCount = Number(raw.compactionCount ?? raw.compaction_count);
-          const recoveredAt = Date.now();
-          const tools = Array.isArray(raw.tools)
-            ? raw.tools.map((value) => {
-                const tool = recordValue(value) || {};
-                const status = String(tool.status || 'running') as ToolCall['status'];
-                const rawDuration = tool.durationMs ?? tool.duration_ms;
-                const durationMs =
-                  rawDuration == null ? undefined : Math.max(0, Number(rawDuration));
-                const reportedStart = Number(tool.startedAt ?? tool.started_at) || undefined;
-                const subagentProgress = responseSubagentProgress(
-                  tool.subagentProgress ?? tool.subagent_progress,
-                );
-                const startedAt =
-                  status === 'running' && durationMs !== undefined && Number.isFinite(durationMs)
-                    ? recoveredAt - durationMs
-                    : reportedStart;
-                return {
-                  ...tool,
-                  id: String(tool.id || ''),
-                  name: String(tool.name || 'tool'),
-                  status,
-                  ...(subagentProgress ? { subagentProgress } : {}),
-                  ...(startedAt ? { startedAt } : {}),
-                  ...(Number(tool.endedAt ?? tool.ended_at)
-                    ? { endedAt: Number(tool.endedAt ?? tool.ended_at) }
-                    : {}),
-                  ...(durationMs !== undefined && Number.isFinite(durationMs)
-                    ? { durationMs }
-                    : {}),
-                } satisfies ToolCall;
-              })
-            : undefined;
-          return {
-            ...raw,
-            id: String(raw.id || `${responseId}:snapshot:${index}`),
-            role,
-            content:
-              role === 'compaction-boundary'
-                ? String(raw.content || raw.text || 'Context compacted')
-                : String(raw.content || raw.text || ''),
-            created: Number(raw.created || raw.created_at) || Date.now(),
-            responseId: projectedResponseId || responseId,
-            ...(role === 'reasoning'
-              ? {
-                  reasoningKind: String(raw.kind || ''),
-                  reasoningTitle: String(raw.title || ''),
-                  reasoningIndex: Number(raw.reasoning_index) || 0,
-                }
-              : {}),
-            ...(tools ? { tools } : {}),
-            ...(clientMessageId ? { clientMessageId } : {}),
-            ...(Number.isFinite(segmentOrdinal) ? { assistantSegmentOrdinal: segmentOrdinal } : {}),
-            ...(Number.isFinite(segmentStartSequence) ? { segmentStartSequence } : {}),
-            ...(Number.isFinite(segmentEndSequence) ? { segmentEndSequence } : {}),
-            ...(Number.isFinite(eventSequence) ? { eventSequence } : {}),
-            ...(role === 'model-swap'
-              ? {
-                  boundaryId: String(raw.boundaryId || raw.boundary_id || '').trim(),
-                  fromProvider: String(raw.fromProvider || raw.from_provider || '').trim(),
-                  fromModel: String(raw.fromModel || raw.from_model || '').trim(),
-                  fromEffort: String(raw.fromEffort || raw.from_reasoning_effort || '').trim(),
-                  toProvider: String(raw.toProvider || raw.to_provider || '').trim(),
-                  toModel: String(raw.toModel || raw.to_model || '').trim(),
-                  toEffort: String(raw.toEffort || raw.to_reasoning_effort || '').trim(),
-                  swapStatus: String(raw.swapStatus || raw.swap_status || '').trim(),
-                  swapStrategy: String(raw.swapStrategy || raw.swap_strategy || '').trim(),
-                }
-              : {}),
-            ...(Number.isFinite(compactionSeq) ? { compactionSeq } : {}),
-            ...(Number.isFinite(compactionCount) ? { compactionCount } : {}),
-            ...(interruptState ? { interruptState } : {}),
-          } as Message;
-        })
-        .filter(Boolean);
-      const status = String(snapshot.status || 'in_progress');
-      let recoveredAskUser: AskUserPrompt | null = null;
-      let recoveredApproval: ApprovalPrompt | null = null;
-      let recoveredModelSwap: ResponseProjection['modelSwap'];
-      for (const entry of listFrom(recovery, 'events')) {
-        const eventType = String(entry.event || entry.type || '');
-        const payload = entry.payload ?? entry;
-        if (eventType === 'response.model_swap.progress')
-          recoveredModelSwap = projectModelSwapProgress(
-            recordValue(payload) || {},
-            recoveredModelSwap,
-          );
-        if (eventType === 'response.ask_user.prompt')
-          recoveredAskUser = askUserPrompt(payload, sessionId) || recoveredAskUser;
-        if (eventType === 'response.approval.prompt')
-          recoveredApproval = approvalPrompt(payload, sessionId) || recoveredApproval;
-      }
-      const terminal = ['completed', 'cancelled', 'failed'].includes(status);
-      if (terminal) {
-        recoveredAskUser = null;
-        recoveredApproval = null;
-      }
-      const snapshotSequence = Math.max(
-        0,
-        Number(snapshot.last_sequence_number ?? recovery.sequence_number) || 0,
+      const result = projectSnapshot(
+        snapshot,
+        sessionId,
+        responseId,
+        this.runs.peek()[sessionId],
+        this.services.config,
       );
-      const snapshotError = recordValue(snapshot.error);
-      const snapshotUsage = recordValue(snapshot.usage);
-      let recoveredPlan = existing.plan;
-      for (const tool of projected.flatMap((message) => message.tools || [])) {
-        if (tool.name !== 'update_plan' || tool.status !== 'done' || tool.resultStatus === 'error')
-          continue;
-        try {
-          const value = JSON.parse(tool.arguments || '{}') as CurrentPlan;
-          if (Array.isArray(value.plan)) recoveredPlan = value;
-        } catch {
-          /* Preserve the last authoritative plan if recovered arguments are invalid. */
-        }
-      }
-      const next: ResponseProjection = {
-        ...existing,
-        askUser: recoveredAskUser,
-        approval: recoveredApproval,
-        modelSwap: terminal ? undefined : recoveredModelSwap,
-        plan: recoveredPlan,
-        pendingGuardian: {},
-        // The snapshot is authoritative for response output. Keep the initiating
-        // user row until transcript bodies contain the matching client id; the
-        // response recovery payload may legitimately omit that input row.
-        messages: retainInitiatingMessages(existing.messages, projected),
-        usage: Object.keys(snapshotUsage || {}).length
-          ? (snapshotUsage as ResponseProjection['usage'])
-          : null,
-        phase: undefined,
-        retry: undefined,
-        run: {
-          ...existing.run,
-          responseId,
-          epoch: Number(snapshot.run_epoch) || existing.run.epoch,
-          status:
-            status === 'failed'
-              ? 'failed'
-              : status === 'completed'
-                ? 'completed'
-                : status === 'cancelled'
-                  ? 'cancelled'
-                  : 'streaming',
-          lastSequence: snapshotSequence,
-          startedRev: Number(snapshot.started_rev) || existing.run.startedRev,
-          startedAt: Number(snapshot.started_at) || existing.run.startedAt,
-          endedAt: Number(snapshot.ended_at) || existing.run.endedAt,
-          finalRev: terminal ? Number(snapshot.final_rev) || 0 : undefined,
-          durableHandoff: terminal ? snapshot.durable_handoff === true : undefined,
-          continuationResponseId: String(snapshot.continuation_response_id || '') || undefined,
-          pendingToolCalls:
-            status === 'completed'
-              ? parsePendingToolCalls(snapshot.pending_client_calls)
-              : undefined,
-          error:
-            status === 'failed'
-              ? String(snapshotError?.message || existing.run.error || 'Response failed')
-              : undefined,
-        },
-      };
-      if (!this.supervisors.checkpoint(owner, transportGeneration, snapshotSequence)) return;
-      if (!terminal && !this.locallyStoppedResponses.has(responseId)) {
-        for (const call of listFrom(snapshot, 'pending_inline_client_tools')) {
-          this.clientTools.inlineRequested(sessionId, responseId, {
-            callId: String(call.call_id || ''),
-            name: String(call.name || ''),
-            arguments: String(call.arguments || '{}'),
-          });
-        }
-      }
+      const { next, terminal } = result;
+      if (!this.supervisors.checkpoint(owner, transportGeneration, next.run.lastSequence)) return;
       if (terminal) this.clearResponseTransport(sessionId, responseId);
-      const recoveredClientIDs = new Set(
-        projected
-          .map((message) => message.clientMessageId)
-          .filter((id): id is string => Boolean(id)),
-      );
-      if (recoveredClientIDs.size)
-        this.setSteering(
-          this.steering
-            .peek()
-            .filter((entry) => entry.sessionId !== sessionId || !recoveredClientIDs.has(entry.id)),
-        );
-      // Recovery must publish the continuation before terminal controls unlock.
-      // Older snapshots may omit it; preserve the known cursor (including an
-      // explicit clear) until authoritative session state arrives.
-      const knownContinuationId = this.sessionStore.sessions
-        .peek()
-        .find((session) => session.id === sessionId)?.lastResponseId;
-      const continuationId =
-        snapshot.continuation_response_id === undefined
-          ? knownContinuationId === undefined
-            ? responseId
-            : knownContinuationId
-          : String(snapshot.continuation_response_id || '').trim() || null;
-      batch(() => {
-        this.runs.value = { ...this.runs.peek(), [sessionId]: next };
-        this.retireCommittedIntents(sessionId, projected);
-        this.sessionStore.patch(sessionId, {
-          ...(snapshot.provider ? { activeProvider: String(snapshot.provider) } : {}),
-          ...(snapshot.model ? { activeModel: String(snapshot.model) } : {}),
-          ...(Object.hasOwn(snapshot, 'reasoning_effort')
-            ? { activeEffort: String(snapshot.reasoning_effort || '') }
-            : {}),
-        });
-        if (terminal)
-          this.sessionStore.patch(sessionId, {
-            activeResponseId: null,
-            activeRun: false,
-            lastResponseId: continuationId,
-          });
-      });
-      if (sessionId === this.sessionStore.activeSessionId.peek()) {
-        this.plans.current.value = recoveredPlan;
-        if (!recoveredPlan) {
-          this.plans.openState.value = false;
-          this.plans.seen.value = '';
-        }
-      }
-      if (terminal) {
-        this.retireIntent(sessionId);
-        const interactions = { ...this.interactionsStore.interactions.peek() };
-        let changed = false;
-        for (const [key, interaction] of Object.entries(interactions)) {
-          if (
-            interaction.sessionId === sessionId &&
-            interaction.responseId === responseId &&
-            ['waiting', 'dismissed', 'submitting', 'failed'].includes(interaction.state)
-          ) {
-            interactions[key] = {
-              ...interaction,
-              state: 'cancelled-by-agent',
-              outcome: 'Decision no longer needed',
-              resolvedAt: Date.now(),
-            };
-            changed = true;
-          }
-        }
-        if (changed) this.interactionsStore.interactions.value = interactions;
-      }
-      if (recoveredAskUser?.callId) {
-        this.interactionsStore.upsert(
-          'ask-user',
-          sessionId,
-          responseId,
-          recoveredAskUser.callId,
-          recoveredAskUser,
-        );
-        if (
-          sessionId === this.sessionStore.activeSessionId.peek() &&
-          this.interactionsStore.shouldOpen('ask-user', sessionId, recoveredAskUser.callId)
-        )
-          this.interactionsStore.askUser.value = recoveredAskUser;
-      } else if (this.interactionsStore.askUser.peek()?.sessionId === sessionId)
-        this.interactionsStore.askUser.value = null;
-      if (recoveredApproval?.id) {
-        this.interactionsStore.upsert(
-          'approval',
-          sessionId,
-          responseId,
-          recoveredApproval.id,
-          recoveredApproval,
-        );
-        if (
-          sessionId === this.sessionStore.activeSessionId.peek() &&
-          this.interactionsStore.shouldOpen('approval', sessionId, recoveredApproval.id)
-        )
-          this.interactionsStore.approval.value = recoveredApproval;
-      } else if (this.interactionsStore.approval.peek()?.sessionId === sessionId)
-        this.interactionsStore.approval.value = null;
-      for (const resolved of listFrom(recovery, 'resolved_interactions')) {
-        const requestId = String(resolved.request_id || '');
-        const kind = String(resolved.kind || '') === 'approval' ? 'approval' : 'ask-user';
-        if (requestId)
-          this.interactionsStore.resolve(
-            kind,
-            sessionId,
-            responseId,
-            requestId,
-            String(resolved.outcome || 'resolved'),
-            Number(resolved.resolved_at) || Date.now(),
-          );
-      }
+      installSnapshot(this, snapshot, result);
+      if (terminal) this.retireIntent(sessionId);
       this.supervisors.finishRecovery(owner);
       if (!this.supervisors.ownsTransport(owner, transportGeneration)) return;
       if (next.run.status === 'streaming') {
@@ -2234,36 +2103,105 @@ export class RunEngine {
     }
   }
 
+  private setStop(sessionId: string, stop?: StopRequest): void {
+    const next = { ...this.stops.peek() };
+    if (stop) next[sessionId] = stop;
+    else delete next[sessionId];
+    this.stops.value = next;
+    this.steeringRevision += 1;
+  }
+
+  private admissionStop(owner: StreamSupervisor): StopRequest | undefined {
+    const stop = this.stops.peek()[owner.sessionId];
+    return stop?.responseId === owner.responseId && owner.responseId.startsWith('pending_')
+      ? stop
+      : undefined;
+  }
+
+  private pauseStoppedAdmission(owner: StreamSupervisor, clientMessageId: string): void {
+    const stop = this.admissionStop(owner);
+    this.pauseUnconfirmed(owner, clientMessageId);
+    if (stop) {
+      const unknown = { ...stop, phase: 'unconfirmed' as const };
+      this.setStop(owner.sessionId, unknown);
+      void this.readSteeringState(owner.sessionId);
+    }
+  }
+
+  private stoppableRush(
+    sessionId: string,
+    responseId: string | null | undefined,
+    rush: RushOperation | null,
+  ): rush is RushOperation {
+    return (
+      rush?.session_id === sessionId &&
+      (rushActive(rush) ||
+        (rush.status === 'unconfirmed' && rush.source_response_id === responseId))
+    );
+  }
+
   async cancel(): Promise<void> {
-    const rush = this.activeRush.peek();
-    if (
-      rushActive(rush) &&
-      rush &&
-      rush.session_id === this.sessionStore.activeSession.peek()?.id
-    ) {
-      try {
-        this.activeRush.value = await this.services.endpoints.cancelRush(
-          rush.session_id,
-          rush.rush_id,
-        );
-      } catch (error) {
-        this.services.toast(error, 'error');
-      }
+    const session = this.sessionStore.activeSession.peek();
+    if (!session) return;
+    const sessionId = session.id;
+    const previousStop = this.stops.peek()[sessionId];
+    if (previousStop) {
+      if (previousStop.phase !== 'unconfirmed') return;
+      if (
+        (!previousStop.sessionTarget && !previousStop.responseId) ||
+        previousStop.responseId?.startsWith('pending_')
+      )
+        await this.readSteeringState(sessionId);
+      else await this.dispatchStop(sessionId, previousStop);
       return;
     }
-    const stoppedTools = this.clientTools.stop(this.sessionStore.activeSessionId.peek());
-    const projection = this.activeProjection.value;
+    const rush = this.activeRush.peek();
+    const projection = this.runs.peek()[sessionId];
+    const stoppedTools = this.clientTools.stop(sessionId);
     if (
-      !projection ||
-      (!stoppedTools &&
-        !['connecting', 'checking', 'streaming', 'cancelling'].includes(projection.run.status))
-    )
+      this.stoppableRush(sessionId, projection?.run.responseId || session.activeResponseId, rush)
+    ) {
+      this.markRushStopped(rush);
+      await this.dispatchStop(sessionId, {
+        phase: 'requesting',
+        responseId: projection?.run.responseId || rush.source_response_id,
+        sessionTarget: {
+          expected_response_id: rush.source_response_id,
+          expected_run_epoch: rush.source_run_epoch,
+          rush_id: rush.rush_id,
+        },
+      });
       return;
-    const { sessionId, responseId } = projection.run;
-    const serverResponseId = responseId.startsWith('pending_')
-      ? projection.run.continuationOf || responseId
-      : responseId;
+    }
+    const run = projection?.run;
+    if (run?.responseId.startsWith('pending_') && stoppableRun(run)) {
+      // Let the admission finish, but suppress any retries after Stop. Its
+      // predecessor (including a pending client-tool handoff) is never targeted.
+      this.setStop(sessionId, {
+        phase: 'waiting',
+        responseId: run.responseId,
+        clientMessageId: run.clientMessageId,
+      });
+      return;
+    }
+    const responseId =
+      stoppableRun(run) || stoppedTools
+        ? run?.responseId
+        : session.activeRun
+          ? session.activeResponseId
+          : undefined;
+    if (responseId && !responseId.startsWith('pending_'))
+      await this.dispatchStop(sessionId, { phase: 'requesting', responseId });
+    else if (this.backgroundStop.peek()[sessionId])
+      await this.dispatchStop(sessionId, { phase: 'requesting', sessionTarget: {} });
+  }
+
+  private stopProjection(sessionId: string, responseId: string): void {
+    const projection = this.runs.peek()[sessionId];
     this.locallyStoppedResponses.add(responseId);
+    this.clientTools.abandon(responseId);
+    this.supervisors.cancel(sessionId, responseId);
+    if (projection?.run.responseId !== responseId) return;
     this.runs.value = {
       ...this.runs.value,
       [sessionId]: {
@@ -2288,75 +2226,209 @@ export class RunEngine {
         run: { ...projection.run, status: 'cancelled' },
       },
     };
-    this.supervisors.cancel(sessionId, responseId);
+  }
+
+  private async dispatchStop(sessionId: string, target: StopRequest): Promise<void> {
+    const request = { ...target, phase: 'requesting' as const };
+    this.setStop(sessionId, request);
+    const { responseId, sessionTarget } = request;
+    if (responseId) this.stopProjection(sessionId, responseId);
+    let phase: StopRequest['phase'] = 'settling';
     try {
-      const result = await this.services.endpoints.cancelResponse(serverResponseId);
-      const authoritativeStatus = String(result.status || '');
+      const result = sessionTarget
+        ? await this.services.endpoints.stopSession(sessionId, sessionTarget)
+        : await this.services.endpoints.cancelResponse(responseId!);
+      if (this.disposed) return;
       const current = this.runs.peek()[sessionId];
       if (
         current &&
         current.run.responseId === responseId &&
-        ['completed', 'cancelled', 'failed'].includes(authoritativeStatus)
+        ['completed', 'cancelled', 'failed'].includes(result.status as string)
       ) {
         this.runs.value = {
           ...this.runs.peek(),
           [sessionId]: {
             ...current,
-            run: {
-              ...current.run,
-              status: authoritativeStatus as ResponseProjection['run']['status'],
-            },
+            run: { ...current.run, status: result.status as ActiveRun['status'] },
           },
         };
       }
       this.host.publishSessionChange('run-changed', sessionId, responseId, undefined, uuid());
-      // Cancellation acknowledgement is intentionally distinct from durable
-      // finalization. Reconcile in the background while the UI remains stopped.
-      void this.host.reconcile('cancellation', true).catch(() => undefined);
     } catch (error) {
-      this.locallyStoppedResponses.delete(responseId);
+      if (this.disposed) return;
+      if (responseId) this.locallyStoppedResponses.delete(responseId);
       this.services.toast(`Couldn’t confirm stop: ${errorMessage(error)}`, 'error');
-      const current = this.runs.peek()[sessionId];
-      if (current?.run.responseId === responseId)
-        void this.host.resumeResponse(sessionId, responseId);
+      if (definitiveRejection(error)) {
+        this.setStop(sessionId);
+        if (responseId && !sessionTarget) void this.host.resumeResponse(sessionId, responseId);
+        void this.host.reconcile('cancellation', true).catch(() => undefined);
+        return;
+      }
+      phase = 'unconfirmed';
+    }
+    const stop = { ...request, phase };
+    this.setStop(sessionId, stop);
+    void this.readSteeringState(sessionId);
+    this.watchSteeringState(sessionId);
+  }
+
+  private reconcileStop(sessionId: string, state: Record<string, unknown>): void {
+    const stop = this.stops.peek()[sessionId];
+    const responseId = typeof state.active_response_id === 'string' ? state.active_response_id : '';
+    if (stop?.clientMessageId) {
+      if (
+        stop.phase === 'unconfirmed' &&
+        responseId &&
+        state.client_message_id === stop.clientMessageId
+      )
+        void this.dispatchStop(sessionId, { phase: 'requesting', responseId });
+      else if (
+        stop.phase === 'unconfirmed' &&
+        !this.pendingIntents
+          .peek()
+          [sessionId]?.some((intent) => intent.clientMessageId === stop.clientMessageId)
+      ) {
+        if (!responseId && !state.active_run && state.can_stop_background && !state.stopping)
+          void this.dispatchStop(sessionId, { phase: 'requesting', sessionTarget: {} });
+        else this.setStop(sessionId);
+      }
+      return;
+    }
+    if (stop?.phase === 'requesting' || stop?.phase === 'waiting') return;
+    if (state.stopping === true) {
+      this.clientTools.stop(sessionId);
+      if (stop?.phase !== 'settling') this.setStop(sessionId, { ...stop, phase: 'settling' });
+      this.watchSteeringState(sessionId);
+    } else if (
+      stop &&
+      (stop.phase === 'settling' ||
+        (!responseId && !state.active_run && !state.can_stop_background))
+    ) {
+      this.setStop(sessionId);
+      if (responseId && responseId !== stop.responseId)
+        void this.attachResponse(sessionId, responseId);
+      else if (!responseId && !state.active_run)
+        this.sessionStore.patch(sessionId, { activeRun: false, activeResponseId: null });
+      void this.host.refreshSessionMessages(sessionId).catch(() => undefined);
     }
   }
 
-  private steeringActions() {
-    return {
-      sessionStore: this.sessionStore,
-      composer: this.composer,
-      services: this.services,
-      host: this.host,
-      runs: this.runs,
-      steering: this.steering,
-      steeringCapabilities: this.steeringCapabilities,
-      activeRush: this.activeRush,
-      setSteering: (entries: PendingSteering[]) => this.setSteering(entries),
-      isDisposed: () => this.disposed,
-    };
+  get isDisposed() {
+    return this.disposed;
   }
+
+  retireSteering(sessionId: string, id: string, removed = false) {
+    if (removed) this.removedSteering.add(id);
+    this.steeringReceipts.delete(id);
+    this.retireIntent(sessionId, id);
+  }
+
   async steer(content: string, options: SendOptions = {}): Promise<void> {
-    const { steer } = await loadSteeringActions();
-    if (this.compacting.peek() && !this.canSteer.peek()) return;
-    await steer(this.steeringActions(), content, options);
+    const sessionId = this.sessionStore.activeSessionId.peek();
+    const draft = {
+      text: this.composer.prompt.peek(),
+      revision: this.composer.draftRevision(),
+      attachments: this.composer.attachments.peek(),
+    };
+    if (this.sendBlocked.peek()) return;
+    // Reserve Enter before the lazy chunk or attachments can yield. Never send
+    // this draft to a different response if Stop wins during the import.
+    const source = this.activeProjection.peek()?.run.responseId;
+    this.composer.sendPending.value = true;
+    try {
+      const { steer } = await loadSteeringActions();
+      if (
+        this.disposed ||
+        this.sessionStore.activeSessionId.peek() !== sessionId ||
+        this.stops.peek()[sessionId] ||
+        this.activeProjection.peek()?.run.responseId !== source
+      )
+        return;
+      return steer(this, content, options, draft);
+    } finally {
+      this.composer.sendPending.value = false;
+    }
   }
-  private rushLoading = false;
   private disposed = false;
   async rush(): Promise<void> {
     const run = this.activeProjection.peek()?.run;
-    if (!run || this.rushLoading || rushActive(this.activeRush.peek())) return;
-    this.rushLoading = true;
+    if (!run || !this.canRush.peek()) return;
+    const sessionId = run.sessionId;
+    const rushId = uuid();
+    const provisional: RushOperation = {
+      rush_id: rushId,
+      session_id: sessionId,
+      source_response_id: run.responseId,
+      source_run_epoch: run.epoch,
+      status: 'interrupting',
+      revision: 0,
+    };
+    this.setRush(sessionId, provisional);
+    this.steeringRevision += 1;
     try {
-      const { rush } = await loadSteeringActions();
-      await rush(this.steeringActions(), run);
-    } finally {
-      this.rushLoading = false;
+      const { admitRush } = await loadSteeringActions();
+      if (this.disposed || this.stoppedRushes.has(rushId)) return;
+      const accepted = await admitRush(this, provisional);
+      if (this.disposed) return;
+      if (this.stoppedRushes.has(rushId)) {
+        if (accepted) this.markRushStopped(accepted);
+        return;
+      }
+      if (this.rushes.peek()[sessionId] === provisional) this.setRush(sessionId, accepted);
+    } catch (error) {
+      this.setRush(sessionId, null);
+      this.services.toast(error, 'error');
+      return;
     }
+    await this.readSteeringState(sessionId);
+    if (rushActive(this.rushes.peek()[sessionId] || null)) this.watchSteeringState(sessionId);
   }
+
+  private markRushStopped(rush: RushOperation): void {
+    this.stoppedRushes.add(rush.rush_id);
+    if (rush.replacement_response_id)
+      this.locallyStoppedResponses.add(rush.replacement_response_id);
+  }
+
+  private setRush(sessionId: string, rush: RushOperation | null): void {
+    this.rushes.value = { ...this.rushes.peek(), [sessionId]: rush };
+  }
+
+  private reconcileRush(
+    sessionId: string,
+    remote: RushOperation | null,
+    activeResponse: unknown,
+  ): void {
+    const local = this.rushes.peek()[sessionId];
+    if (local && this.stoppedRushes.has(local.rush_id)) this.setRush(sessionId, null);
+    if (!remote) return;
+    if (this.stoppedRushes.has(remote.rush_id)) {
+      this.markRushStopped(remote);
+      return;
+    }
+    if (
+      local &&
+      !this.stoppedRushes.has(local.rush_id) &&
+      (local.rush_id === remote.rush_id
+        ? local.revision > remote.revision
+        : local.source_run_epoch > remote.source_run_epoch ||
+          (local.source_run_epoch === remote.source_run_epoch && rushActive(local)))
+    )
+      return;
+    this.setRush(sessionId, remote);
+    if (rushActive(remote)) this.watchSteeringState(sessionId);
+    else if (
+      remote.status === 'started' &&
+      typeof activeResponse === 'string' &&
+      remote.replacement_response_id === activeResponse &&
+      !this.stops.peek()[sessionId]
+    )
+      void this.attachResponse(sessionId, activeResponse);
+  }
+
   async cancelSteering(id: string): Promise<void> {
     const { cancelSteering } = await loadSteeringActions();
-    await cancelSteering(this.steeringActions(), id);
+    await cancelSteering(this, id);
   }
 
   private rollbackOptimisticIntent(sessionId: string, clientMessageId: string): void {
@@ -2412,24 +2484,16 @@ export class RunEngine {
     const session = this.sessionStore.sessions.peek().find((entry) => entry.id === sessionId);
     if (!session) return;
     const requestId = uuid();
-    let admissionInstance = this.admissionInstance.peek();
-    let refreshedAdmission = false;
+    const admissionInstance = this.admissionInstance.peek();
     // First-party requests need an idempotency key even without a user message.
     const clientMessageId = uuid();
-    const run: ActiveRun = {
-      responseId: `pending_${uuid()}`,
-      sessionId,
-      epoch: 1,
-      status: 'connecting',
-      lastSequence: 0,
-      startedRev: session.transcriptRev || 0,
-      startedAt: Date.now(),
-      reconnects: 0,
+    const streamOwner = this.beginAdmission(
+      session,
       requestId,
-      continuationOf: responseId,
-    };
-    this.runs.value = { ...this.runs.peek(), [sessionId]: initialProjection(run) };
-    const streamOwner = this.supervisors.begin(sessionId, run.responseId);
+      clientMessageId,
+      undefined,
+      responseId,
+    );
     const requestBody = {
       ...this.responseRequestBody(session),
       previous_response_id: continuationResponseId,
@@ -2452,104 +2516,14 @@ export class RunEngine {
       this.pauseUnconfirmed(streamOwner, clientMessageId);
       return;
     }
-    const admissionDeadline = Date.now() + 100_000;
-    let unknownAttempts = 0;
-    let busyRetries = 0;
-    for (;;) {
-      if (Date.now() >= admissionDeadline) {
-        this.pauseUnconfirmed(streamOwner, clientMessageId);
-        return;
-      }
-      try {
-        const response = await this.createResponse(
-          requestBody,
-          sessionId,
-          requestId,
-          streamOwner.abort.signal,
-          undefined,
-          Math.min(30_000, admissionDeadline - Date.now()),
-          admissionInstance,
-        );
-        await this.acceptCreatedResponse({
-          response,
-          streamOwner,
-          sessionId,
-          clientMessageId,
-          requestId,
-          offersClientTools: 'tools' in requestBody,
-        });
-        return;
-      } catch (error) {
-        if (!this.supervisors.owns(streamOwner)) return;
-        // Delivered: only the resumable stream needs recovery.
-        if (!streamOwner.responseId.startsWith('pending_')) {
-          this.scheduleSupervisorRetry(streamOwner, error);
-          return;
-        }
-        if (unknownAttempts > 0 && this.definitiveSendRejection(error)) {
-          this.pauseUnconfirmed(streamOwner, clientMessageId);
-          return;
-        }
-        // A stale fence proves this attempt was not admitted. Keep the original
-        // cursor, outputs and idempotency key; only replace the fence once.
-        if (admissionInstance && !refreshedAdmission && staleAdmissionInstance(error)) {
-          refreshedAdmission = true;
-          const instance = await this.refreshRejectedAdmissionInstance(admissionInstance);
-          if (!this.supervisors.owns(streamOwner)) return;
-          if (instance && Date.now() < admissionDeadline) {
-            admissionInstance = instance;
-            continue;
-          }
-        }
-        const busy = sessionBusy(error);
-        if (
-          (busy && CONTINUATION_BUSY_RETRY_MS[busyRetries] === undefined) ||
-          (!busy && this.definitiveSendRejection(error))
-        ) {
-          // Surface the rejection before best-effort cleanup. A stalled cancel
-          // must not hide the failure or keep the composer locked.
-          this.retireIntent(sessionId, clientMessageId);
-          this.failRun(sessionId, error);
-          this.supervisors.retire(streamOwner);
-          try {
-            await this.abortToolContinuation(responseId);
-          } catch (cancelError) {
-            if (!this.disposed)
-              this.services.toast(`Could not confirm stop: ${errorMessage(cancelError)}`, 'error');
-          }
-          return;
-        }
-        // Unknown outcomes replay the same idempotency key and handoff lineage,
-        // never a new origin or a manufactured successful terminal response.
-        if (!busy && (++unknownAttempts >= 3 || !admissionInstance)) {
-          this.pauseUnconfirmed(streamOwner, clientMessageId);
-          return;
-        }
-        const delay = busy
-          ? CONTINUATION_BUSY_RETRY_MS[busyRetries++]
-          : unknownAttempts === 1
-            ? 1_000
-            : 3_000;
-        await this.waitUnlessStopped(streamOwner.abort.signal, delay);
-        if (!this.supervisors.owns(streamOwner)) return;
-      }
-    }
-  }
-
-  /** Waits `delay` ms, or less when `signal` aborts first. */
-  private waitUnlessStopped(signal: AbortSignal, delay: number): Promise<void> {
-    return new Promise((resolve) => {
-      if (signal.aborted) return resolve();
-      const timer = this.services.schedule(() => {
-        signal.removeEventListener('abort', stopped);
-        resolve();
-      }, delay);
-      const stopped = () => {
-        window.clearTimeout(timer);
-        resolve();
-      };
-      signal.addEventListener('abort', stopped, { once: true });
-    });
+    await this.submitResponse(
+      streamOwner,
+      requestBody,
+      requestId,
+      clientMessageId,
+      admissionInstance,
+      { continuationOf: responseId },
+    );
   }
 
   private failRun(sessionId: string, error: unknown): void {
@@ -2570,30 +2544,38 @@ export class RunEngine {
     this.services.toast(message, 'error');
   }
 
+  async discardUnsent(sessionId: string, id: string): Promise<void> {
+    await this.services.endpoints.discardUnsent(sessionId, id);
+    this.steeringRevision += 1;
+    this.unsentSteering.value = {
+      ...this.unsentSteering.peek(),
+      [sessionId]: (this.unsentSteering.peek()[sessionId] || []).filter((entry) => entry.id !== id),
+    };
+  }
+
   retireCommittedIntents(sessionId: string, messages: Message[]): void {
     const committed = new Set(
       messages
         .map((message) => message.clientMessageId)
         .filter((value): value is string => Boolean(value)),
     );
+    const queue = this.steering.peek();
+    const remaining = queue.filter(
+      (entry) => entry.sessionId !== sessionId || !committed.has(entry.id),
+    );
+    if (remaining.length !== queue.length) this.setSteering(remaining);
     for (const intent of this.pendingIntents.peek()[sessionId] || [])
-      if (committed.has(intent.clientMessageId))
-        this.retireIntent(sessionId, intent.clientMessageId);
+      if (committed.has(intent.clientMessageId)) {
+        if (intent.kind === 'steering') this.acceptSteering(sessionId, intent.clientMessageId);
+        else this.retireIntent(sessionId, intent.clientMessageId);
+      }
   }
 
   reconcileLoadedIntents(sessionId: string, messages: Message[], active: boolean): void {
     this.retireCommittedIntents(sessionId, messages);
-    if (active) return;
-    // Legacy optimistic intents can be retired by an authoritative idle
-    // transcript. Unknown-outcome sends are different: absence is not proof of
-    // rejection. Preserve checking/paused intents until the active in-process
-    // attempt is rejected or their client_message_id appears in the transcript.
-    for (const intent of this.pendingIntents.peek()[sessionId] || [])
-      if (!['checking', 'unconfirmed', 'dismissed-unconfirmed'].includes(intent.state || ''))
-        this.retireIntent(sessionId, intent.clientMessageId);
+    if (!active) this.retireIntent(sessionId);
   }
 
-  /** A required initial user intent is installed only after its durable write. */
   trackIntent(
     sessionId: string,
     intent: PendingIntentRegistry[string][number],
@@ -2636,14 +2618,21 @@ export class RunEngine {
     if (!clientMessageId) {
       // An unrelated response's terminal event is not proof about an uncertain send.
       for (const intent of this.pendingIntents.peek()[sessionId] || [])
-        if (!['checking', 'unconfirmed', 'dismissed-unconfirmed'].includes(intent.state || ''))
+        if (
+          intent.kind !== 'steering' &&
+          !['checking', 'unconfirmed', 'dismissed-unconfirmed'].includes(intent.state || '')
+        )
           this.retireIntent(sessionId, intent.clientMessageId);
       return;
     }
     const retiring = this.pendingIntents
       .peek()
       [sessionId]?.find((intent) => intent.clientMessageId === clientMessageId);
-    if (retiring && ['unconfirmed', 'dismissed-unconfirmed'].includes(retiring.state || '')) {
+    if (
+      retiring &&
+      retiring.kind !== 'steering' &&
+      ['unconfirmed', 'dismissed-unconfirmed'].includes(retiring.state || '')
+    ) {
       const projection = this.runs.peek()[sessionId];
       if (
         projection?.run.status === 'unconfirmed' &&
@@ -2667,6 +2656,9 @@ export class RunEngine {
         ),
       }));
     }
+    const stop = this.stops.peek()[sessionId];
+    if (retiring && stop?.clientMessageId === clientMessageId && stop.phase === 'unconfirmed')
+      void this.readSteeringState(sessionId);
     const registry = { ...this.pendingIntents.value };
     registry[sessionId] = (registry[sessionId] || []).filter(
       (entry) => entry.clientMessageId !== clientMessageId,

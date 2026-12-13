@@ -23,6 +23,7 @@ type Options struct {
 	Text                bool
 	Porcelain           bool
 	JSON                bool
+	Persistent          bool
 	Progressive         bool
 	Provider            string
 	Files               []string

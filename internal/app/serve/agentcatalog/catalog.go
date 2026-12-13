@@ -19,17 +19,23 @@ type Entry struct {
 
 // Response is the GET /v1/agents body.
 type Response struct {
-	Agents []Entry `json:"agents"`
+	Agents          []Entry         `json:"agents"`
+	Selectable      *[]string       `json:"selectable,omitempty"`
+	ApprovalActions map[string]bool `json:"approval_actions,omitempty"`
+}
+
+func newRegistry(cfg *config.Config) (*agents.Registry, error) {
+	var registryCfg agents.RegistryConfig
+	if cfg != nil {
+		registryCfg = agents.RegistryConfig{UseBuiltin: cfg.Agents.UseBuiltin, SearchPaths: cfg.Agents.SearchPaths}
+	}
+	return agents.NewRegistry(registryCfg)
 }
 
 // List returns the same agents as `term-llm agents`: user agents shadow
 // built-ins of the same name, and project agents are never discovered.
 func List(cfg *config.Config) (Response, error) {
-	var registryCfg agents.RegistryConfig
-	if cfg != nil {
-		registryCfg = agents.RegistryConfig{UseBuiltin: cfg.Agents.UseBuiltin, SearchPaths: cfg.Agents.SearchPaths}
-	}
-	registry, err := agents.NewRegistry(registryCfg)
+	registry, err := newRegistry(cfg)
 	if err != nil {
 		return Response{}, fmt.Errorf("create agent registry: %w", err)
 	}
@@ -40,7 +46,7 @@ func List(cfg *config.Config) (Response, error) {
 	items := make([]Entry, 0, len(list))
 	for _, agent := range list {
 		items = append(items, Entry{
-			Name:        agent.Name,
+			Name:        agents.LookupName(agent),
 			Description: agent.Description,
 			Source:      agent.Source.SourceName(),
 			Provider:    agent.Provider,

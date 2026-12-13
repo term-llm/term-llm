@@ -262,7 +262,6 @@ func TestMainRunManagerRoutesSteeringToOwningSession(t *testing.T) {
 	block := make(chan struct{})
 	queued := make(chan engine.QueuedSteering, 1)
 	cancelled := make(chan string, 1)
-	discarded := make(chan struct{}, 1)
 	if _, err := manager.Start("steered", MainRunExecution{
 		Execute: func(ctx context.Context, _ func(ui.StreamEvent)) error {
 			select {
@@ -276,8 +275,7 @@ func TestMainRunManagerRoutesSteeringToOwningSession(t *testing.T) {
 			queued <- entry
 			return engine.SteeringQueueQueued
 		},
-		CancelSteering:  func(id string) bool { cancelled <- id; return true },
-		DiscardSteering: func() { discarded <- struct{}{} },
+		CancelSteering: func(id string) bool { cancelled <- id; return true },
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -290,12 +288,6 @@ func TestMainRunManagerRoutesSteeringToOwningSession(t *testing.T) {
 	}
 	if !manager.CancelSteering("steered", entry.ID) || <-cancelled != entry.ID {
 		t.Fatal("cancel was not routed to owning run")
-	}
-	manager.DiscardSteering("steered")
-	select {
-	case <-discarded:
-	case <-time.After(time.Second):
-		t.Fatal("discard was not routed to owning run")
 	}
 	close(block)
 }

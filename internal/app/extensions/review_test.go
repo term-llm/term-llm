@@ -48,6 +48,9 @@ func TestInstallOffersReviewForJavaScriptAndDefaultsToYes(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(opts.Dir, "glow", "main.js")); err != nil {
 		t.Fatalf("approved install missing: %v\n%s", err, out)
 	}
+	if !strings.Contains(out.String(), "change agent files") {
+		t.Fatalf("missing JavaScript warning about agent edits:\n%s", out)
+	}
 	if !strings.Contains(out.String(), "Scan it before installing? [Y/n]") || len(reviewer.calls) != 1 {
 		t.Fatalf("calls = %d, output:\n%s", len(reviewer.calls), out)
 	}

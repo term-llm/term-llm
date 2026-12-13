@@ -82,7 +82,9 @@ func (s *SQLiteStore) MarkAgentRunNotified(ctx context.Context, id string, gener
 // results remain available to wait_agent; only automatic loop reactivation is
 // suppressed, including an earlier completion racing the stop.
 func (s *SQLiteStore) SuppressPendingAgentWakes(ctx context.Context, parent string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE session_agent_runs SET wake_suppressed=1 WHERE parent_session_id=? AND notified_at IS NULL AND collected_at IS NULL`, parent)
+	_, err := s.db.ExecContext(ctx, `WITH RECURSIVE tree(id) AS (
+ SELECT ? UNION SELECT child_session_id FROM session_agent_runs JOIN tree ON parent_session_id=tree.id
+) UPDATE session_agent_runs SET wake_suppressed=1 WHERE parent_session_id IN tree AND notified_at IS NULL AND collected_at IS NULL`, parent)
 	if err != nil {
 		return fmt.Errorf("suppress stopped parent agent wakes: %w", err)
 	}

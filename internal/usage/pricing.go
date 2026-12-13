@@ -157,6 +157,7 @@ var bundledPricing = map[string]ModelPricing{
 	// gpt-5.3-codex-spark is deliberately absent: it is a ChatGPT-only research
 	// preview with no published API rate, and guessing would be worse than the
 	// dash an unpriced model shows.
+	"gpt-6.3-astra": openAIPricing(8, 0.40, 10, 40), // 2026-12-11: developers.openai.com/api/docs/models/gpt-6.3-astra
 	"gpt-6-astra":   openAIPricing(10, 1.00, 12.50, 50),
 	"gpt-5.6-sol":   openAIPricing(4, 0.40, 5.00, 20),
 	"gpt-5.6-terra": openAIPricing(2, 0.20, 2.50, 12),

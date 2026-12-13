@@ -45,24 +45,25 @@ type serveAskUserSubmission struct {
 }
 
 type serveAskUserPresentation struct {
-	run      *responseRun
-	callID   string
-	resolved bool
+	run    *responseRun
+	callID string
 }
 
 // serveAskUserGate is the single consumer shared by every presentation of one
 // question. Delegated questions have a raw child presentation and a qualified
 // parent presentation, but both aliases must race on this lock and channel.
 type serveAskUserGate struct {
-	mu            sync.Mutex
+	mu        sync.Mutex
+	questions []tools.AskUserQuestion
+	responseC chan serveAskUserSubmission
+	responded bool
+	resolved  chan struct{}
+
+	// Serialize prompt publication with resolution across both runs without
+	// holding the answer-claim lock while calling into a responseRun.
 	resolveMu     sync.Mutex
-	questions     []tools.AskUserQuestion
-	responseC     chan serveAskUserSubmission
-	responded     bool
 	outcome       string
-	presentations []*serveAskUserPresentation
-	resolved      chan struct{}
-	resolveOnce   sync.Once
+	presentations []serveAskUserPresentation
 }
 
 type servePendingAskUser struct {
@@ -108,50 +109,40 @@ func (p *servePendingAskUser) snapshot() serveAskUserPrompt {
 	return prompt
 }
 
-func (p *servePendingAskUser) bindRun(run *responseRun) {
-	if p == nil || p.gate == nil || run == nil {
-		return
-	}
-	presentation := &serveAskUserPresentation{run: run, callID: p.CallID}
-	p.gate.mu.Lock()
-	for _, existing := range p.gate.presentations {
-		if existing.run == run && existing.callID == p.CallID {
-			p.gate.mu.Unlock()
-			return
-		}
-	}
-	p.gate.presentations = append(p.gate.presentations, presentation)
-	resolved, outcome := p.gate.responded, p.gate.outcome
-	p.gate.mu.Unlock()
-	if resolved {
-		p.gate.resolvePresentations(outcome)
-	}
-}
-
-func (g *serveAskUserGate) resolvePresentations(outcome string) {
-	if g == nil || outcome == "" {
-		return
-	}
+func (p *servePendingAskUser) publishPrompt(run *responseRun, prompt serveAskUserPrompt) error {
+	g := p.gate
 	g.resolveMu.Lock()
 	defer g.resolveMu.Unlock()
-	for {
-		g.mu.Lock()
-		var next *serveAskUserPresentation
-		for _, presentation := range g.presentations {
-			if !presentation.resolved {
-				presentation.resolved = true
-				next = presentation
-				break
-			}
-		}
-		if next == nil {
-			g.resolveOnce.Do(func() { close(g.resolved) })
-			g.mu.Unlock()
-			return
-		}
-		g.mu.Unlock()
-		next.run.recordResolvedInteraction("ask_user", next.callID, outcome)
+	if g.outcome != "" {
+		// The child may have answered before the parent alias was created.
+		run.recordResolvedInteraction("ask_user", p.CallID, g.outcome)
+		return nil
 	}
+	presentation := serveAskUserPresentation{run: run, callID: p.CallID}
+	if slices.Contains(g.presentations, presentation) {
+		return nil
+	}
+	payload := map[string]any{"call_id": prompt.CallID, "questions": prompt.Questions, "created_at": prompt.CreatedAt}
+	if prompt.Origin != nil {
+		payload["origin"] = prompt.Origin
+	}
+	if err := run.appendEvent("response.ask_user.prompt", payload); err != nil {
+		return err
+	}
+	g.presentations = append(g.presentations, presentation)
+	return nil
+}
+
+// Only the winner of the canonical gate calls resolvePresentations. A losing
+// submission must see the outcome on every published run before it retries.
+func (g *serveAskUserGate) resolvePresentations(outcome string) {
+	g.resolveMu.Lock()
+	defer g.resolveMu.Unlock()
+	g.outcome = outcome
+	for _, presentation := range g.presentations {
+		presentation.run.recordResolvedInteraction("ask_user", presentation.callID, outcome)
+	}
+	close(g.resolved)
 }
 
 func (g *serveAskUserGate) abandon(outcome string) bool {
@@ -164,7 +155,6 @@ func (g *serveAskUserGate) abandon(outcome string) bool {
 		return false
 	}
 	g.responded = true
-	g.outcome = outcome
 	g.mu.Unlock()
 	g.resolvePresentations(outcome)
 	g.responseC <- serveAskUserSubmission{Err: context.Canceled}
@@ -322,7 +312,6 @@ func (rt *serveRuntime) submitAskUser(callID string, answers []tools.AskUserAnsw
 		return nil, errServeAskUserAnswered
 	}
 	pending.gate.responded = true
-	pending.gate.outcome = outcome
 	pending.gate.mu.Unlock()
 	rt.askUserMu.Unlock()
 

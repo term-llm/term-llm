@@ -114,3 +114,31 @@ func TestShowAgentMCPEmptySelection(t *testing.T) {
 		t.Fatalf("empty MCP section = %q, want a blank separator before the heading", output)
 	}
 }
+
+func TestAgentSessionHistoryCopyAndDisable(t *testing.T) {
+	writeServeContractConfig(t, "default_provider: debug\n")
+	check := func(want bool) {
+		t.Helper()
+		var err error
+		out := captureStdout(t, func() { err = runAgentsShow(agentsShowCmd, []string{"sysadmin"}) })
+		if err != nil || strings.Contains(out, "Session history: own chats") != want || !strings.Contains(out, "session_search") {
+			t.Fatalf("sysadmin history=%v: %v %s", want, err, out)
+		}
+	}
+	check(true)
+	var err error
+	captureStdout(t, func() { err = runAgentsCopy(agentsCopyCmd, []string{"sysadmin", "sysadmin"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "term-llm", "agents", "sysadmin", "agent.yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := strings.Replace(string(data), "session_history: true", "session_history: false", 1)
+	if err := os.WriteFile(path, []byte(disabled), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}

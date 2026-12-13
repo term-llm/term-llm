@@ -79,6 +79,44 @@ func TestPublishPushSingleReviewedRef(t *testing.T) {
 	}
 }
 
+func TestPublishPRChangesUseRemoteDefault(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		base, target string
+		change, want bool
+	}{
+		{"main", "main", true, false},
+		{"master", "master", true, false},
+		{"fred", "fred", true, false},
+		{"fred", "main", true, true},
+		{"main", "topic", true, true},
+		{"main", "empty-topic", false, false},
+		{"", "topic", true, false},
+	} {
+		t.Run(tc.base+"/"+tc.target, func(t *testing.T) {
+			r, remote := publishRepoTest(t)
+			if tc.base != "" {
+				gitTest(t, remote, "update-ref", "refs/heads/"+tc.base, "refs/heads/main")
+				gitTest(t, remote, "symbolic-ref", "HEAD", "refs/heads/"+tc.base)
+				gitTest(t, r.root, "fetch", "-q", "origin")
+				gitTest(t, r.root, "remote", "set-head", "origin", "-a")
+			} else {
+				gitTest(t, r.root, "update-ref", "--no-deref", "-d", "refs/remotes/origin/HEAD")
+			}
+			gitTest(t, r.root, "config", "branch.main.remote", "origin")
+			gitTest(t, r.root, "config", "branch.main.merge", "refs/heads/"+tc.target)
+			if tc.change {
+				recoveryCommitFile(t, r.root, "topic.txt")
+			}
+			plan := publishPlanTest(t, r, false)
+			result, err := r.Publish(t.Context(), "push", PublishRequest{Plan: plan, Branch: plan.Target})
+			if err != nil || !result.Pushed || result.Branch != tc.target || result.HasPRChanges != tc.want {
+				t.Fatalf("want PR changes %t; got %+v, %v", tc.want, result, err)
+			}
+		})
+	}
+}
+
 func TestPublishRejectsStaleAndNonFastForward(t *testing.T) {
 	t.Parallel()
 	r, remote := publishRepoTest(t)
@@ -179,7 +217,7 @@ func TestPublishPRValidationAndPartialFailure(t *testing.T) {
 		}
 	}
 	result, err := r.Publish(context.Background(), "pr", req)
-	if !IsKind(err, ErrUncertain) || !result.Pushed || result.PRURL != "" {
+	if !IsKind(err, ErrUncertain) || !result.Pushed || !result.HasPRChanges || result.PRURL != "" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	if gitTest(t, remote, "rev-parse", "refs/heads/pr/test") != plan.HeadOID {

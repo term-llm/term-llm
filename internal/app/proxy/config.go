@@ -70,12 +70,13 @@ type SecretRef struct {
 	Stored string `json:"stored,omitempty" yaml:"stored,omitempty"`
 }
 type Config struct {
-	Accounts  map[string]AccountRef `json:"accounts,omitempty" yaml:"accounts,omitempty"`
-	Money     MoneySettings         `json:"money,omitempty" yaml:"money,omitempty"`
-	Routes    []Route               `json:"routes" yaml:"routes"`
-	Providers map[string]Provider   `json:"providers" yaml:"providers"`
-	Defaults  map[string]string     `json:"defaults,omitempty" yaml:"defaults,omitempty"`
-	Secrets   map[string]SecretRef  `json:"secrets" yaml:"secrets,omitempty"`
+	Accounts            map[string]AccountRef `json:"accounts,omitempty" yaml:"accounts,omitempty"`
+	Money               MoneySettings         `json:"money,omitempty" yaml:"money,omitempty"`
+	Routes              []Route               `json:"routes" yaml:"routes"`
+	Providers           map[string]Provider   `json:"providers" yaml:"providers"`
+	Defaults            map[string]string     `json:"defaults,omitempty" yaml:"defaults,omitempty"`
+	Secrets             map[string]SecretRef  `json:"secrets" yaml:"secrets,omitempty"`
+	StripRequestHeaders []string              `json:"strip_request_headers,omitzero" yaml:"strip_request_headers"`
 }
 type material struct{ Value string }
 type activeRoute struct {
@@ -90,11 +91,12 @@ type activeRoute struct {
 	credentialHeaders  []string
 }
 type snapshot struct {
-	config    Config
-	revision  int64
-	routes    []activeRoute
-	secrets   map[string]material
-	upstreams map[string]string // SRV references and their pinned HTTPS destinations.
+	config              Config
+	revision            int64
+	routes              []activeRoute
+	secrets             map[string]material
+	upstreams           map[string]string // SRV references and their pinned HTTPS destinations.
+	stripRequestHeaders forwardhttp.HeaderFilter
 }
 
 // Origin normalizes an HTTP(S) upstream origin, including the effective port.
@@ -114,21 +116,37 @@ func decodeConfig(data []byte) (Config, error) {
 	if dec.Decode(&extra) != io.EOF {
 		return c, fmt.Errorf("configuration must contain one document")
 	}
-	// Omitted enabled means enabled in operator/import YAML; JSON updates are explicit.
+	// Inspect the YAML nodes too: decoding into []string alone silently drops
+	// null entries and coerces numbers and booleans to strings.
 	var root yaml.Node
-	if yaml.Unmarshal(data, &root) == nil && len(root.Content) > 0 {
-		n := root.Content[0]
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			if n.Content[i].Value == "routes" {
-				for j, item := range n.Content[i+1].Content {
-					found := false
-					for k := 0; k+1 < len(item.Content); k += 2 {
-						found = found || item.Content[k].Value == "enabled"
-					}
-					if !found && j < len(c.Routes) {
-						c.Routes[j].Enabled = true
-					}
-				}
+	var fields map[string]yaml.Node
+	if yaml.Unmarshal(data, &root) != nil || len(root.Content) == 0 || root.Decode(&fields) != nil {
+		return c, fmt.Errorf("invalid YAML configuration (check fields and types)")
+	}
+	if field, ok := fields["strip_request_headers"]; ok {
+		var entries []yaml.Node
+		if err := field.Decode(&entries); err != nil || entries == nil {
+			return c, fmt.Errorf("strip_request_headers must be a list")
+		}
+		for i, entry := range entries {
+			if entry.ShortTag() != "!!str" {
+				return c, fmt.Errorf("strip_request_headers entry %d: expected a string", i+1)
+			}
+		}
+	}
+	// Omitted enabled means enabled in operator/import YAML; JSON updates are explicit.
+	keys := root.Content[0].Content
+	for i := 0; i+1 < len(keys); i += 2 {
+		if keys[i].Value != "routes" {
+			continue
+		}
+		for j, item := range keys[i+1].Content {
+			found := false
+			for k := 0; k+1 < len(item.Content); k += 2 {
+				found = found || item.Content[k].Value == "enabled"
+			}
+			if !found && j < len(c.Routes) {
+				c.Routes[j].Enabled = true
 			}
 		}
 	}
@@ -160,7 +178,12 @@ func fileConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("cannot read operator configuration")
 	}
-	return decodeCurrentConfig(b)
+	c, err := decodeCurrentConfig(b)
+	if err == nil {
+		// File startup and reload must reject bad rules before bootstrapping accounts.
+		_, err = forwardhttp.CompileHeaderFilter(c.StripRequestHeaders)
+	}
+	return c, err
 }
 func resolveSecrets(c Config, stored map[string]material, adminFile string, fileMode bool, protected ...string) (map[string]material, error) {
 	out := make(map[string]material)
@@ -231,8 +254,13 @@ func compileWithDiscovery(c Config, revision int64, secrets map[string]material,
 	} else {
 		c.Routes = slices.Clone(c.Routes)
 	}
+	filter, err := forwardhttp.CompileHeaderFilter(c.StripRequestHeaders)
+	if err != nil {
+		return nil, err
+	}
+	c.StripRequestHeaders = append([]string{}, c.StripRequestHeaders...)
 	discovery := upstreamDiscovery{previous: previous}
-	s := &snapshot{config: c, revision: revision, secrets: secrets}
+	s := &snapshot{config: c, revision: revision, secrets: secrets, stripRequestHeaders: filter}
 	for i := range s.config.Routes {
 		r := &s.config.Routes[i]
 		if err := validatePrefix(*r, s.routes); err != nil {

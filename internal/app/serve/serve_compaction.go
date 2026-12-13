@@ -149,6 +149,22 @@ func (p *preparedSessionCompaction) execute(ctx context.Context) (*engine.Compac
 	if resetter, ok := rt.provider.(interface{ ResetConversation() }); ok {
 		resetter.ResetConversation()
 	}
+	rt.installCompactedHistory(updated, refreshed, result)
+	rt.cumulativeUsage.Add(result.Usage)
+
+	if !result.Usage.BillableCountersZero() && rt.sessionMeta != nil {
+		if err := rt.store.UpdateMetrics(ctx, rt.sessionMeta.ID, 0, 0, result.Usage.InputTokens, result.Usage.OutputTokens, result.Usage.CachedInputTokens, result.Usage.CacheWriteTokens); err == nil {
+			rt.sessionMeta.InputTokens += result.Usage.InputTokens
+			rt.sessionMeta.OutputTokens += result.Usage.OutputTokens
+			rt.sessionMeta.CachedInputTokens += result.Usage.CachedInputTokens
+			rt.sessionMeta.CacheWriteTokens += result.Usage.CacheWriteTokens
+			rt.recordDurableModelUsage(ctx, rt.sessionMeta.ID, result.Model, session.ModelUsageCompaction, result.Usage, 1, 0)
+		}
+	}
+	return result, nil
+}
+
+func (rt *serveRuntime) installCompactedHistory(updated []session.Message, refreshed *session.Session, result *engine.CompactionResult) {
 	if refreshed != nil {
 		rt.sessionMeta = refreshed
 	}
@@ -163,17 +179,6 @@ func (p *preparedSessionCompaction) execute(ctx context.Context) (*engine.Compac
 	// reconstructs request-only plan context from session_plans.
 	rt.history = compacted
 	rt.historyPersisted = true
-	rt.cumulativeUsage.Add(result.Usage)
-
-	if !result.Usage.BillableCountersZero() && rt.sessionMeta != nil {
-		if err := rt.store.UpdateMetrics(ctx, rt.sessionMeta.ID, 0, 0, result.Usage.InputTokens, result.Usage.OutputTokens, result.Usage.CachedInputTokens, result.Usage.CacheWriteTokens); err == nil {
-			rt.sessionMeta.InputTokens += result.Usage.InputTokens
-			rt.sessionMeta.OutputTokens += result.Usage.OutputTokens
-			rt.sessionMeta.CachedInputTokens += result.Usage.CachedInputTokens
-			rt.sessionMeta.CacheWriteTokens += result.Usage.CacheWriteTokens
-			rt.recordDurableModelUsage(ctx, rt.sessionMeta.ID, result.Model, session.ModelUsageCompaction, result.Usage, 1, 0)
-		}
-	}
 	if rt.engine != nil {
 		rt.engine.SetContextEstimateBaseline(0, 0)
 	}
@@ -181,5 +186,4 @@ func (p *preparedSessionCompaction) execute(ctx context.Context) (*engine.Compac
 	// one is gone and the live provider session no longer matches these messages.
 	rt.invalidateSideQuestionSnapshot()
 	rt.refreshSideQuestionSnapshot(rt.sideQuestionReplayBoundary(compacted))
-	return result, nil
 }

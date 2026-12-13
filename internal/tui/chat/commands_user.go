@@ -55,19 +55,19 @@ func (m *Model) newUserTurn(parts []core.Part, visibleText string) *session.Mess
 }
 
 // Stamp at admission, not consumption: /user may change while steering waits.
-func (m *Model) newSteeringUserTurn(content string, parts []core.Part) core.Message {
+func (m *Model) newSteeringUserTurn(prompt core.Part, parts []core.Part) core.Message {
 	leadingImages := 0
 	for leadingImages < len(parts) && parts[leadingImages].Type == core.PartImage {
 		leadingImages++
 	}
 	message := core.Message{Role: core.RoleUser, Parts: make([]core.Part, 0, len(parts)+1)}
 	message.Parts = append(message.Parts, parts[:leadingImages]...)
-	if content != "" {
-		message.Parts = append(message.Parts, core.Part{Type: core.PartText, Text: content})
+	if prompt.Text != "" {
+		message.Parts = append(message.Parts, prompt)
 	}
 	message.Parts = append(message.Parts, parts[leadingImages:]...)
 	if len(message.Parts) == 0 {
-		message = core.UserText(content)
+		message.Parts = append(message.Parts, prompt)
 	}
 	m.stampUserTurn(&message)
 	return message

@@ -31,6 +31,7 @@ type responseRunRecoveryTool struct {
 	EndedAt            int64
 	DurationMs         int64
 	Images             []string
+	ContentParts       []map[string]any
 	Media              []webMediaEntry
 	GuardianReviews    []map[string]any
 	SubagentProgress   map[string]any
@@ -112,6 +113,8 @@ type responseRunResolvedInteraction struct {
 
 type responseRun struct {
 	responseRunStopwatch
+	idleContextPolicy       *wire.IdleContextPolicy // consumed by the first runtime invocation only
+	ownerWeb                bool
 	activeParent            *responseRun       // immutable after admission
 	linkedDeviceID          string             // immutable verified origin, empty for owner runs
 	agentEvents             []session.AgentRun // immutable host-offered lifecycle generations
@@ -128,6 +131,7 @@ type responseRun struct {
 	sessionID               string
 	previousResponseID      string
 	clientMessageID         string
+	recoverUnsent           bool
 	idempotencyKey          string
 	idempotencyScope        string
 	requestFingerprint      string
@@ -197,10 +201,12 @@ type responseRun struct {
 }
 
 type startResponseRunOptions struct {
+	idleContextPolicy  *wire.IdleContextPolicy
 	linkedToolClaim    *notificationdb.LinkedToolClaim
 	linkedDeviceID     string
 	live               *liveSession // pins settings authority to this call, not whichever call is current later
 	resume             *webRunContinuation
+	recoverUnsent      bool
 	onInitialInput     func()
 	rush               *session.RushOperation
 	previousResponseID string
@@ -208,6 +214,8 @@ type startResponseRunOptions struct {
 	// available and before a continuation takes it.
 	admissionCheck            func() bool
 	startsActiveTurn          bool // verified user initiation, not a host continuation
+	ownerWeb                  bool
+	firstParty                bool // ordinary UI turns use Responses, not the branch-specific UI stream
 	uiSession                 bool
 	resetResponseIDsOnSuccess bool
 	modelSwap                 *responseModelSwapExecution

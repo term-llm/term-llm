@@ -501,11 +501,8 @@ func initSchema(db *sql.DB) error {
 			if userTables != 0 {
 				return fmt.Errorf("unknown unversioned memory schema: found %d unrelated tables; restore a backup or move the database aside to recreate it", userTables)
 			}
-			if _, err := tx.Exec(schema); err != nil {
-				return fmt.Errorf("bootstrap memory schema: %w", err)
-			}
-			if _, err := tx.Exec(`INSERT INTO memory_meta(key, value) VALUES(?, ?)`, memorySchemaVersionKey, strconv.Itoa(memorySchemaVersion)); err != nil {
-				return fmt.Errorf("publish memory schema version %d: %w", memorySchemaVersion, err)
+			if err := bootstrapMemorySchema(tx); err != nil {
+				return err
 			}
 			currentVersion = memorySchemaVersion
 			return nil
@@ -549,6 +546,19 @@ func initSchema(db *sql.DB) error {
 		return fmt.Errorf("memory migrations ended at version %d (present=%t), want %d", finalVersion, present, memorySchemaVersion)
 	}
 	return ensureFTSInitialized(db)
+}
+
+// bootstrapMemorySchema is only for a database with no user tables. The new
+// FTS index already matches the empty fragments table; no rebuild is needed.
+func bootstrapMemorySchema(tx sqliteutil.Executor) error {
+	if _, err := tx.Exec(schema); err != nil {
+		return fmt.Errorf("bootstrap memory schema: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO memory_meta(key, value) VALUES(?, ?), ('fts_initialized', '1')`,
+		memorySchemaVersionKey, strconv.Itoa(memorySchemaVersion)); err != nil {
+		return fmt.Errorf("publish memory schema version %d: %w", memorySchemaVersion, err)
+	}
+	return nil
 }
 
 func memoryLegacyBaselineSchema() (string, error) {

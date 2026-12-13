@@ -696,7 +696,7 @@ func (p *GrokBinProvider) runGrokCommand(
 		}
 		stopping = closedCLIStop
 	}
-	scanErr := awaitCLIScanner(scanErrCh, stopping, owned)
+	scanErr := awaitCLIScanner(scanErrCh, stopping, owned, stdout)
 	if scanErr != nil {
 		if cmd.Cancel != nil {
 			_ = cmd.Cancel()

@@ -324,10 +324,8 @@ func (r *SpawnAgentRunner) buildChildExecutionRequest(ctx context.Context, reque
 	switch request.Kind {
 	case runpkg.ChildRunIsolatedSkill:
 		approvalRole = "user_skill_activation"
-	case runpkg.ChildRunCommitScope:
-		approvalRole = "commit_scope"
-	case runpkg.ChildRunCommitDraft:
-		approvalRole = "commit_draft"
+	case runpkg.ChildRunCommitScope, runpkg.ChildRunCommitDraft, runpkg.ChildRunCommitRecovery:
+		approvalRole = string(request.Kind)
 	}
 	sessionName := fmt.Sprintf("@%s: %s", request.AgentName, session.TruncateSummary(request.Prompt))
 	if request.Skill != nil {
@@ -518,7 +516,7 @@ func (r *SpawnAgentRunner) runChildInternal(ctx context.Context, request runpkg.
 		return emptyResult, &tools.AgentRunAdmissionError{Err: err}
 	}
 	executionRequest.ModelPolicy = state.Policy
-	executionRequest.ParentModel = runpkg.ParentModel{Provider: state.Provider, Model: state.Model}
+	applyChildParentModel(&executionRequest, state)
 	runner := &cmdRunner{baseCfg: r.cfg, defaults: cmdRunnerOptions{
 		ConfigSet: true, Yolo: r.yoloMode, DefaultMaxTurns: tools.DefaultSubagentMaxTurns,
 		ErrWriter: io.Discard, Store: r.store, SessionStore: r.sessionStore, MemoryPaths: r.memoryPaths, ParentApprovalMgr: approvalScope,
@@ -554,7 +552,7 @@ func (r *SpawnAgentRunner) runChildInternal(ctx context.Context, request runpkg.
 
 	result, err := runner.Run(ctx, executionRequest, sink)
 
-	output, completionErr := completeChildAgent(agent, result, sink.Output(), executionRequest.Cwd, request.SkipOnComplete)
+	output, completionErr := completeChildRun(agent, result, sink.Output(), executionRequest.Cwd, request)
 	if completionErr != nil {
 		r.warn("agent %q on_complete failed: %v", agentName, completionErr)
 	}
@@ -648,12 +646,8 @@ func completeChildAgent(agent *agents.Agent, result runpkg.Result, streamedOutpu
 	if output == "" {
 		output = result.Response
 	}
-	if agent != nil && agent.OutputTool.IsConfigured() && result.Engine != nil {
-		if registered, ok := result.Engine.Tools().Get(agent.OutputTool.Name); ok {
-			if outputTool, ok := registered.(*tools.SetOutputTool); ok && outputTool.Captured() {
-				output = outputTool.Value()
-			}
-		}
+	if captured, ok := capturedChildOutput(agent, result); ok {
+		output = captured
 	}
 	if skipOnComplete || agent == nil || strings.TrimSpace(agent.OnComplete) == "" || output == "" {
 		return output, nil

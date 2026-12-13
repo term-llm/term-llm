@@ -11,6 +11,24 @@ import (
 )
 
 func (s *Store) CreateFragment(ctx context.Context, f *Fragment) error {
+	if err := prepareFragment(f); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := insertFragment(ctx, tx, f); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit create fragment: %w", err)
+	}
+	return nil
+}
+
+func prepareFragment(f *Fragment) error {
 	if f == nil {
 		return fmt.Errorf("fragment is nil")
 	}
@@ -40,13 +58,11 @@ func (s *Store) CreateFragment(ctx context.Context, f *Fragment) error {
 		f.DecayScore = 1.0
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	defer tx.Rollback()
+	return nil
+}
 
-	_, err = tx.ExecContext(ctx, `
+func insertFragment(ctx context.Context, tx *sql.Tx, f *Fragment) error {
+	_, err := tx.ExecContext(ctx, `
 		INSERT INTO memory_fragments (
 			id, agent, path, content, source,
 			created_at, updated_at, accessed_at,
@@ -68,69 +84,36 @@ func (s *Store) CreateFragment(ctx context.Context, f *Fragment) error {
 		return fmt.Errorf("sync fts insert: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit create fragment: %w", err)
-	}
 	return nil
 }
 
 // UpdateFragment updates content for an existing (agent,path) fragment and syncs FTS.
 // Returns updated=false when no matching fragment exists or content is identical (no-op).
 // updated_at is only bumped when content actually changes.
-func (s *Store) UpdateFragment(ctx context.Context, agent, path, content string) (updated bool, err error) {
+func (s *Store) UpdateFragment(ctx context.Context, agent, path, content string) (bool, error) {
+	_, updated, err := s.UpdateFragmentWithID(ctx, agent, path, content)
+	return updated, err
+}
+
+// UpdateFragmentWithID also returns the stored fragment's ID for guarded source
+// attribution, including on a no-op. A missing fragment has an empty ID.
+func (s *Store) UpdateFragmentWithID(ctx context.Context, agent, path, content string) (string, bool, error) {
 	agent = strings.TrimSpace(agent)
 	path = strings.TrimSpace(path)
 	if agent == "" || path == "" {
-		return false, fmt.Errorf("agent and path are required")
+		return "", false, fmt.Errorf("agent and path are required")
 	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("begin transaction: %w", err)
+		return "", false, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback()
-
-	oldFrag, rowID, err := getFragmentByAgentPathTx(ctx, tx, agent, path)
-	if err != nil {
-		return false, err
+	old, rowID, err := getFragmentByAgentPathTx(ctx, tx, agent, path)
+	if err != nil || old == nil {
+		return "", false, err
 	}
-	if oldFrag == nil {
-		return false, nil
-	}
-
-	// No-op: content unchanged — don't bump updated_at or invalidate embeddings.
-	if oldFrag.Content == content {
-		return false, nil
-	}
-
-	now := time.Now()
-	_, err = tx.ExecContext(ctx,
-		`UPDATE memory_fragments SET content = ?, updated_at = ? WHERE rowid = ?`,
-		content, now, rowID)
-	if err != nil {
-		return false, fmt.Errorf("update fragment: %w", err)
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_embeddings WHERE fragment_id = ?`, oldFrag.ID); err != nil {
-		return false, fmt.Errorf("delete stale embeddings: %w", err)
-	}
-
-	if err := syncFTSDelete(ctx, tx, rowID, oldFrag); err != nil {
-		return false, fmt.Errorf("sync fts delete: %w", err)
-	}
-
-	newFrag := *oldFrag
-	newFrag.Content = content
-	newFrag.UpdatedAt = now
-	if err := syncFTSInsert(ctx, tx, rowID, &newFrag); err != nil {
-		return false, fmt.Errorf("sync fts insert: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit update fragment: %w", err)
-	}
-
-	return true, nil
+	updated, err := commitFragmentUpdate(ctx, tx, old, rowID, content)
+	return old.ID, updated, err
 }
 
 // UpdateFragmentByRowID updates a fragment looked up by its SQLite rowid.
@@ -158,37 +141,44 @@ func (s *Store) UpdateFragmentByRowID(ctx context.Context, rowID int64, content 
 		return false, fmt.Errorf("get fragment by rowid: %w", err)
 	}
 
-	if oldFrag.Content == content {
+	return commitFragmentUpdate(ctx, tx, &oldFrag, rowID, content)
+}
+
+func commitFragmentUpdate(ctx context.Context, tx *sql.Tx, f *Fragment, rowID int64, content string) (bool, error) {
+	// No-op: don't bump updated_at or invalidate embeddings.
+	if f.Content == content {
 		return false, nil
 	}
-
-	now := time.Now()
-	_, err = tx.ExecContext(ctx,
-		`UPDATE memory_fragments SET content = ?, updated_at = ? WHERE rowid = ?`,
-		content, now, rowID)
-	if err != nil {
-		return false, fmt.Errorf("update fragment: %w", err)
+	if err := replaceFragmentContent(ctx, tx, f, rowID, content); err != nil {
+		return false, err
 	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_embeddings WHERE fragment_id = ?`, oldFrag.ID); err != nil {
-		return false, fmt.Errorf("delete stale embeddings: %w", err)
-	}
-
-	if err := syncFTSDelete(ctx, tx, rowID, &oldFrag); err != nil {
-		return false, fmt.Errorf("sync fts delete: %w", err)
-	}
-
-	newFrag := oldFrag
-	newFrag.Content = content
-	newFrag.UpdatedAt = now
-	if err := syncFTSInsert(ctx, tx, rowID, &newFrag); err != nil {
-		return false, fmt.Errorf("sync fts insert: %w", err)
-	}
-
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit update fragment: %w", err)
 	}
 	return true, nil
+}
+
+func replaceFragmentContent(ctx context.Context, tx *sql.Tx, old *Fragment, rowID int64, content string) error {
+	now := time.Now()
+	if !now.After(old.UpdatedAt) {
+		now = old.UpdatedAt.Add(time.Nanosecond)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE memory_fragments SET content = ?, updated_at = ? WHERE rowid = ?`, content, now, rowID); err != nil {
+		return fmt.Errorf("update fragment: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_embeddings WHERE fragment_id = ?`, old.ID); err != nil {
+		return fmt.Errorf("delete stale embeddings: %w", err)
+	}
+	if err := syncFTSDelete(ctx, tx, rowID, old); err != nil {
+		return fmt.Errorf("sync fts delete: %w", err)
+	}
+	updated := *old
+	updated.Content, updated.UpdatedAt = content, now
+	if err := syncFTSInsert(ctx, tx, rowID, &updated); err != nil {
+		return fmt.Errorf("sync fts insert: %w", err)
+	}
+	return nil
 }
 
 // DeleteFragment removes a fragment and syncs FTS.
@@ -214,24 +204,7 @@ func (s *Store) DeleteFragment(ctx context.Context, agent, path string) (deleted
 		return false, nil
 	}
 
-	_, err = tx.ExecContext(ctx, `DELETE FROM memory_fragments WHERE rowid = ?`, rowID)
-	if err != nil {
-		return false, fmt.Errorf("delete fragment: %w", err)
-	}
-
-	if err := syncFTSDelete(ctx, tx, rowID, f); err != nil {
-		return false, fmt.Errorf("sync fts delete: %w", err)
-	}
-
-	if err := s.deleteFragmentSources(ctx, tx, f.Agent, f.Path); err != nil {
-		return false, fmt.Errorf("delete fragment sources: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit delete fragment: %w", err)
-	}
-
-	return true, nil
+	return commitFragmentDelete(ctx, tx, f, rowID)
 }
 
 // DeleteFragmentByRowID removes a fragment by its SQLite rowid.
@@ -259,23 +232,30 @@ func (s *Store) DeleteFragmentByRowID(ctx context.Context, rowID int64) (deleted
 		return false, fmt.Errorf("get fragment by rowid: %w", err)
 	}
 
-	_, err = tx.ExecContext(ctx, `DELETE FROM memory_fragments WHERE rowid = ?`, rowID)
-	if err != nil {
-		return false, fmt.Errorf("delete fragment: %w", err)
-	}
+	return commitFragmentDelete(ctx, tx, &f, rowID)
+}
 
-	if err := syncFTSDelete(ctx, tx, rowID, &f); err != nil {
-		return false, fmt.Errorf("sync fts delete: %w", err)
+func commitFragmentDelete(ctx context.Context, tx *sql.Tx, f *Fragment, rowID int64) (bool, error) {
+	if err := removeFragment(ctx, tx, f, rowID); err != nil {
+		return false, err
 	}
-
-	if err := s.deleteFragmentSources(ctx, tx, f.Agent, f.Path); err != nil {
-		return false, fmt.Errorf("delete fragment sources: %w", err)
-	}
-
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit delete fragment: %w", err)
 	}
 	return true, nil
+}
+
+func removeFragment(ctx context.Context, tx *sql.Tx, f *Fragment, rowID int64) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_fragments WHERE rowid = ?`, rowID); err != nil {
+		return fmt.Errorf("delete fragment: %w", err)
+	}
+	if err := syncFTSDelete(ctx, tx, rowID, f); err != nil {
+		return fmt.Errorf("sync fts delete: %w", err)
+	}
+	if err := deleteFragmentSources(ctx, tx, f.Agent, f.Path); err != nil {
+		return fmt.Errorf("delete fragment sources: %w", err)
+	}
+	return nil
 }
 
 // GetFragment fetches a fragment by (agent,path).

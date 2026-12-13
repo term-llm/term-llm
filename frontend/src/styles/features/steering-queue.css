@@ -68,3 +68,10 @@
   outline: 1px solid currentcolor;
   outline-offset: -1px;
 }
+
+.unsent-steering-text {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

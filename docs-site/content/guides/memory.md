@@ -40,9 +40,7 @@ term-llm memory search "docs tone" --agent assistant
 term-llm memory mine
 ```
 
-This scans completed sessions and ongoing conversations, extracts durable memory, and stores it as fragments in the memory database. Web and chat-platform conversations stay active between turns, so they are included too. Each session is mined from where the last run stopped, so new turns are picked up without rereading earlier ones. An ongoing conversation is read only once it has been quiet for 10 minutes, so a reply that is still being written is never mined half-finished.
-
-Useful flags:
+Mining resumes from each session's checkpoint. It includes completed chats and ongoing chats (including Web and chat platforms) after 10 minutes of inactivity, avoiding half-written replies.
 
 ```bash
 term-llm memory mine --since 24h
@@ -93,19 +91,7 @@ Embedding and promotion remain separate phases; use `--embed=false --promote nev
 for an extraction-only catchup. Lookup results can still consult existing memory;
 message bounds do not claim to date-filter the memory database itself.
 
-What the mining pass is trying to keep:
-
-- stable preferences
-- technical details that are painful to rediscover
-- decisions and conventions
-- important project and infrastructure facts
-
-What it should mostly ignore:
-
-- transient debugging noise
-- filler conversation
-- one-off dead ends
-- resolved junk that does not matter later
+Mining keeps stable preferences, hard-to-rediscover technical details, decisions and project facts, not filler or transient debugging.
 
 ## Search memory
 
@@ -277,11 +263,9 @@ These are heuristics, not universal DLP or a prompt-injection firewall. Unknown,
 encoded, fragmented or paraphrased secrets can evade recognition; default rules
 can over-redact location prose (for example `Password: kept in the team vault`).
 An owner can turn that detector off or replace it with a narrower rule. Existing
-stored sources are not scrubbed. Manual memory administration and unrelated
-runtime tools remain outside this automated-pipeline policy.
+stored sources are not scrubbed. Manual CLI fragment administration and unrelated runtime tools do not apply this policy. The [Web extension API](/guides/extensions/#native-memory-fragments) does.
 
-Dry-run still makes model calls. `mine --since` selects session update timestamps,
-not message dates; it is not a strict calendar bound for historical backfill.
+Dry-run still makes model calls.
 
 ## Consolidate safely
 
@@ -290,19 +274,11 @@ term-llm memory consolidate --agent assistant
 term-llm memory consolidate --agent assistant --apply
 ```
 
-`consolidate` is the safer current-state workflow. It defaults to a dry run, prints the proposed `recent.md` rewrite, and shows a non-destructive decay preview. `--apply` writes `recent.md`; it does not delete fragments, move fragments, perform full palace cleanup, or rewrite stored decay scores.
-
-Use it when you want to compact recent working memory without treating age as permission to forget.
+`consolidate` previews a `recent.md` rewrite and decay without changes. `--apply` writes only `recent.md`, not fragments or decay scores.
 
 ### Cadence
 
-A practical schedule is:
-
-- run `memory mine` frequently, such as every 30 minutes, to extract durable candidates from recent sessions
-- run `memory consolidate --apply` daily to keep `recent.md` tidy
-- run deep palace cleanup manually, or as a weekly dry-run/report, because it involves moving/deleting source fragments
-
-Deep palace cleanup means clustering old fragments, backing up source rows, writing a canonical replacement fragment, and explicitly deleting superseded sources after review. It is intentionally not automatic.
+One option: mine every 30 minutes, consolidate daily, and review deep palace cleanup manually or through a weekly dry-run report. For deep cleanup, cluster old fragments, back up sources, write a canonical replacement and explicitly delete superseded fragments after review.
 
 ## Memory palace template
 
@@ -337,25 +313,7 @@ Write source rows there before deleting a group of superseded fragments.
 
 ## Behavioral insights
 
-Fragments store facts. Insights store reusable behavioral rules.
-
-Why care? Because facts tell the agent **what is true**, while insights tell it **how to behave next time**.
-
-A fragment is something like:
-- "Use the staging Redis instance at `redis://staging.internal:6379/2`."
-
-An insight is something like:
-- "When debugging staging issues, check Redis connectivity before blaming Sidekiq."
-
-Or:
-- fragment: "The docs site is built with Hugo and deployed from GitHub Actions."
-- insight: "For docs changes, preview locally first and verify mobile layout before opening the PR."
-
-Another invented example:
-- fragment: "This repo keeps generated files under `internal/embed/`."
-- insight: "When changing frontend assets, search for the generated embed step before assuming the file is served directly."
-
-That is the point of insights: they capture **reusable judgment**, not just stored facts.
+Fragments store facts; insights guide future behavior. For example, “CI deploys the Hugo docs site” is a fact; “Preview docs locally and check mobile layout before opening a PR” is reusable guidance.
 
 ```bash
 term-llm memory insights list --agent assistant
@@ -374,15 +332,7 @@ term-llm memory insights add --agent assistant \
 term-llm memory insights reinforce 42 --agent assistant
 ```
 
-Good insight candidates usually sound like:
-- a rule of thumb
-- a repeated correction
-- a workflow preference
-- a pattern that prevents future mistakes
-
-Bad insight candidates are usually just facts wearing a fake mustache.
-
-High-confidence insights are meant to shape future behavior, not just sit in storage looking profound.
+Prefer rules of thumb, repeated corrections and workflow preferences over isolated facts.
 
 ## Status and health checks
 

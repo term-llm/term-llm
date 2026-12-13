@@ -2,8 +2,8 @@
  * Shared new-chat agent policy.
  *
  * The Web UI keeps explicit agent choices separate from automatic defaults:
- * an automatic project conversation resolves the configured project agent, and
- * an automatic no-project conversation means "no agent". Only an explicit
+ * automatic chats resolve the default for their project/no-project context.
+ * With no configured default they start without an agent. Only an explicit
  * choice is persisted. Values used by the picker encode that distinction so a
  * custom agent literally named `chat` can never be confused with Chat mode.
  */
@@ -38,7 +38,7 @@ export interface AgentMenu {
 }
 
 export interface AgentMenuInput {
-  agentNames: string[];
+  agentNames: readonly string[];
   common: string[];
   projectActive: boolean;
 }

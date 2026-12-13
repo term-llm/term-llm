@@ -1979,7 +1979,7 @@ func isAllDigits(s string) bool {
 func visibleHistoryMessages(messages []session.Message) []session.Message {
 	visible := make([]session.Message, 0, len(messages))
 	for i := range messages {
-		if messages[i].IsGoalSteering() {
+		if messages[i].IsHiddenHarnessPrompt() {
 			continue
 		}
 		visible = append(visible, messages[i])

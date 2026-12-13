@@ -51,6 +51,10 @@ func TestDeferredFeaturesRemainLazy(t *testing.T) {
 		markers []string
 	}{
 		{
+			module:  "src/stores/extension-host.ts",
+			markers: []string{"/admin/agents/files"},
+		},
+		{
 			module:  "src/domain/emoji-search.ts",
 			markers: []string{"grinning face", "rolling on the floor laughing"},
 		},

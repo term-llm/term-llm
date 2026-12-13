@@ -1,5 +1,5 @@
 import type { APIClient } from './client';
-import type { RushOperation } from '../domain/steering';
+import type { RushOperation, SessionStopTarget, UnsentSteeringContent } from '../domain/steering';
 
 const encoded = encodeURIComponent;
 const root = (sessionId: string) => `/v1/sessions/${encoded(sessionId)}/steering`;
@@ -12,19 +12,17 @@ export const rush = (api: APIClient, sessionId: string, body: Record<string, unk
       headers: { 'Idempotency-Key': String(body.request_id) },
       body: JSON.stringify(body),
     },
-    { policy: 'idempotent-mutation', auth: 'session', notificationOrigin: true },
+    { policy: 'mutation', auth: 'session', notificationOrigin: true },
   );
-export const rushState = (api: APIClient, sessionId: string, id: string) =>
-  api.get<RushOperation>(`${root(sessionId)}/rush/${encoded(id)}`);
-export const cancelRush = (api: APIClient, sessionId: string, id: string) =>
-  api.post<RushOperation>(
-    `${root(sessionId)}/rush/${encoded(id)}/cancel`,
-    {},
-    'idempotent-mutation',
-    {
-      'Idempotency-Key': `stop_rush_${id}`,
-    },
-  );
+export const stopSession = (api: APIClient, sessionId: string, body: SessionStopTarget) =>
+  api.post<{ status: 'cancelling' }>(`/v1/sessions/${encoded(sessionId)}/stop`, body);
+
+const unsentPath = (sessionId: string, id: string) => `${root(sessionId)}/unsent/${encoded(id)}`;
+export const recoverUnsent = (api: APIClient, sessionId: string, id: string) =>
+  api.json<UnsentSteeringContent>(unsentPath(sessionId, id), { cache: 'no-store' }, 'safe-read');
+export const discardUnsent = (api: APIClient, sessionId: string, id: string) =>
+  api.delete(unsentPath(sessionId, id));
+
 export const deleteSteering = (
   api: APIClient,
   sessionId: string,
@@ -66,5 +64,5 @@ export const steer = (
       headers: { 'Idempotency-Key': `interrupt_${steeringId}` },
       body: JSON.stringify(canonical ? body : legacySteeringBody(body)),
     },
-    { policy: 'idempotent-mutation', auth: 'session', notificationOrigin: true },
+    { policy: 'mutation', auth: 'session', notificationOrigin: true },
   );

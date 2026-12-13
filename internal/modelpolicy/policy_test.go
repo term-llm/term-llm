@@ -35,3 +35,23 @@ func TestPolicyWithSkipsIdenticalRule(t *testing.T) {
 		t.Fatalf("rules = %+v, want distinct rules kept", got.Rules)
 	}
 }
+
+func TestPersistentRequiresBareModelAcrossAgentRules(t *testing.T) {
+	for _, provider := range []string{"chatgpt", "openai"} {
+		const base = "gpt-6.3-astra"
+		pinned := Policy{}.With("parent", []string{provider + ":" + base + "-low"})
+		child := Policy{}.With("child", []string{provider + ":*"})
+		allow := Policy{}.With("parent", []string{provider + ":" + base}).Append(child)
+		if !pinned.Allows(provider, base+"-low") {
+			t.Fatal("ordinary effort denied")
+		}
+		for _, p := range []Policy{pinned, pinned.Append(child)} {
+			if err := p.CheckPersistent(nil, "child", provider, base+"-low"); err == nil {
+				t.Fatal("effort-only rule granted Persistent")
+			}
+		}
+		if err := allow.CheckPersistent(nil, "child", provider, base+"-low"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

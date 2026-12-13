@@ -15,17 +15,27 @@ import (
 )
 
 // Stream returns a stream, applying external tools when needed.
-func (e *Engine) Stream(ctx context.Context, req core.Request) (core.Stream, error) {
-	if resume := req.Resume; resume != nil {
-		req = resume.Request
-		req.Resume = resume
-		if len(resume.ProviderState) > 0 {
-			if importer, ok := e.provider.(core.ProviderStateImporter); ok {
-				if err := importer.ImportProviderState(resume.ProviderState); err != nil {
-					return nil, fmt.Errorf("restore provider continuation: %w", err)
-				}
-			}
+func (e *Engine) Stream(ctx context.Context, req core.Request) (_ core.Stream, streamErr error) {
+	sessionID := req.SessionID
+	if req.Resume != nil && req.Resume.Request.SessionID != "" {
+		sessionID = req.Resume.Request.SessionID
+	}
+	if sessionID == "" {
+		sessionID = core.SessionIDFromContext(ctx)
+	}
+	if !e.tryStartSessionWork(sessionID) {
+		return nil, ErrSessionWorkSettling
+	}
+	done := func() { e.finishSessionWork(sessionID) }
+	defer func() {
+		if streamErr != nil {
+			done()
 		}
+	}()
+	ctx = hideInheritedPersistentClock(ctx)
+	req, err := e.restoreStreamRequest(req)
+	if err != nil {
+		return nil, err
 	}
 	ctx = env.withDebugDiagnosticSink(ctx, e.debugLogger)
 	// Until this request is proven agentic, it has no boundary at which it can
@@ -33,6 +43,10 @@ func (e *Engine) Stream(ctx context.Context, req core.Request) (core.Stream, err
 	e.markSteeringRunNonConsuming()
 	req.Messages = core.FilterConversationMessages(req.Messages)
 
+	persistentProvider, err := e.persistentProvider(req)
+	if err != nil {
+		return nil, err
+	}
 	caps := e.provider.Capabilities()
 
 	// 1. Handle external search/fetch tool injection
@@ -74,6 +88,7 @@ func (e *Engine) Stream(ctx context.Context, req core.Request) (core.Stream, err
 	// matters for explicit-empty skill filters and for restrictions activated
 	// between agentic turns.
 	req.Tools = e.FilterAllowedToolSpecs(req.Tools)
+	ctx = scopeRecallRun(ctx, req, caps)
 	var planner core.ToolSurfacePlanner
 	if req.EnableToolDiscovery {
 		planner = e.currentToolPlanner()
@@ -110,7 +125,7 @@ func (e *Engine) Stream(ctx context.Context, req core.Request) (core.Stream, err
 	}
 
 	if req.DebugRaw {
-		debugReq := e.prepareProviderRequest(req)
+		debugReq := e.prepareProviderRequest(stripRecallTools(req))
 		env.debugRawRequest(req.DebugRaw, e.provider.Name(), e.provider.Credential(), debugReq, "Request")
 	}
 
@@ -120,28 +135,10 @@ func (e *Engine) Stream(ctx context.Context, req core.Request) (core.Stream, err
 	// Providers with a true mid-generation interrupt also need the loop when no
 	// tools are exposed: the next provider turn is where the queued steer is
 	// committed and delivered after the interrupted turn.
-	useLoop := restart.CurrentTask(ctx) != nil || req.Resume != nil || (caps.ToolCalls && (len(req.Tools) > 0 || planner != nil || e.providerSupportsImmediateInterruption()))
+	useLoop := req.Persistent != nil || restart.CurrentTask(ctx) != nil || req.Resume != nil || (caps.ToolCalls && (len(req.Tools) > 0 || planner != nil || e.providerSupportsImmediateInterruption()))
 
 	if useLoop {
-		e.beginSteeringRun(getMaxTurns(req) > 1)
-		if req.SessionID != "" {
-			// Tools read this for session-scoped concerns like file-change tracking.
-			ctx = core.ContextWithSessionID(ctx, req.SessionID)
-		}
-		stream := corestream.New(ctx, func(ctx context.Context, send corestream.Sender) error {
-			return e.runLoop(ctx, req, send)
-		})
-		stream = wrapLoggingStream(stream, e.provider.Name(), req.Model)
-		stream = e.wrapDebugLoggingStream(stream)
-
-		// Wrap with per-turn cleanup for providers that materialize temporary
-		// prompt/image files. Conversation-scoped CleanupMCP is not invoked here;
-		// it runs on runtime eviction or server shutdown.
-		if cleaner, ok := e.provider.(ProviderTurnCleaner); ok {
-			stream = &cleanupStream{inner: stream, cleanup: cleaner.CleanupTurn}
-		}
-
-		return stream, nil
+		return e.startLoopStream(ctx, req, persistentProvider, done)
 	}
 
 	// 3. Simple stream (no tools or no provider support for tools). Model output is
@@ -152,11 +149,12 @@ func (e *Engine) Stream(ctx context.Context, req core.Request) (core.Stream, err
 		ctx = core.ContextWithSessionID(ctx, req.SessionID)
 	}
 	ctx = core.ContextWithToolRunID(ctx, runID)
+	req = stripRecallTools(req)
 	if e.debugLogger != nil {
 		debugReq := e.prepareProviderRequest(req)
 		e.debugLogger.LogRequest(e.provider.Name(), req.Model, debugReq)
 	}
-	stream := corestream.New(ctx, func(ctx context.Context, send corestream.Sender) error {
+	stream := newSessionWorkStream(ctx, done, func(ctx context.Context, send corestream.Sender) error {
 		return e.runSimpleScratchpad(ctx, req, send)
 	})
 	stream = wrapLoggingStream(stream, e.provider.Name(), req.Model)
@@ -167,6 +165,40 @@ func (e *Engine) Stream(ctx context.Context, req core.Request) (core.Stream, err
 		e.recordFileTrackingRunComplete(ctx, req.SessionID, runID)
 		e.endToolRun(runID)
 	}}
+	return stream, nil
+}
+
+func (e *Engine) startLoopStream(ctx context.Context, req core.Request, provider core.PersistentProvider, done func()) (core.Stream, error) {
+	if req.Persistent != nil {
+		if err := req.Persistent.Claim(); err != nil {
+			return nil, err
+		}
+		resetProviderConversation(e.provider)
+	}
+	e.beginSteeringRun(getMaxTurns(req) > 1)
+	if req.SessionID != "" {
+		// Tools read this for session-scoped concerns like file-change tracking.
+		ctx = core.ContextWithSessionID(ctx, req.SessionID)
+	}
+	stream := newSessionWorkStream(ctx, done, func(ctx context.Context, send corestream.Sender) error {
+		// Expire at worker exit, not when a script observation yields or a
+		// cancelling client stops receiving this stream.
+		defer e.endRecallRun(recallRunFrom(ctx))
+		if provider != nil {
+			return e.runPersistent(ctx, req, send, provider.PersistentLocalClock())
+		}
+		return e.runLoop(ctx, req, send)
+	})
+	stream = wrapLoggingStream(stream, e.provider.Name(), req.Model)
+	stream = e.wrapDebugLoggingStream(stream)
+
+	// Wrap with per-turn cleanup for providers that materialize temporary
+	// prompt/image files. Conversation-scoped CleanupMCP is not invoked here;
+	// it runs on runtime eviction or server shutdown.
+	if cleaner, ok := e.provider.(ProviderTurnCleaner); ok {
+		stream = &cleanupStream{inner: stream, cleanup: cleaner.CleanupTurn}
+	}
+
 	return stream, nil
 }
 

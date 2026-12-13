@@ -75,9 +75,10 @@ type Agent struct {
 	Skills string `yaml:"skills,omitempty"`
 
 	// Behavior
-	MaxTurns      int   `yaml:"max_turns,omitempty"`
-	Search        bool  `yaml:"search,omitempty"`         // Enable web search tools
-	TimeGrounding *bool `yaml:"time_grounding,omitempty"` // Add immutable conversation-start time context (default false)
+	MaxTurns       int   `yaml:"max_turns,omitempty"`
+	Search         bool  `yaml:"search,omitempty"`          // Enable web search tools
+	SessionHistory bool  `yaml:"session_history,omitempty"` // Allow recall tools to read this agent's other personal chats
+	TimeGrounding  *bool `yaml:"time_grounding,omitempty"`  // Add immutable conversation-start time context (default false)
 
 	// DefaultPrompt is used when agent is invoked without a message
 	DefaultPrompt string `yaml:"default_prompt,omitempty"`
@@ -307,8 +308,8 @@ func LoadFromDir(dir string, source AgentSource) (*Agent, error) {
 		return nil, fmt.Errorf("read agent.yaml: %w", err)
 	}
 
-	var agent Agent
-	if err := yaml.Unmarshal(data, &agent); err != nil {
+	agent, err := decodeAgentYAML(filepath.Base(dir), data)
+	if err != nil {
 		return nil, fmt.Errorf("parse agent.yaml: %w", err)
 	}
 
@@ -354,29 +355,32 @@ func LoadFromDir(dir string, source AgentSource) (*Agent, error) {
 	agent.Source = source
 	agent.SourcePath = dir
 
-	// Derive name from directory if not set
-	if agent.Name == "" {
-		agent.Name = filepath.Base(dir)
-	}
-
 	return &agent, nil
+}
+
+// decodeAgentYAML is the native definition parser used both by the runtime and
+// by file saves. Parsing the proposed config does not read its prompt includes.
+func decodeAgentYAML(name string, data []byte) (Agent, error) {
+	var agent Agent
+	if err := yaml.Unmarshal(data, &agent); err != nil {
+		return Agent{}, err
+	}
+	if agent.Name == "" {
+		agent.Name = name
+	}
+	return agent, nil
 }
 
 // LoadFromEmbedded loads an agent from embedded filesystem data.
 func LoadFromEmbedded(name string, agentYAML, systemMD []byte) (*Agent, error) {
-	var agent Agent
-	if err := yaml.Unmarshal(agentYAML, &agent); err != nil {
+	agent, err := decodeAgentYAML(name, agentYAML)
+	if err != nil {
 		return nil, fmt.Errorf("parse embedded agent.yaml: %w", err)
 	}
 
 	agent.SystemPrompt = string(systemMD)
 	agent.Source = SourceBuiltin
 	agent.SourcePath = "builtin:" + name
-
-	if agent.Name == "" {
-		agent.Name = name
-	}
-
 	return &agent, nil
 }
 

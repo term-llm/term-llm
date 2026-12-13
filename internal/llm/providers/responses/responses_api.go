@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/term-llm/term-llm/internal/llm/core"
 )
 
 const maxResponsesAPIErrorBodyBytes = 64 * 1024
@@ -75,6 +77,8 @@ type ResponsesClient struct {
 
 // ResponsesRequest follows the Open Responses spec
 type ResponsesRequest struct {
+	omittedVideo                    bool
+	video                           *clientVideo
 	Model                           string                       `json:"model"`
 	Instructions                    string                       `json:"instructions,omitempty"` // System instructions (alternative to developer-role input items)
 	Input                           []ResponsesInputItem         `json:"input"`
@@ -89,6 +93,7 @@ type ResponsesRequest struct {
 	Temperature                     *float64                     `json:"temperature,omitempty"`
 	TopP                            *float64                     `json:"top_p,omitempty"`
 	Reasoning                       *ResponsesReasoning          `json:"reasoning,omitempty"`
+	Persistent                      *core.PersistentTurn         `json:"-"` // In-memory root run, never part of the wire envelope.
 	MultiAgent                      *ResponsesMultiAgent         `json:"multi_agent,omitempty"`
 	PromptCacheOptions              *ResponsesPromptCacheOptions `json:"prompt_cache_options,omitempty"`
 	Include                         []string                     `json:"include,omitempty"`
@@ -105,6 +110,8 @@ type ResponsesRequest struct {
 	ForceWebSocket                  bool                         `json:"-"` // Require WebSocket and never downgrade this request to HTTP/SSE.
 	ExtraHeaders                    map[string]string            `json:"-"` // Request-scoped headers (combined with client headers).
 	FileUploadPolicy                FilePolicy                   `json:"-"`
+	AudioInput                      bool                         `json:"-"` // Enables native audio and ordered multimodal function outputs.
+	withoutAudioContinuation        bool                         `json:"-"`
 }
 
 // ResponsesStreamOptions contains streaming delivery options for the Responses API.
@@ -165,7 +172,8 @@ type ResponsesInputItem struct {
 	Namespace string `json:"namespace,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 	// For function_call_output type
-	Output string `json:"output,omitempty"`
+	Output      string                    `json:"output,omitempty"`
+	OutputParts []ResponsesToolOutputPart `json:"-"`
 }
 
 func (i ResponsesInputItem) MarshalJSON() ([]byte, error) {
@@ -177,6 +185,12 @@ func (i ResponsesInputItem) MarshalJSON() ([]byte, error) {
 		// The Responses API requires output even when the tool returned an empty
 		// string. The field is otherwise omitted to avoid sending it on unrelated
 		// input item types.
+		if i.OutputParts != nil {
+			return json.Marshal(struct {
+				wire
+				Output []ResponsesToolOutputPart `json:"output"`
+			}{wire(i), i.OutputParts})
+		}
 		return json.Marshal(struct {
 			wire
 			Output string `json:"output"`
@@ -188,14 +202,55 @@ func (i ResponsesInputItem) MarshalJSON() ([]byte, error) {
 	return json.Marshal(wire(i))
 }
 
-// ResponsesContentPart represents a content part (text, image, or file).
-type ResponsesContentPart struct {
+// UnmarshalJSON preserves both legacy string output and ordered output parts.
+func (i *ResponsesInputItem) UnmarshalJSON(data []byte) error {
+	type wire ResponsesInputItem
+	var item wire
+	value := struct {
+		*wire
+		Output json.RawMessage `json:"output"`
+	}{wire: &item}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if videoOutputType(item.Type) || item.Type == videoReadCall || item.Type == videoMetadataCall {
+		*i = ResponsesInputItem{Type: item.Type, CallID: item.CallID, Raw: append(json.RawMessage(nil), data...)}
+		return nil
+	}
+	if len(value.Output) > 0 {
+		if value.Output[0] == '[' {
+			if err := json.Unmarshal(value.Output, &item.OutputParts); err != nil {
+				return err
+			}
+		} else if err := json.Unmarshal(value.Output, &item.Output); err != nil {
+			return err
+		}
+	}
+	*i = ResponsesInputItem(item)
+	return nil
+}
+
+// ResponsesToolOutputPart is one ordered function output item. Files are
+// deliberately excluded: the tested tool schema supports text, image and audio.
+type ResponsesToolOutputPart struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
-	ImageURL string `json:"image_url,omitempty"` // Plain URL string for Responses API (not object)
+	ImageURL string `json:"image_url,omitempty"`
+	AudioURL string `json:"audio_url,omitempty"`
 	Detail   string `json:"detail,omitempty"`
-	Filename string `json:"filename,omitempty"`
-	FileData string `json:"file_data,omitempty"`
+}
+
+// ResponsesContentPart represents a content part (text, image, file, or audio).
+type ResponsesContentPart struct {
+	VideoID   string `json:"video_id,omitempty"`
+	Execution string `json:"execution,omitempty"`
+	Type      string `json:"type"`
+	Text      string `json:"text,omitempty"`
+	ImageURL  string `json:"image_url,omitempty"` // Plain URL string for Responses API (not object)
+	Detail    string `json:"detail,omitempty"`
+	Filename  string `json:"filename,omitempty"`
+	FileData  string `json:"file_data,omitempty"`
+	AudioURL  string `json:"audio_url,omitempty"`
 }
 
 // ResponsesTool represents a tool definition in Open Responses format.
@@ -234,12 +289,22 @@ type ResponsesText struct {
 	Verbosity string `json:"verbosity,omitempty"`
 }
 
-// ResponsesReasoning configures GPT-5.6 reasoning execution.
+// ResponsesReasoning configures reasoning execution, including the separate
+// public Astra experimental.Persistent feature (not the GPT-5.6 mode gate).
 type ResponsesReasoning struct {
-	Effort  string `json:"effort,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	Mode    string `json:"mode,omitempty"`
-	Context string `json:"context,omitempty"`
+	Effort       string                          `json:"effort,omitempty"`
+	Summary      string                          `json:"summary,omitempty"`
+	Mode         string                          `json:"mode,omitempty"`
+	Context      string                          `json:"context,omitempty"`
+	Experimental *ResponsesReasoningExperimental `json:"experimental,omitempty"`
+}
+
+type ResponsesReasoningExperimental struct {
+	Persistent *ResponsesPersistentReasoning `json:"persistent,omitempty"`
+}
+
+type ResponsesPersistentReasoning struct {
+	Deadline string `json:"deadline"`
 }
 
 type ResponsesMultiAgent struct {
@@ -265,12 +330,15 @@ type responsesAPIResponse struct {
 // output_item.done. Read only identity and disposition from that snapshot, not
 // a second copy of its text, encrypted reasoning or generated images.
 type responsesOutputItemHeader struct {
-	Type   string `json:"type"`
-	ID     string `json:"id,omitempty"`
-	Role   string `json:"role,omitempty"`
-	Phase  string `json:"phase,omitempty"`
-	Agent  string `json:"agent,omitempty"`
-	Status string `json:"status,omitempty"`
+	Type         string `json:"type"`
+	ID           string `json:"id,omitempty"`
+	Role         string `json:"role,omitempty"`
+	Phase        string `json:"phase,omitempty"`
+	Agent        string `json:"agent,omitempty"`
+	Status       string `json:"status,omitempty"`
+	ContentKinds []struct {
+		Type string `json:"type"`
+	} `json:"content,omitempty"`
 }
 
 func (item responsesOutputItemHeader) isFinalAnswer() bool {

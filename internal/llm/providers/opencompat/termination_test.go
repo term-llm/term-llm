@@ -1,6 +1,7 @@
 package opencompat
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,14 +24,28 @@ func TestCompatTerminationReason(t *testing.T) {
 		}},
 	}
 	cases := []struct {
-		name      string
-		reason    string
-		tool      bool
-		text      string
-		wantError bool
-		apiError  bool
+		name       string
+		reason     string
+		wantReason string
+		deltas     []string
+		tool       bool
+		text       string
+		wantError  bool
+		apiError   bool
 	}{
 		{name: "stop", reason: "stop", text: "hello"},
+		{name: "split refusal then stop", reason: "stop", wantReason: "refusal", text: "I cannot help.",
+			deltas: []string{`{"content":null,"refusal":"I cannot"}`, `{"refusal":" "}`, `{"refusal":"help."}`}},
+		{name: "mirrored refusal", reason: "stop", wantReason: "refusal", text: "No.",
+			deltas: []string{`{"content":"No.","refusal":"No."}`}},
+		{name: "content and refusal", reason: "stop", wantReason: "refusal", text: "Sorry. No.",
+			deltas: []string{`{"content":"Sorry. ","refusal":"No."}`}},
+		{name: "refusal without finish reason", wantReason: "refusal", text: "Sorry. No.",
+			deltas: []string{`{"content":"Sorry. "}`, `{"refusal":"No."}`}},
+		{name: "null and empty refusal", reason: "stop", text: "hello",
+			deltas: []string{`{"content":"hello","refusal":null}`, `{"refusal":""}`}},
+		{name: "error after refusal", reason: "stop", text: "No.", apiError: true, wantError: true,
+			deltas: []string{`{"refusal":"No."}`}},
 		{name: "tool", reason: "tool_calls", tool: true},
 		{name: "text limit", reason: "length", text: "hello"},
 		{name: "tool limit", reason: "length", tool: true, wantError: true},
@@ -43,9 +58,18 @@ func TestCompatTerminationReason(t *testing.T) {
 	for _, provider := range providers {
 		for _, tc := range cases {
 			t.Run(provider.name+"/"+tc.name, func(t *testing.T) {
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				old := defaultHTTPClient
+				t.Cleanup(func() { defaultHTTPClient = old })
+				defaultHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					w := httptest.NewRecorder()
 					w.Header().Set("Content-Type", "text/event-stream")
-					fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", tc.text)
+					deltas := tc.deltas
+					if deltas == nil {
+						deltas = []string{fmt.Sprintf(`{"content":%q}`, tc.text)}
+					}
+					for _, delta := range deltas {
+						fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":%s}]}\n\n", delta)
+					}
 					if tc.tool {
 						io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]}}]}\n\n")
 					}
@@ -54,9 +78,9 @@ func TestCompatTerminationReason(t *testing.T) {
 						io.WriteString(w, "data: {\"error\":{\"message\":\"test failure\"}}\n\n")
 					}
 					io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n")
-				}))
-				defer server.Close()
-				s, err := provider.newProvider(server.URL).Stream(context.Background(), Request{Messages: []Message{UserText("hi")}})
+					return w.Result(), nil
+				})}
+				s, err := provider.newProvider("https://example.test/v1").Stream(context.Background(), Request{Messages: []Message{UserText("hi")}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -74,8 +98,8 @@ func TestCompatTerminationReason(t *testing.T) {
 					switch ev.Type {
 					case EventDone:
 						done++
-						if ev.TerminationReason != tc.reason {
-							t.Errorf("reason = %q, want %q", ev.TerminationReason, tc.reason)
+						if want := cmp.Or(tc.wantReason, tc.reason); ev.TerminationReason != want {
+							t.Errorf("reason = %q, want %q", ev.TerminationReason, want)
 						}
 					case EventError:
 						errorEvents++

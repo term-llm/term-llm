@@ -101,8 +101,63 @@ func TestRushStopCASPreventsInitialInput(t *testing.T) {
 	if err != nil || len(messages) != 0 {
 		t.Fatalf("leaked rows: %+v %v", messages, err)
 	}
+	if rows, err := store.ListUnsentSteering(ctx, sess.ID); err != nil || len(rows) != 1 || rows[0].ID != "one" {
+		t.Fatalf("cancelled operation did not park guidance: %v %v", rows, err)
+	}
 	op, err = store.GetRush(ctx, sess.ID, "rush")
 	if err != nil || len(op.Entries) != 1 {
 		t.Fatalf("lost stopped guidance: %+v %v", op, err)
+	}
+}
+
+func TestStoppedGuidanceIsUnsentUntilExplicitlyRemoved(t *testing.T) {
+	store, sess := newTranscriptTestStore(t)
+	ctx := t.Context()
+	for _, id := range []string{"z", "a", "job"} {
+		msg := core.UserText("keep " + id)
+		msg.ClientMessageID = id
+		origin := engine.SteeringOriginUser
+		if id == "job" {
+			origin = engine.SteeringOriginJobNotification
+		}
+		if err := store.SavePendingSteering(ctx, PendingSteering{SessionID: sess.ID, ID: id, Message: msg, Origin: origin}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ParkPendingSteering(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if queued, err := store.ListPendingSteering(ctx, sess.ID); err != nil || len(queued) != 0 {
+		t.Fatalf("still executable: %v %v", queued, err)
+	}
+	rows, err := store.ListUnsentSteering(ctx, sess.ID)
+	if err != nil || len(rows) != 2 || rows[0].ID != "z" || rows[1].ID != "a" {
+		t.Fatalf("recovery: %v %v", rows, err)
+	}
+	if err := store.SavePendingSteering(ctx, rows[0]); !errors.Is(err, ErrSteeringConflict) {
+		t.Fatalf("stale submission: %v", err)
+	}
+	if _, err := store.AppendMessagesWithTranscriptRev(ctx, sess.ID, []*Message{NewMessage(sess.ID, rows[0].Message, -1)}); err == nil {
+		t.Fatal("delayed follow-up committed unsent input")
+	}
+	if err := store.DeleteUnsentSteering(ctx, sess.ID, "z"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := store.ListUnsentSteering(ctx, sess.ID); err != nil || len(rows) != 1 || rows[0].ID != "a" {
+		t.Fatalf("discard changed other rows: %v %v", rows, err)
+	}
+	recoverCtx := WithInitialSteering(ctx, []string{"a"}, true)
+	input := NewMessage(sess.ID, rows[1].Message, -1)
+	if _, err := store.AppendMessagesWithTranscriptRev(recoverCtx, sess.ID, []*Message{input, input}); err == nil {
+		t.Fatal("duplicate recovery was committed")
+	}
+	if _, err := store.AppendMessagesWithTranscriptRev(recoverCtx, sess.ID, []*Message{input}); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := store.ListUnsentSteering(ctx, sess.ID); err != nil || len(left) != 0 {
+		t.Fatalf("still recoverable: %v %v", left, err)
+	}
+	if err := store.ReplaceMessages(recoverCtx, sess.ID, []Message{*input}); !errors.Is(err, ErrSteeringConflict) {
+		t.Fatalf("second device recovered the message again: %v", err)
 	}
 }

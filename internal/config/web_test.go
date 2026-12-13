@@ -10,13 +10,16 @@ import (
 
 func TestWebAgentDefaults(t *testing.T) {
 	defaults := GetDefaults()
+	if got := defaults["web.default_agent"]; got != "" {
+		t.Fatalf("web.default_agent default = %#v, want empty Chat default", got)
+	}
 	if got := defaults["web.project_default_agent"]; got != DefaultWebProjectDefaultAgent {
 		t.Fatalf("web.project_default_agent default = %#v, want %q", got, DefaultWebProjectDefaultAgent)
 	}
 	if got := defaults["web.agent_picker.common"]; !reflect.DeepEqual(got, DefaultWebAgentPickerCommon()) {
 		t.Fatalf("web.agent_picker.common default = %#v, want %#v", got, DefaultWebAgentPickerCommon())
 	}
-	for _, key := range []string{"web", "web.project_default_agent", "web.agent_picker", "web.agent_picker.common"} {
+	for _, key := range []string{"web", "web.default_agent", "web.project_default_agent", "web.agent_picker", "web.agent_picker.common"} {
 		if !IsKnownKey(key) {
 			t.Errorf("%s is not a known config key", key)
 		}
@@ -74,15 +77,15 @@ func TestWebConfigEmptyCommonDisablesSplit(t *testing.T) {
 	}
 }
 
-func TestWebConfigProjectDefaultAgentLoads(t *testing.T) {
+func TestWebConfigDefaultAgentsLoad(t *testing.T) {
 	configHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configHome)
-	writeTestConfig(t, configHome, "web:\n  project_default_agent: planner\n")
+	writeTestConfig(t, configHome, "web:\n  default_agent: helper\n  project_default_agent: planner\n")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Web.ProjectDefaultAgent != "planner" {
-		t.Fatalf("project default = %q", cfg.Web.ProjectDefaultAgent)
+	if cfg.Web.DefaultAgent != "helper" || cfg.Web.ProjectDefaultAgent != "planner" {
+		t.Fatalf("web defaults = %+v", cfg.Web)
 	}
 }

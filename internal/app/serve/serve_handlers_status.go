@@ -208,6 +208,8 @@ func (s *serveServer) handleSessionsStatus(w http.ResponseWriter, r *http.Reques
 		ProjectID                string                `json:"project_id,omitempty"`
 		ProjectName              string                `json:"project_name,omitempty"`
 		ShortTitle               string                `json:"short_title"`
+		Name                     string                `json:"name,omitempty"`
+		TitleGenerated           bool                  `json:"title_generated"`
 		LongTitle                string                `json:"long_title"`
 		Pinned                   bool                  `json:"pinned,omitempty"`
 		ActiveRun                bool                  `json:"active_run,omitempty"`
@@ -337,6 +339,8 @@ func (s *serveServer) handleSessionsStatus(w http.ResponseWriter, r *http.Reques
 			ProjectID:                sess.ProjectID,
 			ProjectName:              sess.ProjectName,
 			ShortTitle:               sess.PreferredShortTitle(),
+			Name:                     sess.Name,
+			TitleGenerated:           isGeneratedTitle(sess.Name, sess.GeneratedShortTitle, sess.TitleSource),
 			LongTitle:                sess.PreferredLongTitle(),
 			Pinned:                   sess.Pinned,
 			ActiveRun:                activeIDs[sess.ID],

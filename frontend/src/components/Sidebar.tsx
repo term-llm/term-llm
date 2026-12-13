@@ -16,6 +16,7 @@ import { trapOverlayFocus } from './Overlay';
 import { Menu, useMenuKeyboard } from './Menu';
 import { useMenuFlip } from './useMenuFlip';
 import { SearchResultsHeading } from './SearchResultsHeading';
+import { ProjectExtensions } from './ProjectExtensions';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import { useChatShortcuts } from './useChatShortcuts';
 import { useMediaQuery } from './useMediaQuery';
@@ -841,6 +842,9 @@ function ProjectGroup({ project, order }: { project: Project; order?: ReorderCon
             if (event.target === event.currentTarget) finishOpening();
           }}
         >
+          {!project.archived && project.available !== false && (
+            <ProjectExtensions projectId={project.id} />
+          )}
           <SessionDateGroups sessions={regular} nested />
           {project.has_more && (
             <PaginationSentinel load={() => store.loadMoreProject(project.id)} />

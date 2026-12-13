@@ -88,3 +88,37 @@ func TestDefaultToolRegistrySearchFallbackOnlyForAbsentCredentials(t *testing.T)
 		t.Fatalf("configured credential failure must not fall back: %v", err)
 	}
 }
+
+func TestNewEngineConfiguresStallGuardForFactoryProvider(t *testing.T) {
+	cfg := &config.Config{StallGuard: config.StallGuardConfig{Provider: "not-configured", TimeoutMS: 2000, Threshold: 0.2, MaxNudges: 1, Shadow: true}}
+	cfg.Search.Provider = "duckduckgo"
+	cfg.Providers = map[string]config.ProviderConfig{
+		"ollama": {Model: "fixture", ModelConfigs: []config.ProviderModelConfig{
+			{ID: "fixture", StallGuard: &config.StallGuardOverride{Enabled: new(true), MaxNudges: new(2)}},
+		}},
+		"openai": {ModelConfigs: []config.ProviderModelConfig{
+			{ID: "gpt-5.2", StallGuard: &config.StallGuardOverride{Enabled: new(true), MaxNudges: new(3)}},
+		}},
+	}
+	provider, err := llm.NewProviderByName(cfg, "ollama", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyed, ok := provider.(core.ConfiguredProvider)
+	if !ok || keyed.ConfiguredProviderKey() != "ollama" || provider.Name() == "ollama" {
+		t.Fatalf("expected factory key separate from provider display name, got %q (%T)", provider.Name(), provider)
+	}
+	got := NewEngine(provider, cfg).StallGuard()
+	if got.Gate != nil || got.Policy == nil || got.Policy(keyed.ConfiguredProviderKey(), "fixture").MaxNudges != 2 || got.Policy(keyed.ConfiguredProviderKey(), "other").MaxNudges != 0 {
+		t.Fatal("missing per-model policy, or a gate was wired for an unknown classifier")
+	}
+	if !got.Policy("ollama", "fixture").Shadow {
+		t.Error("lost shared shadow setting")
+	}
+	if got := got.Policy("openai", "gpt-5.2-high").MaxNudges; got != 3 {
+		t.Fatalf("built-in effort variant missed its base model entry: max_nudges=%d", got)
+	}
+	if defaultOptions := NewEngine(provider, &config.Config{Search: cfg.Search}).StallGuard(); defaultOptions.Policy != nil || defaultOptions.Gate != nil {
+		t.Fatal("stall guard enabled by default")
+	}
+}

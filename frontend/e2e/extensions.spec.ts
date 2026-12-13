@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 // Dedicated clean-room harness: no mocked HTTP responses or model credentials.
@@ -187,4 +187,64 @@ test('creates a Dracula workspace, manages extensions, and repairs a broken them
   await api('reload', {});
   await recovery.close();
   expect(await readFile(mainConfigPath, 'utf8')).toBe(mainConfig);
+});
+
+// The catalog, extension host, native picker and turn admission must agree in
+// the *same page*. Restarting the server after create would mask a stale list.
+test('an extension creates, selects and edits a native agent without reloading', async ({
+  page,
+}, testInfo) => {
+  test.skip(!process.env.TERM_LLM_EXTENSION_DIR, 'Run scripts/extensions_smoke.sh');
+  const root = process.env.TERM_LLM_EXTENSION_DIR!;
+  const name = `ada-${testInfo.project.name}`;
+  const dir = path.join(root, name);
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'extension.yaml'),
+    'title: Agent test\nformat_version: 1\njs: main.js\n',
+  );
+  await writeFile(
+    path.join(dir, 'main.js'),
+    `export function activate(ui) {
+      const name = '${name}';
+      const button = document.createElement('button');
+      button.textContent = 'Create native agent';
+      button.onclick = async () => {
+        const a = ui.agents;
+        await a.create(name, {
+          'agent.yaml': 'name: ' + name + '\\ntools: {enabled: [glob]}\\n',
+          'system.md': '{{file:prompts/voice.md}}',
+          'prompts/voice.md': 'Be concise.'
+        });
+        if (!a.list().includes(name)) throw Error('Stale agent list');
+        const id = await ui.sessions.create({agent: name});
+        await ui.sessions.open(id);
+        const key = 'prompts/voice.md';
+        const { revision } = await a.read(name, key);
+        await a.update(name, { [key]: 'Be precise.' }, { ifMatch: { [key]: revision } });
+        button.textContent = (await a.read(name, key)).content;
+      };
+      ui.mount.append(button);
+    }`,
+  );
+  const config = process.env.TERM_LLM_EXTENSION_CONFIG!;
+  const previous = await readFile(config, 'utf8');
+  const reload = async (yaml: string) => {
+    await writeFile(config, yaml);
+    await expect(await page.request.post('admin/extensions/reload', { data: {} })).toBeOK();
+  };
+  try {
+    await reload(`enabled: [${name}]\n`);
+    await page.goto('./?new=1');
+    await page.getByRole('button', { name: 'Create native agent' }).dispatchEvent('click');
+    await expect(page.getByRole('button', { name: 'Be precise.' })).toBeAttached();
+    await page.getByRole('textbox', { name: 'Message' }).fill('Hello Ada');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await expect(page.getByRole('heading', { name: 'Debug Provider Output' }).last()).toBeVisible();
+    const agent = path.join(root, '..', 'agents', name);
+    expect(await readFile(path.join(agent, 'prompts/voice.md'), 'utf8')).toBe('Be precise.');
+    expect(await readFile(path.join(agent, 'system.md'), 'utf8')).toBe('{{file:prompts/voice.md}}');
+  } finally {
+    await reload(previous);
+  }
 });

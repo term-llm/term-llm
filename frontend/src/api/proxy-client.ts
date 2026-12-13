@@ -309,6 +309,7 @@ export interface ProxyState {
   bearer?: boolean;
   mode: 'ui' | 'file';
   revision: number;
+  strip_request_headers?: string[];
   routes: ProxyAdminRoute[];
   secrets: ProxySecret[];
   callers: ProxyCaller[];
@@ -769,6 +770,7 @@ export class ProxyClient {
             }
           : {}),
       })),
+      strip_request_headers: state.strip_request_headers ?? [],
       secrets: state.secrets ?? [],
       callers: (state.callers ?? []).map((caller) => ({ ...caller, grants: caller.grants ?? [] })),
       admin_keys: state.admin_keys ?? [],
@@ -886,6 +888,9 @@ export class ProxyClient {
   }
   updateDefaults(revision: number, defaults: ProxyDefaults): Promise<{ revision: number }> {
     return this.request('defaults', 'PUT', { revision, defaults });
+  }
+  updateStripRequestHeaders(revision: number, rules: string[]): Promise<{ revision: number }> {
+    return this.request('strip-request-headers', 'PUT', { revision, strip_request_headers: rules });
   }
   updateProviderConfig(
     revision: number,

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/term-llm/term-llm/internal/codemode"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -72,6 +73,9 @@ type nestedCell struct {
 	authority      core.CodeModeAuthority
 	clients        *codeModeClientTools
 	serverTools    map[string]core.Tool
+	recall         *recallRun
+	recallTainted  atomic.Bool
+	recallCalls    int // Guarded by mu.
 }
 
 // SetCodeModeDirectOnly sets an additional narrowing-only exclusion list.
@@ -137,10 +141,20 @@ func (e *Engine) admitCodeCellFor(ctx context.Context, parent string, send cores
 	c.clients = clients
 	c.serverTools = make(map[string]core.Tool)
 	for name, identity := range clients.identities() {
-		c.ceiling[name] = identity
+		if recallToolBit(name) == 0 {
+			c.ceiling[name] = identity
+		}
 	}
+	c.recall = codeRecallAdmissionFrom(ctx, e, required, background)
 	for name, tool := range registered {
 		if !e.codeModeExposureLocked(name, tool).Allowed {
+			continue
+		}
+		if bit := recallToolBit(name); bit != 0 {
+			if identity, ok := admittedCodeRecall(ctx, c.recall, name, bit, generations[name]); ok {
+				c.ceiling[name] = identity
+				c.serverTools[name] = tool
+			}
 			continue
 		}
 		spec, hash, err := codeIdentity(ctx, tool)
@@ -210,20 +224,27 @@ func codeIdentity(ctx context.Context, t core.Tool) (core.ToolSpec, string, erro
 			return spec, "", err
 		}
 	} else {
-		spec = t.Spec()
-		raw, err := json.Marshal(spec)
-		if err != nil {
-			return spec, "", err
-		}
-		hash = fmt.Sprintf("%x", sha256.Sum256(raw))
+		return codeSpecIdentity(t, t.Spec())
 	}
+	return spec, codeBindingHash(t, hash), nil
+}
+
+func codeSpecIdentity(t core.Tool, spec core.ToolSpec) (core.ToolSpec, string, error) {
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return spec, "", err
+	}
+	return spec, codeBindingHash(t, fmt.Sprintf("%x", sha256.Sum256(raw))), nil
+}
+
+func codeBindingHash(t core.Tool, hash string) string {
 	// A remote target/credential change can happen before catalogue refresh
 	// replaces its registry wrapper. Include live binding identity as well as
 	// the schema so that gap cannot retarget an admitted capability.
 	if binding := core.ToolBindingIDOf(t); binding != "" {
-		hash = fmt.Sprintf("%x", sha256.Sum256([]byte(hash+"\x00"+binding)))
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(hash+"\x00"+binding)))
 	}
-	return spec, hash, nil
+	return hash
 }
 func (c *nestedCell) Names() []string {
 	names := make([]string, 0, len(c.ceiling))
@@ -238,6 +259,10 @@ func (c *nestedCell) identity(ctx context.Context, name string) (nestedIdentity,
 	if !ok {
 		return nestedIdentity{}, &codemode.Error{Code: "permission_denied", Message: "tool outside admitted capability ceiling: " + name}
 	}
+	bit := recallToolBit(name)
+	if bit != 0 && c.recallExpired() {
+		return nestedIdentity{}, c.recallDenied()
+	}
 	if identity, handled, err := c.clients.identity(name, c.engine.tools.executionSnapshot()); handled {
 		return identity, err
 	}
@@ -247,6 +272,9 @@ func (c *nestedCell) identity(ctx context.Context, name string) (nestedIdentity,
 	tool, generation, ok := c.engine.tools.codeModeExecutionBinding(name)
 	if !ok || !c.engine.codeModeExposure(name, tool).Allowed {
 		return nestedIdentity{}, &codemode.Error{Code: "permission_denied", Message: "tool removed or direct-only: " + name}
+	}
+	if bit != 0 {
+		return c.liveCodeRecallIdentity(ctx, name, bit, tool, generation, frozen)
 	}
 	spec, hash, err := codeIdentity(ctx, tool)
 	if err != nil {
@@ -291,8 +319,13 @@ func (c *nestedCell) Call(ctx context.Context, name string, args json.RawMessage
 	if _, err := c.identity(ctx, name); err != nil {
 		return nil, c.failure(call, errorCode(err), "not_dispatched", err.Error())
 	}
+	recall := recallToolBit(name) != 0
 	lease, err := c.acquire(ctx)
 	if err != nil {
+		if recall && c.recallExpired() {
+			err := c.recallDenied()
+			return nil, c.failure(call, err.Code, err.Outcome, err.Message)
+		}
 		return nil, c.failure(call, "cancelled", "not_dispatched", err.Error())
 	}
 	defer func() {
@@ -304,23 +337,9 @@ func (c *nestedCell) Call(ctx context.Context, name string, args json.RawMessage
 	if _, err = c.identity(ctx, name); err != nil {
 		return nil, c.failure(call, errorCode(err), "not_dispatched", err.Error())
 	}
-	toolCtx := core.ContextWithNestedCodeModeCall(context.WithValue(ctx, nestedContextKey{}, lease))
-	if c.background {
-		toolCtx = core.ContextWithCodeModeToolPause(toolCtx, lease.pause)
-	}
-	// Pin the admitted execution instance even if a registry replacement races
-	// the final identity check. Scoped authority overrides refine this instance.
-	if tool, ok := c.serverTools[name]; ok {
-		toolCtx = context.WithValue(toolCtx, nestedToolOverrideKey{}, tool)
-	}
-	if c.authority != nil {
-		if tool, ok := c.authority.Tool(name); ok {
-			toolCtx = context.WithValue(toolCtx, nestedToolOverrideKey{}, tool)
-		}
-	}
-	clientTool, client := c.clients.tool(name)
-	if client {
-		toolCtx = context.WithValue(toolCtx, nestedToolOverrideKey{}, clientTool)
+	toolCtx, client, err := c.childToolContext(ctx, lease, name, recall)
+	if err != nil {
+		return nil, c.failure(call, errorCode(err), "not_dispatched", err.Error())
 	}
 	startEvent := core.Event{Type: core.EventToolExecStart, ParentToolCallID: c.parent, ToolCallID: call.ID, ToolName: name, ToolArgs: call.Arguments}
 	if c.background {
@@ -336,6 +355,11 @@ func (c *nestedCell) Call(ctx context.Context, name string, args json.RawMessage
 	}
 	c.record(audit)
 	outcome := c.engine.executeSingleToolCallOutcomeSafe(toolCtx, call, c.send, false, false)
+	if recall {
+		if err := c.recallDispatchFailure(outcome.err, lease.started); err != nil {
+			return nil, c.failure(call, err.Code, err.Outcome, err.Error())
+		}
+	}
 	c.record(core.CodeModeCallOutcome{ID: call.ID, Name: name, Status: "executing", Outcome: "outcome_unknown", GuardianReviews: outcome.output.GuardianReviews})
 	if outcome.err != nil {
 		var clientErr *core.ClientToolError
@@ -352,12 +376,45 @@ func (c *nestedCell) Call(ctx context.Context, name string, args json.RawMessage
 	if err != nil {
 		return nil, c.failure(call, "result_limit", "completed", err.Error())
 	}
+	if recall && c.recallExpired() {
+		return nil, c.failure(call, recallExpiredCode, "completed", "session recall run ended")
+	}
 	if !client {
 		c.rememberMedia(outcome.output)
 	}
 	c.record(core.CodeModeCallOutcome{ID: call.ID, Name: name, Status: "completed", Outcome: "completed", IsError: outcome.output.IsError})
 	return raw, nil
 }
+
+func (c *nestedCell) childToolContext(ctx context.Context, lease *nestedLease, name string, recall bool) (context.Context, bool, error) {
+	toolCtx := core.ContextWithNestedCodeModeCall(context.WithValue(ctx, nestedContextKey{}, lease))
+	if c.background {
+		toolCtx = core.ContextWithCodeModeToolPause(toolCtx, lease.pause)
+	}
+	if recall {
+		if err := c.beginCodeRecall(ctx, name); err != nil {
+			return nil, false, err
+		}
+		tool := nestedCodeRecallTool{Tool: c.serverTools[name], cell: c, name: name}
+		return context.WithValue(toolCtx, nestedToolOverrideKey{}, tool), false, nil
+	}
+	// Pin the admitted execution instance even if a registry replacement races
+	// the final identity check. Scoped authority overrides refine this instance.
+	if tool, ok := c.serverTools[name]; ok {
+		toolCtx = context.WithValue(toolCtx, nestedToolOverrideKey{}, tool)
+	}
+	if c.authority != nil {
+		if tool, ok := c.authority.Tool(name); ok {
+			toolCtx = context.WithValue(toolCtx, nestedToolOverrideKey{}, tool)
+		}
+	}
+	clientTool, client := c.clients.tool(name)
+	if client {
+		toolCtx = context.WithValue(toolCtx, nestedToolOverrideKey{}, clientTool)
+	}
+	return toolCtx, client, nil
+}
+
 func (c *nestedCell) failure(call core.ToolCall, code, outcome, message string) error {
 	c.record(core.CodeModeCallOutcome{ID: call.ID, Name: call.Name, Status: "failed", Outcome: outcome, Error: code})
 	return &codemode.Error{Code: code, Message: fmt.Sprintf("call_id=%s outcome=%s: %s", call.ID, outcome, message), CallID: call.ID, Outcome: outcome}
@@ -540,6 +597,11 @@ func (e *Engine) AdmitCodeModule(name string, source core.CodeModeModules, requi
 		return fmt.Errorf("skill %s: code modules not trusted", name)
 	}
 	for _, n := range requires {
+		// Module loading has no run-scoped tool context. Recall is only a
+		// runtime capability of an admitted spawn_script cell.
+		if recallToolBit(n) != 0 {
+			return fmt.Errorf("skill %s requires run-scoped tool %s", name, n)
+		}
 		t, ok := e.tools.Get(n)
 		if !ok || !e.codeModeExposure(n, t).Allowed {
 			return fmt.Errorf("skill %s requires unavailable tool %s", name, n)
@@ -642,6 +704,15 @@ func (c *nestedCell) bindSender(send corestream.Sender) {
 }
 func (c *nestedCell) currentSender() corestream.Sender {
 	c.eventMu.RLock()
-	defer c.eventMu.RUnlock()
-	return c.eventSend
+	send := c.eventSend
+	c.eventMu.RUnlock()
+	if c.recallTainted.Load() {
+		// A different run may have rebound the untainted cell's events before
+		// its first recall call. Later child arguments can contain recall data.
+		ctx := send.Context()
+		if c.recallExpired() || ctx == nil || recallRunFrom(ctx) != c.recall {
+			return corestream.Sender{}
+		}
+	}
+	return send
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	corestream "github.com/term-llm/term-llm/internal/llm/core/stream"
 	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
 	rp "github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
 )
@@ -262,6 +263,24 @@ func (p *retryFailNTimesProvider) Stream(ctx context.Context, req core.Request) 
 	return newEventStream(ctx, func(ctx context.Context, send eventSender) error {
 		return send.Send(core.Event{Type: core.EventDone})
 	}), nil
+}
+
+func TestRetryProvider_UnsafeStartupIsNotReplayed(t *testing.T) {
+	cause := &corestream.ReplayUnsafeError{Err: errors.New("startup timeout: 503 service unavailable")}
+	inner := &retryFailNTimesProvider{failures: 1, err: fmt.Errorf("provider: %w", cause)}
+	p := WrapWithRetry(inner, RetryConfig{MaxAttempts: 2, BaseBackoff: time.Millisecond})
+	s, err := p.Stream(t.Context(), core.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	event, err := s.Recv()
+	if err != nil || event.Type != core.EventError || !errors.Is(event.Err, cause) {
+		t.Fatalf("got %s, error %v, recv %v; want original startup error without retry", event.Type, event.Err, err)
+	}
+	if inner.attempts != 1 {
+		t.Fatalf("attempts = %d, want 1", inner.attempts)
+	}
 }
 
 func TestRetryProvider_TimeBudgetRetriesBeyondFiveAttempts(t *testing.T) {
@@ -902,7 +921,7 @@ func TestRetryCall_DeadlineErrors(t *testing.T) {
 				}
 				err := fmt.Errorf("request failed: %w", context.DeadlineExceeded)
 				if tc.committed {
-					err = &committedError{err}
+					err = &corestream.ReplayUnsafeError{Err: err}
 				}
 				return struct{}{}, err
 			}, func(retryInfo) error { retries++; return nil })

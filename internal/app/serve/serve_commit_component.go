@@ -69,6 +69,12 @@ func (h commitHostAdapter) MessageAgent() string {
 	}
 	return "commit-message"
 }
+func (h commitHostAdapter) RecoveryTestCommand(root string) []string {
+	if h.server.cfgRef == nil {
+		return nil
+	}
+	return h.server.cfgRef.Commit.RecoveryTestCommand(root)
+}
 func (h commitHostAdapter) AdmitWork(w http.ResponseWriter, r *http.Request) (context.Context, func(), bool) {
 	return admitServeWork(w, r)
 }

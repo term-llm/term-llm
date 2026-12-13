@@ -3,6 +3,7 @@
 package extensions
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -29,6 +30,7 @@ type Manifest struct {
 	FormatVersion int    `yaml:"format_version" json:"format_version"`
 	CSS           string `yaml:"css" json:"css,omitempty"`
 	JS            string `yaml:"js" json:"js,omitempty"`
+	Database      bool   `yaml:"database" json:"database,omitempty"`
 	// Icons is an SVG sprite whose <symbol id> elements replace web UI icons by name.
 	Icons string `yaml:"icons" json:"icons,omitempty"`
 }
@@ -49,6 +51,7 @@ type Snapshot struct {
 	ConfigRevision string   `json:"config_revision"`
 	ConfigPath     string   `json:"config_path"`
 	assets         map[string][]byte
+	databases      map[string]map[string][]byte
 }
 type Manager struct {
 	mu      sync.RWMutex
@@ -85,20 +88,17 @@ func scan(dir string, ids []string) (*Snapshot, error) {
 		return nil, err
 	}
 	s := &Snapshot{Directory: dir, Enabled: append([]string{}, ids...), Entries: []Entry{}, Errors: []string{}, assets: map[string][]byte{}}
-	root, err := os.OpenRoot(dir)
-	if os.IsNotExist(err) {
-		root = nil
-	} else if err != nil {
-		return nil, err
-	}
+	canonical, err := canonicalApprovalPath(dir)
 	var entries []fs.DirEntry
-	if root != nil {
-		defer root.Close()
-		entries, err = fs.ReadDir(root.FS(), ".")
+	var root *os.Root
+	if err == nil {
+		root, err = os.OpenRoot(canonical)
+		if err == nil {
+			defer root.Close()
+			entries, err = fs.ReadDir(root.FS(), ".")
+		}
 	}
-	if os.IsNotExist(err) {
-		entries = nil
-	} else if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
 	total := 0
@@ -107,13 +107,13 @@ func scan(dir string, ids []string) (*Snapshot, error) {
 			continue
 		}
 		id := d.Name()
-		e, files, ok := loadExtensionEntry(root, id)
+		e, files, program, ok := loadApprovedExtension(root, id)
 		if !ok {
 			continue
 		}
 		if e.Error == "" {
 			// Only enabled assets consume snapshot memory or become web-accessible.
-			total, err = s.addEnabledAssets(id, files, ids, total)
+			total, err = s.addEnabledFiles(id, files, program, ids, total)
 			if err != nil {
 				return nil, err
 			}
@@ -128,11 +128,11 @@ func scan(dir string, ids []string) (*Snapshot, error) {
 // loadExtensionEntry reads, validates and walks a single extension directory.
 // A failure is reported through the entry's Error field; ok is false when the
 // directory has no extension.yaml and is therefore not an extension at all.
-func loadExtensionEntry(root *os.Root, id string) (Entry, map[string][]byte, bool) {
+func loadExtensionEntry(root *os.Root, id string) (Entry, map[string][]byte, map[string][]byte, bool) {
 	e := Entry{ID: id}
 	data, err := readBounded(root, path.Join(id, "extension.yaml"), 64<<10)
 	if os.IsNotExist(err) {
-		return Entry{}, nil, false
+		return Entry{}, nil, nil, false
 	}
 	if err == nil {
 		err = yaml.Unmarshal(data, &e.Manifest)
@@ -142,28 +142,32 @@ func loadExtensionEntry(root *os.Root, id string) (Entry, map[string][]byte, boo
 	}
 	var files map[string][]byte
 	if err == nil {
-		files, err = walkExtensionAssets(root, id)
+		files, err = walkExtensionFiles(root, id)
 	}
 	if err == nil {
-		err = checkEntryPoints(&e, files, id+"/")
+		err = checkEntryPoints(&e, files)
+	}
+	var program map[string][]byte
+	if err == nil {
+		program, err = databaseProgram(files, e.Database)
 	}
 	if err != nil {
 		e.Error = err.Error()
 	}
-	return e, files, true
+	return e, files, program, true
 }
 
-// checkEntryPoints confirms each manifest entry point exists among files (keyed
-// by prefix plus the relative path) and reads the icon sprite's symbols.
-func checkEntryPoints(e *Entry, files map[string][]byte, prefix string) error {
+// checkEntryPoints confirms each manifest entry point exists among the files
+// keyed by relative path and reads the icon sprite's symbols.
+func checkEntryPoints(e *Entry, files map[string][]byte) error {
 	for _, entry := range []string{e.CSS, e.JS, e.Icons} {
-		if entry != "" && files[prefix+entry] == nil {
+		if entry != "" && files[entry] == nil {
 			return fmt.Errorf("entry point %s is missing", entry)
 		}
 	}
 	if e.Icons != "" {
 		var err error
-		e.IconSymbols, err = iconSymbols(files[prefix+e.Icons])
+		e.IconSymbols, err = iconSymbols(files[e.Icons])
 		return err
 	}
 	return nil
@@ -173,11 +177,17 @@ func checkEntryPoints(e *Entry, files map[string][]byte, prefix string) error {
 // read or unmarshal failure is reported by the caller instead, so only a fully
 // parsed manifest is validated here.
 func validateExtensionManifest(e *Entry) error {
+	if e.Database && e.JS == "" {
+		return fmt.Errorf("database: true requires a js entry")
+	}
 	if e.Title == "" || e.FormatVersion != 1 || (e.CSS == "" && e.JS == "" && e.Icons == "") {
 		return fmt.Errorf("title, format_version: 1 and a css, js or icons entry are required")
 	}
 	if e.Icons != "" && (!safePath(e.Icons) || path.Ext(e.Icons) != ".svg") {
 		return fmt.Errorf("icons must be a relative SVG path")
+	}
+	if inDatabaseDir(e.CSS) || inDatabaseDir(e.JS) || inDatabaseDir(e.Icons) {
+		return fmt.Errorf("entry points cannot be in the private database directory")
 	}
 	if (e.CSS != "" && (!safePath(e.CSS) || path.Ext(e.CSS) != ".css")) || (e.JS != "" && (!safePath(e.JS) || (path.Ext(e.JS) != ".js" && path.Ext(e.JS) != ".mjs"))) {
 		return fmt.Errorf("entry points must be relative CSS/JS paths")
@@ -185,12 +195,12 @@ func validateExtensionManifest(e *Entry) error {
 	return nil
 }
 
-// walkExtensionAssets captures every supported file of one extension, bounded
+// walkExtensionFiles captures public assets and private SQL, bounded
 // by the per-file, per-extension and file-count limits.
-func walkExtensionAssets(root *os.Root, id string) (map[string][]byte, error) {
+func walkExtensionFiles(root *os.Root, id string) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	count := 0
-	size := 0
+	size, sqlSize := 0, 0
 	err := fs.WalkDir(root.FS(), id, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -198,45 +208,66 @@ func walkExtensionAssets(root *os.Root, id string) (map[string][]byte, error) {
 		if d.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("symlinks are not supported: %s", d.Name())
 		}
-		if d.IsDir() {
+		if p == id {
 			return nil
 		}
 		rel := strings.TrimPrefix(p, id+"/")
-		if !safePath(rel) || !supported(rel) {
+		private := inDatabaseDir(rel)
+		if private {
+			if err := checkDatabasePath(rel, d.IsDir()); err != nil {
+				return err
+			}
+		}
+		if d.IsDir() || !safePath(rel) || (!private && !supported(rel)) {
 			return nil
 		}
 		count++
 		if count > MaxFiles {
 			return fmt.Errorf("too many assets (limit %d)", MaxFiles)
 		}
-		b, err := readBounded(root, p, MaxBytes)
+		limit := MaxBytes
+		if private {
+			limit = maxDatabaseBytes - sqlSize
+		}
+		b, err := readBounded(root, p, limit)
 		if err != nil {
 			return err
+		}
+		if private {
+			sqlSize += len(b)
 		}
 		size += len(b)
 		if size > MaxBytes {
 			return fmt.Errorf("extension exceeds %d bytes", MaxBytes)
 		}
-		files[id+"/"+rel] = b
+		files[rel] = b
 		return nil
 	})
 	return files, err
 }
 
-// addEnabledAssets copies one enabled extension's assets into the snapshot and
-// returns the updated running total of enabled bytes. Disabled extensions keep
-// their files out of snapshot memory and off the web surface.
-func (s *Snapshot) addEnabledAssets(id string, files map[string][]byte, ids []string, total int) (int, error) {
+// addEnabledFiles keeps disabled files out of memory and SQL off the web surface.
+func (s *Snapshot) addEnabledFiles(id string, files, program map[string][]byte, ids []string, total int) (int, error) {
 	for _, enabled := range ids {
-		if enabled == id {
-			for name, b := range files {
-				total += len(b)
-				if total > MaxBytes {
-					return total, fmt.Errorf("enabled extensions exceed %d bytes", MaxBytes)
-				}
-				s.assets[name] = b
+		if enabled != id {
+			continue
+		}
+		for name, b := range files {
+			total += len(b)
+			if total > MaxBytes {
+				return total, fmt.Errorf("enabled extensions exceed %d bytes", MaxBytes)
+			}
+			if _, private := program[name]; !private {
+				s.assets[id+"/"+name] = b
 			}
 		}
+		if program != nil {
+			if s.databases == nil {
+				s.databases = make(map[string]map[string][]byte)
+			}
+			s.databases[id] = program
+		}
+		break
 	}
 	return total, nil
 }
@@ -266,6 +297,9 @@ func snapshotGeneration(s *Snapshot, ids []string) string {
 	h := sha256.New()
 	for _, id := range ids {
 		fmt.Fprintf(h, "%s\x00", id)
+		if program := s.databases[id]; program != nil {
+			fmt.Fprintf(h, "database\x00%s\x00", ContentHash(program))
+		}
 		for _, entry := range s.Entries {
 			if entry.ID == id {
 				fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", entry.CSS, entry.JS, entry.Icons, entry.Error)
@@ -339,6 +373,7 @@ func (m *Manager) Status() Snapshot {
 	s.Entries = append([]Entry{}, s.Entries...)
 	s.Errors = append([]string{}, s.Errors...)
 	s.assets = nil
+	s.databases = nil
 	return s
 }
 func (m *Manager) Asset(generation, name string) ([]byte, bool) {
@@ -349,4 +384,23 @@ func (m *Manager) Asset(generation, name string) ([]byte, bool) {
 	}
 	b, ok := m.current.assets[name]
 	return b, ok
+}
+
+// Database returns the approved server-side SQL for an enabled extension in
+// exactly this generation. The caller receives detached bytes, not the snapshot.
+func (m *Manager) Database(generation, id string) (map[string][]byte, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.current == nil || m.current.Generation != generation {
+		return nil, false
+	}
+	program, ok := m.current.databases[id]
+	if !ok {
+		return nil, false
+	}
+	files := make(map[string][]byte, len(program))
+	for name, data := range program {
+		files[name] = bytes.Clone(data)
+	}
+	return files, true
 }

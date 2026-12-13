@@ -25,6 +25,11 @@ export default defineConfig({
   plugins: [deterministicStyles(), preact()],
   publicDir: false,
   build: {
+    modulePreload: {
+      // The DB chunk has no CSS and imports only code already loaded by its
+      // caller. Do not copy the chat entry's preload list into the JS host.
+      resolveDependencies: (file, deps) => (file.startsWith('chunks/extension-db-') ? [] : deps),
+    },
     chunkSizeWarningLimit: 550,
     outDir: resolve(import.meta.dirname, '../internal/serveui/static/dist'),
     emptyOutDir: true,
@@ -46,25 +51,49 @@ export default defineConfig({
             return 'chunks/[name]-[hash][extname]';
           return 'assets/[name]-[hash][extname]';
         },
-        manualChunks(id) {
-          if (id.includes('/katex/')) return 'katex';
-          if (id.includes('/highlight.js/')) return 'highlight';
-          // Keep shared transcript/response code independently cacheable without
-          // anchoring it to a feature (which would make that feature eager).
-          if (
-            id.endsWith('/src/domain/transcript.ts') ||
-            id.endsWith('/src/domain/response.ts') ||
-            id.endsWith('/src/stores/store-utils.ts')
-          )
-            return 'conversation-domain';
-          if (
-            id.includes('/node_modules/preact/') ||
-            id.includes('/node_modules/@preact/signals/') ||
-            id.includes('/node_modules/marked/') ||
-            id.includes('/node_modules/dompurify/')
-          )
-            return 'vendor';
-          return undefined;
+        codeSplitting: {
+          groups: [
+            {
+              name: 'extension-context-policies',
+              test: /\/src\/stores\/extension-context-policies\.ts$/,
+              includeDependenciesRecursively: false,
+            },
+            {
+              name: 'extension-tools',
+              test: /\/src\/api\/extension-(?:memory|jobs|titles|post)\.ts$/,
+              includeDependenciesRecursively: false,
+            },
+            {
+              name: 'extension-projects',
+              test: /\/src\/(?:stores\/extension-projects|api\/extension-agents)\.ts$/,
+              // Neither the registry host nor its file transport belongs in
+              // the stock shell, but their shared dependencies already do.
+              includeDependenciesRecursively: false,
+            },
+            {
+              debugName: 'shared-libraries',
+              name(id) {
+                if (id.includes('/katex/')) return 'katex';
+                if (id.includes('/highlight.js/')) return 'highlight';
+                // Keep shared transcript/response code independently cacheable without
+                // anchoring it to a feature (which would make that feature eager).
+                if (
+                  id.endsWith('/src/domain/transcript.ts') ||
+                  id.endsWith('/src/domain/response.ts') ||
+                  id.endsWith('/src/stores/store-utils.ts')
+                )
+                  return 'conversation-domain';
+                if (
+                  id.includes('/node_modules/preact/') ||
+                  id.includes('/node_modules/@preact/signals/') ||
+                  id.includes('/node_modules/marked/') ||
+                  id.includes('/node_modules/dompurify/')
+                )
+                  return 'vendor';
+                return null;
+              },
+            },
+          ],
         },
       },
     },

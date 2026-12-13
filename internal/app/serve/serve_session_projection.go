@@ -7,6 +7,10 @@ import (
 	"github.com/term-llm/term-llm/internal/session"
 )
 
+func isGeneratedTitle(name, short string, source session.SessionTitleSource) bool {
+	return source == session.TitleSourceGenerated && strings.TrimSpace(name) == "" && strings.TrimSpace(short) != ""
+}
+
 func (s *serveServer) webSessionEntryFromSummary(sess session.SessionSummary) webSessionEntry {
 	return webSessionEntry{
 		createdByID:           sess.CreatedBy,
@@ -16,6 +20,7 @@ func (s *serveServer) webSessionEntryFromSummary(sess session.SessionSummary) we
 		ID:                    sess.ID,
 		Number:                sess.Number,
 		ShortTitle:            sess.PreferredShortTitle(),
+		TitleGenerated:        isGeneratedTitle(sess.Name, sess.GeneratedShortTitle, sess.TitleSource),
 		LongTitle:             sess.PreferredLongTitle(),
 		Mode:                  sess.Mode,
 		Origin:                sess.Origin,
@@ -52,6 +57,7 @@ func (s *serveServer) webSessionEntryFromSession(sess *session.Session) webSessi
 		ID:                    sess.ID,
 		Number:                sess.Number,
 		ShortTitle:            sess.PreferredShortTitle(),
+		TitleGenerated:        isGeneratedTitle(sess.Name, sess.GeneratedShortTitle, sess.TitleSource),
 		LongTitle:             sess.PreferredLongTitle(),
 		Mode:                  sess.Mode,
 		Origin:                sess.Origin,

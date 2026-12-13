@@ -43,6 +43,7 @@ type engineTurnRecovery struct {
 	finish                                     *finishStatus
 	recoveryCompleted                          *bool
 	sendDone                                   func() error
+	stallGuard                                 *stallGuardRunState
 }
 
 // advanceCommittedTurn records the boundary before callbacks or any subsequent
@@ -53,7 +54,7 @@ func (r *engineTurnRecovery) advanceCommittedTurn(req *core.Request) {
 }
 
 func (e *Engine) recoverCommittedTurn(r *engineTurnRecovery, cause error) (bool, error) {
-	if !isCommittedStreamRecoveryError(cause) {
+	if r.req.Persistent != nil || !isCommittedStreamRecoveryError(cause) {
 		return false, nil
 	}
 	// Snapshot callback-produced sync outcomes only after settlement. Failure
@@ -252,6 +253,7 @@ func (e *Engine) recoverCommittedTurn(r *engineTurnRecovery, cause error) (bool,
 	if err != nil {
 		return false, err
 	}
+	r.stallGuard.observeToolResults(toolResults...)
 
 	finish = max(finish, batchFinish)
 

@@ -16,11 +16,8 @@ func (s *SQLiteStore) insertMessageAndBumpSession(ctx context.Context, execer sq
 		return 0, 0, fmt.Errorf("insert message: %w", err)
 	}
 	id, _ := result.LastInsertId()
-	if err := incorporateNotificationSteeringTx(ctx, execer, sessionID, msg); err != nil {
-		return 0, 0, err
-	}
-	if msg.Role == "user" && !msg.CompactionTail && msg.ClientMessageID != "" {
-		if _, err := execer.ExecContext(ctx, `DELETE FROM session_pending_steering WHERE session_id=? AND id=?`, sessionID, msg.ClientMessageID); err != nil {
+	if msg.Role == "user" && !msg.CompactionTail {
+		if err := consumeSteeringTx(ctx, execer, sessionID, msg.ClientMessageID); err != nil {
 			return 0, 0, err
 		}
 	}

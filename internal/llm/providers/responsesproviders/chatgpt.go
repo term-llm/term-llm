@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/config"
@@ -34,6 +35,7 @@ var chatGPTHTTPClient = defaultHTTPClient
 
 // ChatGPTProvider implements Provider using the ChatGPT backend API with native OAuth.
 type ChatGPTProvider struct {
+	persistentGrant     *atomic.Pointer[chatGPTPersistentGrant]
 	configuredHeaders   map[string]string
 	baseURL             string
 	creds               *credentials.ChatGPTCredentials
@@ -104,6 +106,7 @@ func NewChatGPTProviderWithCredsAndOptions(creds *credentials.ChatGPTCredentials
 		model = chatGPTDefaultModel
 	}
 	p := &ChatGPTProvider{
+		persistentGrant:  new(atomic.Pointer[chatGPTPersistentGrant]),
 		baseURL:          strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/"),
 		creds:            creds,
 		model:            model,
@@ -313,12 +316,22 @@ func (p *ChatGPTProvider) Stream(ctx context.Context, req Request) (Stream, erro
 	}
 
 	responsesOptions := mergeResponsesOptions(p.responsesOptions, req.Responses, req.Ephemeral)
+	if err := validatePersistentSelection(req, effort, responsesOptions); err != nil {
+		return nil, err
+	}
 	if _, err := validateResponsesOptions("chatgpt", model, &responsesOptions, req.Tools); err != nil {
 		return nil, err
 	}
 
 	// Build tools. Public-API Pro and advanced Responses controls are not
 	// synthesized for the ChatGPT Codex backend.
+	audioInput, err := p.astraInputs(ctx, req, model)
+	if err != nil {
+		return nil, err
+	}
+	if req.Persistent != nil {
+		req.Tools = append(append([]ToolSpec(nil), req.Tools...), core.PersistentClockSpec())
+	}
 	tools, strictTools := buildChatGPTTools(req.Tools)
 	var toolSearch *ResponsesToolSearchTool
 	if req.NativeToolDiscovery != nil {
@@ -355,6 +368,7 @@ func (p *ChatGPTProvider) Stream(ctx context.Context, req Request) (Stream, erro
 	// #51156 and our OpenAI adapter, send system messages as developer input.
 	// Keep later system updates in place so the earlier prefix stays cacheable.
 	responsesReq := ResponsesRequest{
+		AudioInput:                     audioInput,
 		Model:                          model,
 		Messages:                       messages,
 		IncludeDeveloperInContinuation: req.IncludeDeveloperInContinuation,
@@ -377,10 +391,7 @@ func (p *ChatGPTProvider) Stream(ctx context.Context, req Request) (Stream, erro
 	if req.ParallelToolCalls {
 		responsesReq.ParallelToolCalls = boolPtr(true)
 	}
-	responsesReq.Reasoning = &ResponsesReasoning{Summary: "auto"}
-	if effort != "" {
-		responsesReq.Reasoning.Effort = effort
-	}
+	effort = configureChatGPTReasoning(&responsesReq, req, effort)
 
 	stream, err := streamChatGPTWithStrictTools(ctx, p.responsesClient, responsesReq, req.DebugRaw, strictTools)
 	return core.StreamWithModelSelection(stream, core.ModelSelection{Model: model, Effort: effort, ServiceTier: tier}, err)
@@ -414,6 +425,7 @@ func (p *ChatGPTProvider) ResetConversation() {
 
 func (p *ChatGPTProvider) isolateHelperConversation() Provider {
 	clone := *p
+	clone.persistentGrant = new(atomic.Pointer[chatGPTPersistentGrant])
 	clone.responsesClient = cloneResponsesClientFreshConversation(p.responsesClient)
 	return &clone
 }

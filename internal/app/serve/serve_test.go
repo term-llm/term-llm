@@ -477,8 +477,8 @@ func TestServeServerConfig_RouteHelpers(t *testing.T) {
 	}
 }
 
-func TestServeServerConfigAgentAvailable(t *testing.T) {
-	dedicated := serveServerConfig{agentName: "jarvis"}
+func TestServeAgentAvailable(t *testing.T) {
+	dedicated := serveServer{cfg: serveServerConfig{agentName: "jarvis"}}
 	if !dedicated.agentAvailable("jarvis") {
 		t.Fatal("dedicated agent was unavailable")
 	}
@@ -488,7 +488,7 @@ func TestServeServerConfigAgentAvailable(t *testing.T) {
 		}
 	}
 
-	multiAgent := serveServerConfig{agentNames: []string{"developer", "reviewer"}}
+	multiAgent := serveServer{cfg: serveServerConfig{agentNames: []string{"developer", "reviewer"}}}
 	for _, name := range []string{"developer", "reviewer"} {
 		if !multiAgent.agentAvailable(name) {
 			t.Errorf("multi-agent agentAvailable(%q) = false, want true", name)
@@ -674,8 +674,8 @@ func TestCustomBasePath_EndToEnd(t *testing.T) {
 	if !strings.Contains(body, `TERM_LLM_AGENT_NAME="jarvis"`) {
 		t.Error("/ should inject TERM_LLM_AGENT_NAME")
 	}
-	if !strings.Contains(body, `TERM_LLM_AGENT_NAMES=["developer","reviewer"]`) {
-		t.Error("/ should inject TERM_LLM_AGENT_NAMES")
+	if !strings.Contains(body, `TERM_LLM_AGENT_NAMES=[]`) {
+		t.Error("/ should not advertise selectable agents on a pinned host")
 	}
 	if !strings.Contains(body, `TERM_LLM_UI_TITLE="My Lab"`) {
 		t.Error("/ should inject TERM_LLM_UI_TITLE")
@@ -3406,7 +3406,7 @@ func TestInterruptMessageSerializesPersistenceWithCancellation(t *testing.T) {
 	<-persistStarted
 	cancelled := make(chan bool, 1)
 	go func() {
-		ok, err := rt.cancelPendingSteering(context.Background(), "session", "race-1")
+		ok, err := rt.cancelPendingSteering(context.Background(), "session", "race-1", false)
 		cancelled <- ok && err == nil
 	}()
 	select {
@@ -3483,7 +3483,9 @@ func TestInterruptMessagePersistsPendingUntilDurableCommit(t *testing.T) {
 		t.Fatalf("queue abandoned steering: %v", err)
 	}
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), time.Second)
-	rt.discardPendingSteering(cleanupCtx, sessionID)
+	if err := rt.parkPendingSteering(cleanupCtx, sessionID); err != nil {
+		t.Fatal(err)
+	}
 	cleanupCancel()
 	entries, err = pendingStore.ListPendingSteering(context.Background(), sessionID)
 	if err != nil || len(entries) != 0 {

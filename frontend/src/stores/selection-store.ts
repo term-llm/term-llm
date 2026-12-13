@@ -101,7 +101,7 @@ export class SelectionStore {
     session =
       this.sessionsStore.sessions.peek().find((entry) => entry.id === session.id) || session;
     this.composer.persist();
-    this.composer.releaseResources(this.composer.attachments.peek(), false);
+    this.composer.releaseResources(this.composer.attachments.peek());
     this.sideQuestions.reset();
     const epoch = ++this.epoch;
     this.cancelHistoryRequest();
@@ -206,7 +206,7 @@ export class SelectionStore {
     // Bootstrap has not hydrated the active persisted draft yet. Saving the
     // empty initial composer here would look like a stale edit after reload.
     if (persistCurrent) this.composer.persist();
-    this.composer.releaseResources(this.composer.attachments.peek(), false);
+    this.composer.releaseResources(this.composer.attachments.peek());
     this.sideQuestions.reset();
     ++this.epoch;
     this.cancelHistoryRequest();
@@ -505,6 +505,7 @@ export class SelectionStore {
       )
         this.sessionsStore.activity.observe(updated.id, state.activity, sampledActivity);
       if (updated.id !== id) this.runEngine.rekeySession(id, updated.id, selectedSource);
+      this.runEngine.reconcilePendingSteering(updated.id, state, sampledSteeringRevision);
       if (stateActiveResponseId)
         void this.runEngine.attachResponse(updated.id, stateActiveResponseId);
       const planSource = state.current_plan || selectedSource.plan_summary;
@@ -582,7 +583,6 @@ export class SelectionStore {
           recoveredApprovals.find((prompt) =>
             this.interactions.shouldOpen('approval', updated.id, prompt.id!),
           ) || null;
-      this.runEngine.reconcilePendingSteering(updated.id, state, sampledSteeringRevision);
       this.runEngine.reconcileLoadedIntents(updated.id, incoming.messages, Boolean(activeResponse));
       if (activeResponse)
         this.sessionsStore.patch(updated.id, { activeResponseId: activeResponse });

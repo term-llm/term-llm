@@ -44,6 +44,7 @@ type AgentBarrierMsg struct {
 	result      tea.Msg
 	err         error
 	prepared    *agentBarrierPrepared
+	stop        *agentbarrier.Stop
 }
 
 func (m *MainRunManager) registerAgentBarrier(model *Model) {
@@ -146,7 +147,7 @@ func (msg AgentBarrierMsg) Update(visible *Model) tea.Cmd {
 	for _, c := range manager.agentBarriers {
 		coordinators = append(coordinators, c)
 	}
-	current := msg.coordinator == nil || manager.agentBarriers[msg.coordinator.sessionID] == msg.coordinator
+	current := msg.coordinator == nil || (manager.agentBarriers[msg.coordinator.sessionID] == msg.coordinator && (msg.result != nil || manager.chatStops[msg.coordinator.sessionID] == msg.stop))
 	manager.mu.RUnlock()
 	var cmds []tea.Cmd
 	if msg.periodic {
@@ -162,6 +163,9 @@ func (msg AgentBarrierMsg) Update(visible *Model) tea.Cmd {
 		}))
 	}
 	if !current {
+		if msg.coordinator != nil {
+			msg.coordinator.checking = false
+		}
 		msg.releasePrepared()
 		return tea.Batch(cmds...)
 	}
@@ -199,7 +203,7 @@ func (msg AgentBarrierMsg) Update(visible *Model) tea.Cmd {
 			c.model.pendingTurnLease.Store(msg.prepared.lease)
 			c.checking = true
 			turn := &agentBarrierTurn{coordinator: c, events: msg.events, background: c.model != visible}
-			_, cmd := c.model.beginResponse("", agentBarrierNotice, nil, turn)
+			_, cmd := c.model.beginResponse("", agentBarrierNotice, nil, turn, nil)
 			cmds = append(cmds, cmd)
 			if c.model == visible {
 				_, notice := visible.showFooterMuted(agentBarrierNotice)
@@ -227,7 +231,7 @@ func (msg AgentBarrierMsg) Update(visible *Model) tea.Cmd {
 
 func (c *agentBarrierCoordinator) idle(manager *MainRunManager, visible *Model) bool {
 	m := c.model
-	if m.SessionID() != c.sessionID || m.quitting || manager.HasActive(c.sessionID) || manager.steeringCoordinator(c.sessionID) != nil || m.steeringHandoff != "" || m.agentBarrierStarting.Load() {
+	if !manager.chatStopFor(c.sessionID).Settled() || m.SessionID() != c.sessionID || m.quitting || manager.HasActive(c.sessionID) || manager.steeringCoordinator(c.sessionID) != nil || m.steeringHandoff != "" || m.agentBarrierStarting.Load() {
 		return false
 	}
 	// Detached streaming bits are presentation only; the manager owns execution.
@@ -241,10 +245,11 @@ func (c *agentBarrierCoordinator) idle(manager *MainRunManager, visible *Model) 
 }
 
 func (c *agentBarrierCoordinator) checkCmd(manager *MainRunManager) tea.Cmd {
+	stop := manager.chatStopFor(c.sessionID)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(manager.ctx, turnLeaseAdmitTimeout)
 		defer cancel()
-		result := AgentBarrierMsg{manager: manager, coordinator: c, checked: true}
+		result := AgentBarrierMsg{manager: manager, coordinator: c, checked: true, stop: stop}
 		result.events, result.err = agentbarrier.Pending(ctx, c.model.store, c.sessionID)
 		return result
 	}
@@ -297,10 +302,11 @@ func (c *agentBarrierCoordinator) prepareCmd(manager *MainRunManager, events []s
 		cfg := m.config
 		factory = func(key, model string) (core.Provider, error) { return llm.NewProviderByName(cfg, key, model) }
 	}
+	stop := manager.chatStopFor(c.sessionID)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(manager.ctx, turnLeaseAdmitTimeout)
 		defer cancel()
-		result := AgentBarrierMsg{manager: manager, coordinator: c, events: events}
+		result := AgentBarrierMsg{manager: manager, coordinator: c, events: events, stop: stop}
 		lease, admitErr := m.acquireAgentTurnLease(ctx, c.sessionID, events)
 		if admitErr != nil && !errors.Is(admitErr, errTranscriptStale) {
 			result.err = admitErr

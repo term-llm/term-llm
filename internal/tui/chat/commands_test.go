@@ -1566,8 +1566,8 @@ func TestPendingStreamingEffortPreservesQueuedSteeringOnStreamDone(t *testing.T)
 	m.streaming = true
 	firstID := m.nextPendingSteeringID()
 	secondID := m.nextPendingSteeringID()
-	m.applyInterruptAction(firstID, "first note", engine.InterruptSteer)
-	m.applyInterruptAction(secondID, "second note", engine.InterruptSteer)
+	queueSteeringText(m, firstID, "first note")
+	queueSteeringText(m, secondID, "second note")
 	m.pendingStreamModelSwitch = &pendingStreamModelSwitch{provider: "openai", model: "gpt-5.4-high"}
 	oldEngine := m.engine
 

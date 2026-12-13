@@ -164,14 +164,7 @@ func (s *serveServer) resolveLiveNewSessionAgent(source *session.Session, reques
 		// been removed must not make "start a new conversation" fail.
 		return strings.TrimSpace(source.Agent), nil
 	}
-	// The list the browser's agent picker was given at startup, sorted so the
-	// message reads the same way twice.
-	names := make([]string, 0, len(s.cfg.agentNames))
-	for _, name := range s.cfg.agentNames {
-		if trimmed := strings.TrimSpace(name); trimmed != "" {
-			names = append(names, trimmed)
-		}
-	}
+	names := slices.Clone(s.currentAgentChoices().Names)
 	slices.Sort(names)
 	for _, name := range names {
 		if strings.EqualFold(name, requested) {

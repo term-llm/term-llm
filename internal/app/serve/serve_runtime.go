@@ -17,6 +17,8 @@ import (
 	"github.com/term-llm/term-llm/internal/agents"
 	"github.com/term-llm/term-llm/internal/app/runtime"
 	"github.com/term-llm/term-llm/internal/app/serve/authorship"
+	"github.com/term-llm/term-llm/internal/app/serve/sessioninputs"
+	"github.com/term-llm/term-llm/internal/app/serve/sideweb"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
@@ -76,7 +78,8 @@ type serveRuntime struct {
 	toolsSetting           string
 	mcpSetting             string
 	agentName, mcpIdentity string
-	extensionBuilder       bool // verified at agent resolution; a user/local name override is not sufficient
+	historyAgent           string // trusted registry identity only when the resolved agent opted in
+	extensionBuilder       bool   // verified at agent resolution; a user/local name override is not sufficient
 	sessionMeta            *session.Session
 	forceExternalSearch    bool
 	maxTurns               int
@@ -117,7 +120,7 @@ type serveRuntime struct {
 	platformMessages       agents.PlatformMessagesConfig
 	lastInjectedPlatform   string
 	liveContext            func() (string, bool) // call-scoped context; accessed under mu
-	sideQuestion           sideQuestionRuntime
+	sideQuestion           sideweb.Runtime
 	sideProviderFactory    func(providerKey, model string) (core.Provider, error)
 	sessionRunActive       func(sessionID string) bool
 
@@ -163,12 +166,14 @@ func (rt *serveRuntime) takePendingCompactionIdentity() (sequence, count int, ok
 }
 
 type runtimeInterruptState struct {
+	removedSteering map[string]bool // guarded by steeringMutationMu, scoped to this run
 	// mcpPolicy is captured under mu and immutable for this active turn.
 	mcpPolicy              *linkedMCPPolicy
+	privateHistory         bool
 	steeringAuthor         func(string) *session.Author
 	responseRun            *responseRun
 	cancel                 context.CancelFunc
-	requestCancel          func()
+	sessionID              string
 	done                   chan struct{}
 	persistPendingSteering func(context.Context, engine.QueuedSteering) error
 	removePendingSteering  func(context.Context, string)
@@ -424,7 +429,7 @@ func (rt *serveRuntime) closeContext(ctx context.Context, drain bool) {
 		defer (*hook)(rt)
 	}
 	sideCtx, sideCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	rt.sideQuestion.close(sideCtx)
+	rt.sideQuestion.Close(sideCtx)
 	sideCancel()
 	rt.interruptMu.Lock()
 	state := rt.activeInterrupt
@@ -594,76 +599,82 @@ func (rt *serveRuntime) claimSteering(ids []string) []engine.SteeringClaimStatus
 	return rt.engine.ClaimSteering(ids)
 }
 
-func (rt *serveRuntime) cancelPendingSteering(ctx context.Context, sessionID, id string) (bool, error) {
-	if rt == nil || rt.engine == nil {
-		return false, nil
-	}
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return false, nil
-	}
+// A versioned Remove can precede its POST. Record that decision only for the
+// active run. Committed and already-owned rows cannot be withdrawn.
+func (rt *serveRuntime) cancelPendingSteering(ctx context.Context, sessionID, id string, beforeAdmission bool) (bool, error) {
 	rt.steeringMutationMu.Lock()
 	defer rt.steeringMutationMu.Unlock()
-	queued := false
-	for _, entry := range rt.engine.ListPendingSteering() {
-		if entry.ID == id {
-			queued = true
-			break
-		}
-	}
-	// A live engine is authoritative: a durable row can briefly remain after the
-	// engine has committed or transferred ownership, but that does not make the
-	// steering cancellable again.
-	if !queued {
-		if _, owned := rt.engine.SteeringIdentityStatus(id); owned {
+	if status, known := rt.engine.SteeringIdentityStatus(id); known {
+		if status != engine.SteeringQueueAlreadyQueued {
 			return false, nil
 		}
-		rt.interruptMu.Lock()
-		active := rt.activeInterrupt != nil
-		rt.interruptMu.Unlock()
-		if active {
-			return false, nil
-		}
-		pendingStore, ok := session.AsPendingSteeringStore(rt.store)
-		if !ok {
-			return false, nil
-		}
-		entries, err := pendingStore.ListPendingSteering(ctx, sessionID)
-		if err != nil {
-			return false, err
-		}
-		for _, entry := range entries {
-			if entry.ID == id {
-				return true, pendingStore.DeletePendingSteering(ctx, sessionID, id)
+		if store, ok := session.AsPendingSteeringStore(rt.store); ok {
+			if err := store.DeletePendingSteering(ctx, sessionID, id); err != nil {
+				return false, err
 			}
 		}
+		removed := rt.engine.CancelSteering(id)
+		if removed {
+			rt.sideQuestion.Removed(id)
+		}
+		return removed, nil
+	}
+	rt.interruptMu.Lock()
+	state := rt.activeInterrupt
+	rt.interruptMu.Unlock()
+	if state == nil {
+		removed, err := removeIdleSteering(ctx, rt.store, sessionID, id)
+		if removed && err == nil {
+			rt.sideQuestion.Removed(id)
+		}
+		return removed, err
+	}
+	if !beforeAdmission {
 		return false, nil
 	}
-	if pendingStore, ok := session.AsPendingSteeringStore(rt.store); ok {
-		if err := pendingStore.DeletePendingSteering(ctx, sessionID, id); err != nil {
-			return false, err
-		}
+	if state.removedSteering == nil {
+		state.removedSteering = make(map[string]bool)
 	}
-	return rt.engine.CancelSteering(id), nil
+	state.removedSteering[id] = true
+	return true, nil
 }
 
-func (rt *serveRuntime) discardPendingSteering(ctx context.Context, sessionID string) {
-	if rt == nil || rt.engine == nil {
-		return
-	}
-	rt.steeringMutationMu.Lock()
-	defer rt.steeringMutationMu.Unlock()
-	entries := rt.engine.ListPendingSteering()
-	rt.engine.DiscardPendingSteering()
-	pendingStore, ok := session.AsPendingSteeringStore(rt.store)
+func removeIdleSteering(ctx context.Context, store session.Store, sid, id string) (bool, error) {
+	pending, ok := session.AsPendingSteeringStore(store)
 	if !ok {
-		return
+		return false, nil
+	}
+	entries, err := pending.ListPendingSteering(ctx, sid)
+	if err != nil {
+		return false, err
 	}
 	for _, entry := range entries {
-		if err := pendingStore.DeletePendingSteering(ctx, sessionID, entry.ID); err != nil {
-			log.Printf("[serve] discard pending steering %s/%s failed: %v", sessionID, entry.ID, err)
+		if entry.ID == id && entry.OwnerKind == "" {
+			return true, pending.DeletePendingSteering(ctx, sid, id)
 		}
 	}
+	return false, nil
+}
+
+func (rt *serveRuntime) clearSteeringQueue() int {
+	rt.steeringMutationMu.Lock()
+	defer rt.steeringMutationMu.Unlock()
+	if rt.engine == nil {
+		return 0
+	}
+	return rt.engine.DiscardPendingSteering()
+}
+
+func (rt *serveRuntime) parkPendingSteering(ctx context.Context, sessionID string) error {
+	if rt.clearSteeringQueue() == 0 {
+		return nil
+	}
+	if store, ok := session.AsUnsentSteeringStore(rt.store); ok {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return store.ParkPendingSteering(ctx, sessionID)
+	}
+	return nil
 }
 
 func (rt *serveRuntime) releaseClaimedPendingSteering(ctx context.Context, sessionID string, ids []string) {
@@ -1460,7 +1471,7 @@ func serveRuntimeSetupFromContext(ctx context.Context) func(*core.Request) error
 }
 
 var (
-	errServeSessionBusy        = errors.New("session is busy processing another request")
+	errServeSessionBusy        = sessioninputs.ErrBusy
 	errServeSessionPersistence = errors.New("failed to persist or hydrate session")
 )
 
@@ -1724,7 +1735,11 @@ func (rt *serveRuntime) runOnce(ctx context.Context, stateful bool, replaceHisto
 
 	rushInitial := rushFromContext(ctx)
 	runSpec := serveRunSpec{stateful: stateful, persisted: persisted, replaceHistory: replaceHistory, batchInitial: collaborationBinding.Required || rushInitial != nil}
-	historyPreparation := rt.prepareRunHistory(ctx, runSpec, req.SessionID, inputMessages, &req, time.Now)
+	historyPreparation, err := rt.prepareAdmittedRunHistory(ctx, &runSpec, &req, inputMessages)
+	if err != nil {
+		rt.persistRunError(ctx, req.SessionID, persisted && !errors.Is(err, session.ErrResponseRunLeaseLost), err)
+		return serveRunResult{}, err
+	}
 	baseHistory := historyPreparation.baseHistory
 	inputMessages = historyPreparation.inputMessages
 	replacingExistingHistory := historyPreparation.replacingExisting
@@ -1747,14 +1762,12 @@ func (rt *serveRuntime) runOnce(ctx context.Context, stateful bool, replaceHisto
 	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
 	runCtx, activeModel, activeEffort := rt.prepareRunContext(runCtx, collaborationBinding, &req)
-	var requestCancel func()
-	if responseRun := responseRunFromContext(ctx); responseRun != nil {
-		requestCancel = func() { responseRun.cancelRun() }
-	}
+	runCtx, privateHistory := rt.bindRunRecall(runCtx, req, collaborationBinding.Required)
 	intState := &runtimeInterruptState{
+		privateHistory:  privateHistory,
 		responseRun:     responseRunFromContext(ctx),
 		cancel:          runCancel,
-		requestCancel:   requestCancel,
+		sessionID:       req.SessionID,
 		done:            make(chan struct{}),
 		currentTask:     lastUserText(inputMessages),
 		model:           activeModel,
@@ -1764,9 +1777,9 @@ func (rt *serveRuntime) runOnce(ctx context.Context, stateful bool, replaceHisto
 	rt.setActiveInterrupt(intState)
 	defer func() {
 		close(intState.done)
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		rt.discardPendingSteering(cleanupCtx, req.SessionID)
-		cleanupCancel()
+		if err := rt.parkPendingSteering(context.Background(), req.SessionID); err != nil {
+			log.Printf("[serve] preserve unsent guidance: %v", err)
+		}
 		rt.clearActiveInterrupt(intState)
 		if rt.engine != nil {
 			rt.engine.ClearPendingRequestModelSwitch()
@@ -1788,7 +1801,7 @@ func (rt *serveRuntime) runOnce(ctx context.Context, stateful bool, replaceHisto
 	// runtime default, matching the TUI's per-turn context management behavior.
 	rt.configureContextManagementForRequest(req)
 
-	persistence := newServeRunPersistence(rt, req.SessionID, turnIndex, runSpec, baseHistory, inputMessages, systemPromptInjected, injectedPlatform)
+	persistence := newServeRunPersistence(rt, req.SessionID, turnIndex, runSpec, baseHistory, inputMessages, systemPromptInjected && runSpec.idleOpeningRowID == 0, injectedPlatform)
 	if !persistence.persistInitial(ctx, replacingExistingHistory) {
 		rt.persistRunError(ctx, req.SessionID, persisted, errServeSessionPersistence)
 		return serveRunResult{}, errServeSessionPersistence

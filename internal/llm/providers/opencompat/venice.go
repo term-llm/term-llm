@@ -135,16 +135,15 @@ func (p *VeniceProvider) Stream(ctx context.Context, req Request) (Stream, error
 // across SSE deltas. Unlike the generic compat parser, Venice may put reasoning
 // in both a dedicated field and split <think> tags in content.
 type veniceStreamState struct {
-	name              string
-	send              eventSender
-	toolState         *compatToolState
-	lastUsage         *Usage
-	lastEventType     string
-	inlineThink       inlineThinkParser
-	sawVisibleText    bool
-	sawLengthFinish   bool
-	terminationReason string
-	sentLimit         int // max_tokens sent in the request, 0 if unset
+	name           string
+	send           eventSender
+	toolState      *compatToolState
+	lastUsage      *Usage
+	lastEventType  string
+	inlineThink    inlineThinkParser
+	sawVisibleText bool
+	termination    ChatTermination
+	sentLimit      int // max_tokens sent in the request, 0 if unset
 }
 
 func readVeniceStream(name string, body io.ReadCloser, send eventSender, sentLimit int) (retErr error) {
@@ -154,8 +153,8 @@ func readVeniceStream(name string, body io.ReadCloser, send eventSender, sentLim
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	state := veniceStreamState{name: name, send: send, toolState: newCompatToolState(), sentLimit: sentLimit}
 	defer func() {
-		if retErr != nil && state.terminationReason != "" {
-			retErr = &terminationError{err: retErr, reason: state.terminationReason}
+		if retErr != nil && state.termination.raw != "" {
+			retErr = &terminationError{err: retErr, reason: state.termination.raw}
 		}
 	}()
 	for scanner.Scan() {
@@ -213,12 +212,7 @@ func (s *veniceStreamState) processData(data string) error {
 		}
 	}
 	for _, choice := range chatResp.Choices {
-		if choice.FinishReason != "" {
-			s.terminationReason = choice.FinishReason
-		}
-		if choice.FinishReason == "length" {
-			s.sawLengthFinish = true
-		}
+		s.termination.ObserveFinish(choice.FinishReason)
 		if choice.Delta != nil {
 			if err := s.processDelta(choice.Delta); err != nil {
 				return err
@@ -230,11 +224,8 @@ func (s *veniceStreamState) processData(data string) error {
 }
 
 func (s *veniceStreamState) processDelta(delta *oaiMessage) error {
-	reasoning := delta.Reasoning
-	if reasoning == "" {
-		reasoning = delta.ReasoningContent
-	}
-	if content, ok := delta.Content.(string); ok && content != "" {
+	content, reasoning := s.termination.ObserveMessage(delta)
+	if content != "" {
 		if shouldParseVeniceInlineThink(&s.inlineThink, content, s.sawVisibleText) {
 			for _, part := range s.inlineThink.Process(content) {
 				if part.Reasoning {
@@ -287,7 +278,7 @@ func (s *veniceStreamState) finish() error {
 			}
 		}
 	}
-	if s.sawLengthFinish {
+	if s.termination.sawLength {
 		if len(s.toolState.order) > 0 {
 			return &OutputLimitError{Provider: s.name, Limit: s.sentLimit, TruncTool: true}
 		}
@@ -308,7 +299,7 @@ func (s *veniceStreamState) finish() error {
 			return err
 		}
 	}
-	return s.send.Send(Event{Type: EventDone, TerminationReason: s.terminationReason})
+	return s.send.Send(Event{Type: EventDone, TerminationReason: s.termination.Reason()})
 }
 
 func shouldParseVeniceInlineThink(parser *inlineThinkParser, content string, sawVisibleText bool) bool {

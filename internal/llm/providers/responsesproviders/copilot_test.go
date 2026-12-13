@@ -261,3 +261,38 @@ func assertCopilotInferenceScopeError(t *testing.T, err error) {
 		t.Fatalf("expected actionable scope error without the header value, got %v", err)
 	}
 }
+
+func TestCopilotChatRefusalBeforeStop(t *testing.T) {
+	setCopilotCatalogTransport(t, func(*http.Request) (*http.Response, error) {
+		const body = `data: {"choices":[{"delta":{"refusal":"No."}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	p := &CopilotProvider{apiBaseURL: "https://example.invalid"}
+	stream, err := p.streamChatCompletions(t.Context(), Request{Messages: []Message{UserText("hello")}}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var text strings.Builder
+	for {
+		event, err := stream.Recv()
+		if err != nil || event.Type == EventError {
+			t.Fatalf("stream error: %v / %v", err, event.Err)
+		}
+		if event.Type == EventTextDelta {
+			text.WriteString(event.Text)
+		}
+		if event.Type == EventDone {
+			if event.TerminationReason != "refusal" || text.String() != "No." {
+				t.Fatalf("reason=%q, text=%q", event.TerminationReason, text.String())
+			}
+			return
+		}
+	}
+}

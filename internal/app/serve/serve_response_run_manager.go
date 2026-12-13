@@ -37,7 +37,7 @@ type responseRunManager struct {
 	runWG                 sync.WaitGroup
 	closed                bool
 	steeringTransitions   sync.Map
-	boundaries            sync.Map // map[session ID]*sync.Mutex
+	boundaries            sync.Map // map[session ID]*responseSessionBoundary
 	idempotencyReplays    atomic.Uint64
 }
 
@@ -811,11 +811,6 @@ func (m *responseRunManager) get(id string) (*responseRun, bool) {
 	return run, ok
 }
 
-func (m *responseRunManager) sessionBoundary(sessionID string) *sync.Mutex {
-	boundary, _ := m.boundaries.LoadOrStore(sessionID, &sync.Mutex{})
-	return boundary.(*sync.Mutex)
-}
-
 func (m *responseRunManager) trySetActiveRun(sessionID, runID string) bool {
 	return m.trySetActiveRunIf(sessionID, runID, nil)
 }
@@ -866,6 +861,7 @@ func (m *responseRunManager) clearActiveRun(sessionID, runID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.activeBySession[sessionID] == runID {
+		boundary.lastReleased = runID
 		delete(m.activeBySession, sessionID)
 	}
 }

@@ -87,6 +87,36 @@ also binds native approval programs and terminal flush/restoration to the cell's
 context; command/runtime teardown still ends its cells. Activation/import never grants tools. Schema changes reject with
 `schema_changed`, inviting rediscovery in a new cell.
 
+### Session recall
+
+When [session recall](/reference/sessions/#session-recall) is available, `spawn_script`
+can use the same `session_search` and `session_read` tools as the current turn.
+For example, an agent with history access can read its ten most recent chats
+and return only the last message from each:
+
+```js
+async function recall(name, args) {
+  const result = await tools[name](args);
+  if (result.isError || result.timedOut) throw Error(result.text);
+  const page = JSON.parse(result.text);
+  if (page.error) throw Error(page.hint || page.error);
+  return page;
+}
+const {sessions} = await recall('session_search', {scope: 'history', limit: 10});
+return Promise.all(sessions.map(async ({session_id, title}) => {
+  const {items} = await recall('session_read', {session_id, limit: 1});
+  return {title, latest: items[0]?.text};
+}));
+```
+
+A cell can make up to 16 recall calls in total. **Collect the output before
+ending the turn.** A wait timeout doesn't revoke access, but a new turn cannot
+renew it. Once a cell calls either recall tool, it cannot commit `store()` writes
+and any such writes fail the cell at completion. At turn end, the engine cancels
+unfinished recall cells and discards their unread output. Compaction omits their
+result bodies just as it does for direct recall. Legacy `code_mode` and provider-side
+programmatic calls cannot invoke recall.
+
 ### Agent composition
 
 Native tools return the native envelope; agent business results are JSON text in
@@ -167,8 +197,9 @@ A ninth spawn fails `session_cell_limit` and lists that session's `live_cell_ids
 A cancelled cell with an unresolved native/remote operation keeps **one** of those
 places until the operation actually returns; unrelated cells can proceed.
 
-Normal assistant final/end-turn, observation timeout, cancelled wait request and
-browser disconnect **do not stop cells**. The next model request includes a compact,
+Observation timeouts, cancelled wait requests and browser disconnects **do not stop cells**.
+Normal turn completion preserves cells except those that used [session recall](#session-recall).
+The next model request includes a compact,
 regenerated roster of live/recent handles, independent of transcript compaction.
 `cancel_script` stops only its target. Explicit human **Stop / Ctrl-C cancels all
 live cells of that session**, including cells from earlier turns. In the Web UI,

@@ -21,10 +21,36 @@ func saveNotificationSteeringOriginTx(ctx context.Context, q sqliteQueryExecer, 
 	}
 	return err
 }
-func incorporateNotificationSteeringTx(ctx context.Context, q sqliteQueryExecer, sessionID string, msg *Message) error {
-	if msg.Role != "user" || msg.CompactionTail || msg.ClientMessageID == "" {
+
+type initialSteeringKey struct{}
+type initialSteering struct {
+	ids           []string
+	recoverUnsent bool
+}
+
+// WithInitialSteering identifies just the new user inputs when a run opens by
+// rewriting history. Recovered input keeps its original client message ID.
+func WithInitialSteering(ctx context.Context, ids []string, recoverUnsent bool) context.Context {
+	return context.WithValue(ctx, initialSteeringKey{}, initialSteering{ids, recoverUnsent})
+}
+
+func consumeSteeringTx(ctx context.Context, q sqliteQueryExecer, sessionID, id string) error {
+	if id == "" {
 		return nil
 	}
+	initial, _ := ctx.Value(initialSteeringKey{}).(initialSteering)
+	if initial.recoverUnsent {
+		// Recovery is a new human turn, with its own notification origin. Only
+		// one device may take this row, in the same transaction as the input.
+		if len(initial.ids) != 1 || initial.ids[0] != id {
+			return ErrSteeringConflict
+		}
+		return deleteUnsentSteering(ctx, q, sessionID, id)
+	}
 	fence, _ := ResponseRunFenceFromContext(ctx)
-	return notificationdb.IncorporateSteeringTx(ctx, q, sessionID, msg.ClientMessageID, fence.ResponseID)
+	if err := notificationdb.IncorporateSteeringTx(ctx, q, sessionID, id, fence.ResponseID); err != nil {
+		return err
+	}
+	_, err := q.ExecContext(ctx, `DELETE FROM session_pending_steering WHERE session_id=? AND id=?`, sessionID, id)
+	return err
 }

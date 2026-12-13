@@ -34,6 +34,7 @@ type Host interface {
 	ActiveSkillSessions() []string
 	ChildRunner(context.Context, string) (runpkg.ChildRunner, error)
 	MessageAgent() string
+	RecoveryTestCommand(root string) []string
 	AdmitWork(http.ResponseWriter, *http.Request) (context.Context, func(), bool)
 }
 
@@ -86,21 +87,25 @@ func (r *serveCommitRun) snapshot() map[string]any {
 }
 
 type serveCommitOperation struct {
-	Kind           string                   `json:"kind,omitempty"`
-	PublishResult  *gitcommit.PublishResult `json:"publish_result,omitempty"`
-	ID             string                   `json:"operation_id"`
-	SessionID      string                   `json:"session_id"`
-	IdempotencyKey string                   `json:"idempotency_key"`
-	RequestHash    string                   `json:"request_hash"`
-	Status         string                   `json:"status"`
-	Expected       gitcommit.Fingerprint    `json:"expected_fingerprint"`
-	Message        string                   `json:"message,omitempty"`
-	Result         *gitcommit.CommitResult  `json:"result,omitempty"`
-	Error          string                   `json:"error,omitempty"`
-	ErrorKind      gitcommit.ErrorKind      `json:"error_kind,omitempty"`
-	CreatedAt      time.Time                `json:"created_at"`
-	UpdatedAt      time.Time                `json:"updated_at"`
-	checkoutRoot   string
+	cancelPrepare    context.CancelFunc
+	RecoveryAction   string                   `json:"recovery_action,omitempty"`
+	RecoveryProgress string                   `json:"recovery_progress,omitempty"`
+	SupersededBy     string                   `json:"superseded_by,omitempty"`
+	Kind             string                   `json:"kind,omitempty"`
+	PublishResult    *gitcommit.PublishResult `json:"publish_result,omitempty"`
+	ID               string                   `json:"operation_id"`
+	SessionID        string                   `json:"session_id"`
+	IdempotencyKey   string                   `json:"idempotency_key"`
+	RequestHash      string                   `json:"request_hash"`
+	Status           string                   `json:"status"`
+	Expected         gitcommit.Fingerprint    `json:"expected_fingerprint"`
+	Message          string                   `json:"message,omitempty"`
+	Result           *gitcommit.CommitResult  `json:"result,omitempty"`
+	Error            string                   `json:"error,omitempty"`
+	ErrorKind        gitcommit.ErrorKind      `json:"error_kind,omitempty"`
+	CreatedAt        time.Time                `json:"created_at"`
+	UpdatedAt        time.Time                `json:"updated_at"`
+	checkoutRoot     string
 }
 
 type commitStageBody struct {
@@ -117,6 +122,7 @@ type commitRunBody struct {
 	ExpectedFingerprint gitcommit.Fingerprint `json:"expected_fingerprint"`
 }
 type commitOperationBody struct {
+	Recovery            *recoveryRequest          `json:"recovery,omitempty"`
 	Kind                string                    `json:"kind,omitempty"`
 	Publish             *gitcommit.PublishRequest `json:"publish,omitempty"`
 	Message             string                    `json:"message"`
@@ -181,13 +187,7 @@ func (b *serveCommitBlocker) message(ctx context.Context, s Host, sessionID stri
 	return fmt.Sprintf("the checkout is busy: another session %s sharing this checkout has %s; wait for it to finish before using Git commit", label, b.activity)
 }
 
-// commitBlocker checks the whole checkout, not just the requested session.
-// Return the owner so an idle session is not incorrectly described as busy.
-func (s *Component) commitBlocker(sessionID string, includeChildRuns bool) *serveCommitBlocker {
-	checkout := ""
-	if _, dir, err := s.SessionCheckout(context.Background(), sessionID); err == nil {
-		checkout = CanonicalCheckout(dir)
-	}
+func (s *Component) checkoutActivity(sessionID, checkout string) *serveCommitBlocker {
 	if id := s.host.ActiveResponseBlocker(sessionID, checkout); id != "" {
 		return &serveCommitBlocker{sessionID: id, activity: "an active response"}
 	}
@@ -201,6 +201,19 @@ func (s *Component) commitBlocker(sessionID string, includeChildRuns bool) *serv
 				return &serveCommitBlocker{sessionID: id, activity: "an active skill run"}
 			}
 		}
+	}
+	return nil
+}
+
+// commitBlocker checks the whole checkout, not just the requested session.
+// Return the owner so an idle session is not incorrectly described as busy.
+func (s *Component) commitBlocker(sessionID string, includeChildRuns bool) *serveCommitBlocker {
+	checkout := ""
+	if _, dir, err := s.SessionCheckout(context.Background(), sessionID); err == nil {
+		checkout = CanonicalCheckout(dir)
+	}
+	if blocker := s.checkoutActivity(sessionID, checkout); blocker != nil {
+		return blocker
 	}
 	s.commitMu.Lock()
 	defer s.commitMu.Unlock()
@@ -260,7 +273,9 @@ func (s *Component) ActiveForSession(ctx context.Context, sessionID string) bool
 		}
 	}
 	for _, operation := range s.commitOperations {
-		if operation == nil {
+		// Isolated preparation never mutates this checkout. Publishing takes
+		// the normal exclusion back and rechecks for intervening activity.
+		if operation == nil || operation.cancelPrepare != nil {
 			continue
 		}
 		active := operation.Status == "queued" || operation.Status == "running"
@@ -616,6 +631,26 @@ func (s *Component) HandleCommitPublishPlan(w http.ResponseWriter, r *http.Reque
 	wire.WriteJSON(w, http.StatusOK, plan)
 }
 
+// Recheck admission while holding the same lock used to enqueue the operation.
+func (s *Component) checkoutBusyLocked(op *serveCommitOperation) bool {
+	for _, activeRun := range s.commitRuns {
+		activeRun.mu.Lock()
+		active := activeRun.Status == "running" || activeRun.Status == "cancelling"
+		matches := activeRun.SessionID == op.SessionID || (op.checkoutRoot != "" && activeRun.checkoutRoot == op.checkoutRoot)
+		activeRun.mu.Unlock()
+		if active && matches {
+			return true
+		}
+	}
+	for _, active := range s.commitOperations {
+		matches := active.SessionID == op.SessionID || (op.checkoutRoot != "" && active.checkoutRoot == op.checkoutRoot)
+		if matches && (active.Status == "queued" || active.Status == "running") {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Component) HandleCreateCommitOperation(w http.ResponseWriter, r *http.Request, sessionID string) {
 	workCtx, release, ok := s.host.AdmitWork(w, r)
 	if !ok {
@@ -631,7 +666,9 @@ func (s *Component) HandleCreateCommitOperation(w http.ResponseWriter, r *http.R
 		wire.WriteOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "Idempotency-Key is required")
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 128<<10))
+	// Manual conflict edits can span several files (480 KiB before JSON
+	// escaping). Keep the smaller existing limit for ordinary operations.
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		wire.WriteOpenAIError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
@@ -643,8 +680,11 @@ func (s *Component) HandleCreateCommitOperation(w http.ResponseWriter, r *http.R
 		wire.WriteOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid commit operation: "+err.Error())
 		return
 	}
-	if (body.Kind != "" && body.Kind != "commit" && body.Kind != "push" && body.Kind != "pr") ||
-		((body.Kind == "push" || body.Kind == "pr") != (body.Publish != nil)) {
+	if decoder.Decode(new(any)) != io.EOF || len(raw) > 128<<10 && (body.Recovery == nil || len(body.Recovery.Edits) == 0) {
+		wire.WriteOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "oversized or trailing data in commit operation")
+		return
+	}
+	if !body.validKind() {
 		wire.WriteOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid operation kind or publish request")
 		return
 	}
@@ -704,23 +744,22 @@ func (s *Component) HandleCreateCommitOperation(w http.ResponseWriter, r *http.R
 		wire.WriteOpenAIError(w, http.StatusServiceUnavailable, "server_error", "commit operations are shutting down")
 		return
 	}
-	for _, activeRun := range s.commitRuns {
-		activeRun.mu.Lock()
-		active := activeRun.Status == "running" || activeRun.Status == "cancelling"
-		matches := activeRun.SessionID == sessionID || (op.checkoutRoot != "" && activeRun.checkoutRoot == op.checkoutRoot)
-		activeRun.mu.Unlock()
-		if active && matches {
-			s.commitMu.Unlock()
-			wire.WriteOpenAIError(w, http.StatusConflict, "conflict_error", "a commit workflow is already running for this checkout")
-			return
-		}
+	if s.checkoutBusyLocked(op) {
+		s.commitMu.Unlock()
+		wire.WriteOpenAIError(w, http.StatusConflict, "conflict_error", "a commit workflow or operation is already running for this checkout")
+		return
 	}
-	for _, active := range s.commitOperations {
-		matches := active.SessionID == sessionID || (op.checkoutRoot != "" && active.checkoutRoot == op.checkoutRoot)
-		if matches && (active.Status == "queued" || active.Status == "running") {
-			s.commitMu.Unlock()
-			wire.WriteOpenAIError(w, http.StatusConflict, "conflict_error", "a commit operation is already running for this checkout")
-			return
+	source, err := s.recoverySourceLocked(sessionID, body.Recovery)
+	if err != nil {
+		s.commitMu.Unlock()
+		writeCommitError(w, err)
+		return
+	}
+	if body.Recovery != nil {
+		op.RecoveryAction = body.Recovery.Action
+		op.Expected = gitcommit.Fingerprint{HeadOID: source.HeadOID, CheckoutID: repo.CheckoutID()}
+		if op.RecoveryAction != "approve" {
+			workCtx, op.cancelPrepare = context.WithTimeout(workCtx, 10*time.Minute)
 		}
 	}
 	s.commitOperations[operationMapKey(sessionID, op.ID)] = op
@@ -738,7 +777,9 @@ func (s *Component) HandleCreateCommitOperation(w http.ResponseWriter, r *http.R
 		var result gitcommit.CommitResult
 		var publishResult *gitcommit.PublishResult
 		var commitErr error
-		if body.Publish != nil {
+		if body.Recovery != nil {
+			publishResult, commitErr = s.recoverPush(ctx, repo, op, *body.Recovery, source)
+		} else if body.Publish != nil {
 			published, err := repo.Publish(ctx, body.Kind, *body.Publish)
 			publishResult, commitErr = &published, err
 		} else {
@@ -746,6 +787,10 @@ func (s *Component) HandleCreateCommitOperation(w http.ResponseWriter, r *http.R
 		}
 		s.commitMu.Lock()
 		op.PublishResult = publishResult
+		op.RecoveryProgress = ""
+		if body.Recovery != nil && publishResult != nil {
+			s.supersedeRecoveryLocked(sessionID, body.Recovery.SourceID, op)
+		}
 		op.UpdatedAt = time.Now().UTC()
 		if commitErr != nil {
 			op.Status = "failed"
@@ -788,6 +833,11 @@ func (s *Component) HandleGetCommitOperation(w http.ResponseWriter, r *http.Requ
 func (s *Component) Stop(ctx context.Context) error {
 	s.commitMu.Lock()
 	s.commitStopping = true
+	for _, op := range s.commitOperations {
+		if op.cancelPrepare != nil {
+			op.cancelPrepare()
+		}
+	}
 	runs := make([]*serveCommitRun, 0, len(s.commitRuns))
 	for _, run := range s.commitRuns {
 		runs = append(runs, run)

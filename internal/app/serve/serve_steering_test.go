@@ -71,10 +71,12 @@ func TestRushHTTPSettlesThenStartsExactlyOneOrderedReplacement(t *testing.T) {
 		name    string
 		wrapped bool
 		partial bool
+		first   bool
 	}{
 		{name: "direct", partial: true},
 		{name: "provider-without-special-rush-interface", wrapped: true, partial: true},
 		{name: "before-first-token"},
+		{name: "first UI turn replacing history", first: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clock := newFakeActiveClock()
@@ -144,8 +146,8 @@ func TestRushHTTPSettlesThenStartsExactlyOneOrderedReplacement(t *testing.T) {
 			}()
 			const sourceText = "original user prompt"
 			partialSeen := make(chan struct{}, 1)
-			run, err := srv.startResponseRun(rt, true, false, []core.Message{core.UserText(sourceText)}, core.Request{SessionID: sess.ID, Tools: []core.ToolSpec{responseTimeoutDelayTool{}.Spec()}}, sess.ID, startResponseRunOptions{
-				uiSession: true, startsActiveTurn: true, notificationTurn: &session.NotificationTurnAdmission{Human: true},
+			run, err := srv.startResponseRun(rt, true, tc.first, []core.Message{core.UserText(sourceText)}, core.Request{SessionID: sess.ID, Tools: []core.ToolSpec{responseTimeoutDelayTool{}.Spec()}}, sess.ID, startResponseRunOptions{
+				firstParty: true, uiSession: !tc.first, startsActiveTurn: true, notificationTurn: &session.NotificationTurnAdmission{Human: true},
 				onEvent: func(ev core.Event) error {
 					if ev.Type == core.EventTextDelta && ev.Text == "partial" {
 						partialSeen <- struct{}{}

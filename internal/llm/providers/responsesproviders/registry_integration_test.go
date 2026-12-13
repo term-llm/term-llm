@@ -58,7 +58,7 @@ func TestChatGPTListModelsFallsBackToStaticCatalogOnColdFailure(t *testing.T) {
 	if err != nil || fresh {
 		t.Fatalf("ListModelsWithFreshness() = fresh %v, error %v", fresh, err)
 	}
-	if len(models) != len(ProviderModels["chatgpt"]) || models[0].ID != "gpt-6-astra" {
+	if len(models) != len(ProviderModels["chatgpt"]) || models[0].ID != "gpt-6.3-astra" {
 		t.Fatalf("static fallback = %#v", models)
 	}
 }

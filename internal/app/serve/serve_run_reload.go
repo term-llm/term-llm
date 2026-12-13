@@ -29,6 +29,7 @@ type webRunContinuation struct {
 	Provider        string
 	Stateful        bool
 	UI              bool
+	OwnerWeb        bool // eligibility only; check the agent opt-in on the restored runtime
 	ClientTools     bool
 	LinkedDeviceID  string
 	AgentCompletion bool
@@ -175,6 +176,7 @@ func snapshotWebRun(run *responseRun, stream *responseRunStreamState, engine *co
 			CompactionEnabled:       run.compactionEnabled,
 			CancelRequested:         run.cancelRequested,
 		}}
+	saved.OwnerWeb = run.ownerWeb && run.linkedDeviceID == "" && run.activeParent == nil
 	if run.boundary != nil {
 		saved.Boundary = run.boundary.CompletedSnapshot()
 	}

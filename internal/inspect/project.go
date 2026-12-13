@@ -116,6 +116,9 @@ func textKind(msg session.Message) string {
 			if part.Type == core.PartGoalSteering {
 				return "goal_steering"
 			}
+			if part.Type == core.PartStallGuardNudge {
+				return "stall_guard_nudge"
+			}
 			if part.Type == core.PartJobNotification {
 				return "job_notification"
 			}

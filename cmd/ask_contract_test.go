@@ -69,3 +69,23 @@ func TestAskStartupPrecedence(t *testing.T) {
 		t.Fatalf("approval must precede question: %v", err)
 	}
 }
+
+func TestAskPersistentExplicitFlag(t *testing.T) {
+	flag := askCmd.Flags().Lookup("persistent")
+	if flag == nil || flag.DefValue != "false" {
+		t.Fatal("Persistent must default off")
+	}
+	old := askPersistent
+	defer func() { askPersistent = old }()
+	if err := flag.Value.Set("true"); err != nil {
+		t.Fatal(err)
+	}
+	opts, deps := captureAskInvocation(&cobra.Command{})
+	if !opts.Persistent {
+		t.Fatal("flag was not captured")
+	}
+	opts.Progressive = true
+	if err := ask.Run(context.Background(), []string{"check"}, opts, deps); err == nil || !strings.Contains(err.Error(), "--progressive") {
+		t.Fatalf("conflict: %v", err)
+	}
+}

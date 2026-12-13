@@ -89,8 +89,8 @@ var ProviderModels = map[string][]ModelEntry{
 		{ID: "o3-mini", InputLimit: 100_000, OutputLimit: 100_000},
 	}),
 	"chatgpt": {
-		// Uses ChatGPT backend API with native OAuth. These are static fallback
-		// capabilities; live /codex/models metadata takes precedence in clients.
+		// ChatGPT OAuth fallback; the account catalog determines availability.
+		{ID: rp.Astra63, InputLimit: 272_000, OutputLimit: 128_000, ReasoningEfforts: gpt56ChatGPTEffortVariants},
 		// Codex advertises 872K as Astra's override ceiling, but its active
 		// context_window is 272K; term-llm selects a 372K input budget.
 		{ID: "gpt-6-astra", InputLimit: 372_000, OutputLimit: 128_000, ReasoningEfforts: gpt56ChatGPTEffortVariants},

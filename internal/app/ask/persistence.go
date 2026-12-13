@@ -123,13 +123,18 @@ func newAskAssistantSnapshotCallback(persistence *AssistantPersistence, turnStar
 	}
 }
 
-func newAskCompactionCallback(store session.Store, sess **session.Session, hooks CompactionHooks) engine.CompactionCallback {
+func newAskCompactionCallback(persistence *AssistantPersistence, store session.Store, sess **session.Session, hooks CompactionHooks) engine.CompactionCallback {
 	return func(ctx context.Context, result *engine.CompactionResult) error {
 		if hooks.Record != nil {
 			hooks.Record(result)
 		}
 		if *sess == nil {
 			return nil
+		}
+		if persistence != nil {
+			persistence.mu.Lock()
+			ctx, _ = session.WithPendingAssistant(ctx, store, (*sess).ID, persistence.pendingAssistantID)
+			persistence.mu.Unlock()
 		}
 		_, _, refreshed, err := session.ApplyCompaction(ctx, store, *sess, nil, result)
 		if err != nil {
@@ -157,7 +162,7 @@ func PrepareAskPersistenceCallbacks(ctx context.Context, cfg *config.Config, sto
 		TurnCompleted:     newAskTurnCompletedCallback(persistence, store, sess, engine, turnStart, keepReportedWindow),
 		SyntheticUser:     newAskSyntheticUserCallback(store, sess, turnStart),
 		AssistantSnapshot: newAskAssistantSnapshotCallback(persistence, turnStart),
-		Compaction:        newAskCompactionCallback(store, sess, compactionHooks),
+		Compaction:        newAskCompactionCallback(persistence, store, sess, compactionHooks),
 	}, nil
 }
 

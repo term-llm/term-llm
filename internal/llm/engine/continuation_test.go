@@ -182,3 +182,58 @@ func TestContinuationCancellationJoinsActualTool(t *testing.T) {
 		}
 	})
 }
+
+type checkpointVideoReader struct{ got chan string }
+
+func (*checkpointVideoReader) Spec() core.ToolSpec {
+	return core.ToolSpec{Name: "inspect_media", ClientVideo: true}
+}
+func (*checkpointVideoReader) Preview(json.RawMessage) string { return "" }
+func (v *checkpointVideoReader) Execute(ctx context.Context, _ json.RawMessage) (core.ToolOutput, error) {
+	v.got <- core.VideoUploadFromContext(ctx)
+	return core.TextOutput("read"), nil
+}
+
+func TestPendingVideoCheckpointRebindsOnlyAttachedOriginal(t *testing.T) {
+	reader := &checkpointVideoReader{got: make(chan string, 1)}
+	reg := NewToolRegistry()
+	if err := reg.Register(reader); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEngine(&continuationProvider{}, reg)
+	file := core.Part{Type: core.PartFile, FileData: &core.ToolFileData{UploadID: "approved", MediaType: "video/mp4"}}
+	call := core.ToolCall{Name: reader.Spec().Name, ID: "call", VideoUploadID: "approved", Arguments: json.RawMessage(`{"video_id":"untrusted"}`)}
+	req := core.Request{Tools: reg.AllSpecs(), Messages: []core.Message{{Role: core.RoleUser, Parts: []core.Part{file}}}}
+	var paused *SuspendedError
+	if err := e.suspend(t.Context(), req, 1, []core.ToolCall{call}, false, 0); !errors.As(err, &paused) {
+		t.Fatal(err)
+	}
+	saved := paused.Continuation
+	if saved.Pending[0].VideoUploadID != "" || saved.Request.Tools[0].ClientVideo {
+		t.Fatal("ordinary tool JSON must not restore a grant")
+	}
+	if _, err := NewEngine(&continuationProvider{}, nil).restoreStreamRequest(core.Request{Resume: saved}); err == nil {
+		t.Fatal("accepted a missing video tool")
+	}
+	restored, err := e.restoreStreamRequest(core.Request{Resume: saved})
+	if err != nil || !restored.Tools[0].ClientVideo {
+		t.Fatalf("restore: %v", err)
+	}
+	send := corestream.NewSender(t.Context(), make(chan core.Event, 8))
+	missing := restored
+	missing.Messages = nil
+	if _, err := e.resumePending(t.Context(), &missing, saved, send, nil, nil); err == nil {
+		t.Fatal("pending read lost its attachment")
+	}
+	if _, err := e.resumePending(t.Context(), &restored, saved, send, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-reader.got:
+		if id != "approved" {
+			t.Errorf("restored upload = %q", id)
+		}
+	default:
+		t.Fatal("read not dispatched")
+	}
+}

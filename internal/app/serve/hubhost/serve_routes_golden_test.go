@@ -94,8 +94,10 @@ func TestServeRoutesGolden(t *testing.T) {
 			return true
 		})
 	}
-	if len(routes) != 113 {
-		t.Fatalf("route count = %d, want 113", len(routes))
+	// Guard against an incomplete scan even when regenerating. The golden pins
+	// the exact inventory, so independent additions need no shared counter.
+	if len(routes) < 116 {
+		t.Fatalf("route count = %d, want at least 116", len(routes))
 	}
 	sort.Strings(routes)
 	sort.Strings(outer)

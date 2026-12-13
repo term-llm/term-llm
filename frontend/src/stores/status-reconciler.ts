@@ -449,6 +449,12 @@ export class StatusReconciler {
           ...(titleRefreshAllowed && String(status.short_title || '')
             ? {
                 title: String(status.short_title),
+                ...(status.title_generated !== undefined
+                  ? {
+                      name: String(status.name || ''),
+                      generatedShortTitle: status.title_generated ? String(status.short_title) : '',
+                    }
+                  : {}),
                 longTitle: String(status.long_title || '') || session.longTitle,
               }
             : {}),

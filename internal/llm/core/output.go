@@ -72,6 +72,7 @@ type ToolContentPartType string
 const (
 	ToolContentPartText      ToolContentPartType = "text"
 	ToolContentPartImageData ToolContentPartType = "image_data"
+	ToolContentPartAudioData ToolContentPartType = "audio_data"
 )
 
 // ToolImageData represents base64-encoded image data in user input or tool output.
@@ -85,18 +86,32 @@ type ToolImageData struct {
 
 // ToolFileData represents base64-encoded file data in user input.
 type ToolFileData struct {
-	MediaType string `json:"media_type,omitempty"`
-	Base64    string `json:"base64,omitempty"`
-	Filename  string `json:"filename,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
+	MediaType  string `json:"media_type,omitempty"`
+	Base64     string `json:"base64,omitempty"`
+	Filename   string `json:"filename,omitempty"`
+	SizeBytes  int64  `json:"size_bytes,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"` // Native audio only.
+	UploadID   string `json:"upload_id,omitempty"`   // Approved original; never a file path.
+}
+
+// ToolAudioData carries an encoded recording until it is stored as a private
+// transcript blob. BlobID is an internal content digest, never a file path.
+type ToolAudioData struct {
+	MediaType  string `json:"media_type,omitempty"`
+	Base64     string `json:"base64,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	SizeBytes  int64  `json:"size_bytes,omitempty"`
+	BlobID     string `json:"blob_id,omitempty"`
 }
 
 // ToolContentPart represents one structured piece of tool result content.
-// Use a sequence like [text, image_data, text] to preserve multimodal ordering.
+// Use a sequence like [text, image_data, text, audio_data] to preserve multimodal ordering.
 type ToolContentPart struct {
-	Type      ToolContentPartType `json:"type"`
-	Text      string              `json:"text,omitempty"`
-	ImageData *ToolImageData      `json:"image_data,omitempty"`
+	TimestampSeconds float64             `json:"timestamp_seconds,omitempty"` // Source time of a sampled video frame or soundtrack.
+	Type             ToolContentPartType `json:"type"`
+	Text             string              `json:"text,omitempty"`
+	ImageData        *ToolImageData      `json:"image_data,omitempty"`
+	AudioData        *ToolAudioData      `json:"audio_data,omitempty"`
 }
 
 // MediaArtifact describes a local image, video, audio, or HTML document produced for presentation to
@@ -169,6 +184,7 @@ type SpawnAgentReceipt struct {
 type ToolOutput struct {
 	SpawnAgentReceipt      *SpawnAgentReceipt             `json:"-"` // Local display metadata, never provider content.
 	ChildCalls             []CodeModeCallOutcome          `json:"-"` // Bounded nested audit, not provider content.
+	RecallOutput           bool                           `json:"-"` // Internal compaction marker, not provider content.
 	Content                string                         // Text result (sent to LLM)
 	ContentParts           []ToolContentPart              `json:"content_parts,omitempty"` // Structured multimodal tool content for provider formatting
 	Diffs                  []DiffData                     // Structured diff data (for UI rendering)
@@ -195,6 +211,7 @@ func TextOutput(s string) ToolOutput {
 type ToolResult struct {
 	ChildCalls      []CodeModeCallOutcome `json:"child_calls,omitempty"`   // Audit/display only.
 	PreserveJSON    bool                  `json:"preserve_json,omitempty"` // Persisted format guard, never an executable grant.
+	RecallOutput    bool                  `json:"recall_output,omitempty"` // Omit this result's body from compaction inputs.
 	ID              string
 	Name            string
 	Content         string            // Clean text sent to LLM
@@ -413,6 +430,10 @@ type EditToolCall struct {
 
 // ModelInfo represents a model available from a provider.
 type ModelInfo struct {
+	InputModalities          []string `json:"input_modalities,omitempty"`
+	PersistentBudgetSeconds  int      `json:"persistent_budget_seconds,omitempty"`
+	PersistentRefreshSeconds int      `json:"persistent_refresh_seconds,omitempty"`
+
 	RecommendedContext     int                `json:"recommended_context,omitempty"` // Shipped input budget before user overrides.
 	BackendContext         int                `json:"backend_context,omitempty"`     // Backend default, not an override ceiling.
 	MaxContext             int                `json:"max_context,omitempty"`         // Backend maximum permitted context.
@@ -459,14 +480,27 @@ func GoalSteeringText(text string) Message {
 	}
 }
 
-// HasGoalSteeringPart reports whether parts carry the durable active-goal marker.
-func HasGoalSteeringPart(parts []Part) bool {
+// HasPartType reports whether any part has type t.
+func HasPartType(parts []Part, t PartType) bool {
 	for _, part := range parts {
-		if part.Type == PartGoalSteering {
+		if part.Type == t {
 			return true
 		}
 	}
 	return false
+}
+
+// HasGoalSteeringPart reports whether parts carry the durable active-goal marker.
+func HasGoalSteeringPart(parts []Part) bool { return HasPartType(parts, PartGoalSteering) }
+
+// StallGuardNudgeText creates a provider-visible user-role harness notice.
+func StallGuardNudgeText(text string) Message {
+	return Message{Role: RoleUser, Parts: []Part{{Type: PartStallGuardNudge}, {Type: PartText, Text: text}}}
+}
+
+// IsStallGuardNudgeMessage reports whether msg is a marked harness nudge.
+func IsStallGuardNudgeMessage(msg Message) bool {
+	return msg.Role == RoleUser && HasPartType(msg.Parts, PartStallGuardNudge)
 }
 
 // JobNotificationProvenance identifies a finished queued job whose completion
@@ -607,6 +641,7 @@ func ToolResultMessageFromOutput(id, name string, output ToolOutput, thoughtSig 
 				Name:            name,
 				Content:         output.Content,
 				PreserveJSON:    output.PreserveJSON,
+				RecallOutput:    output.RecallOutput,
 				ChildCalls:      append([]CodeModeCallOutcome(nil), output.ChildCalls...),
 				ContentParts:    output.ContentParts,
 				Diffs:           output.Diffs,

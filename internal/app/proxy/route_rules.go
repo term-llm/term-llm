@@ -191,15 +191,13 @@ func (r activeRoute) upstreamPath(escaped string) string {
 // Strip every protocol's credential slots, including trailers, before setting
 // the selected rule's upstream headers. A sibling protocol must not leak a local
 // token or a caller-supplied vendor key into this destination.
-func stripRouteHeaders(h http.Header, r activeRoute) {
+func stripRouteHeaders(h http.Header, r activeRoute, extra forwardhttp.HeaderFilter) {
+	extra.Strip(h)
 	if r.relay {
 		r.relayHeaders().Strip(h)
 		return
 	}
-	forwardhttp.StripHeaders(h, r.CallerAuth.Header)
-	for _, key := range r.credentialHeaders {
-		h.Del(key)
-	}
+	forwardhttp.StripHeaders(h, r.CallerAuth.Header, r.credentialHeaders...)
 }
 
 func (r activeRoute) destinations() []activeRoute {

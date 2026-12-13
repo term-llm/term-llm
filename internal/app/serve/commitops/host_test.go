@@ -43,7 +43,8 @@ func (h *testHost) ActiveSkillSessions() []string { return h.skillSessions }
 func (h *testHost) ChildRunner(context.Context, string) (runpkg.ChildRunner, error) {
 	return nil, errors.New("no child runner in commit operation tests")
 }
-func (h *testHost) MessageAgent() string { return "commit-message" }
+func (h *testHost) RecoveryTestCommand(string) []string { return nil }
+func (h *testHost) MessageAgent() string                { return "commit-message" }
 func (h *testHost) AdmitWork(w http.ResponseWriter, r *http.Request) (context.Context, func(), bool) {
 	ctx, release, err := restart.Default.Root(context.WithoutCancel(r.Context()))
 	if err != nil {

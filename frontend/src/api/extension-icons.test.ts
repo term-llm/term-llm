@@ -8,7 +8,8 @@ import {
 import { readInjectedConfig } from '../app/config';
 import { iconHTML } from '../components/Icon';
 import { AppStore } from '../stores/app-store';
-import { extensionHost, extensionRuntime, type WebExtension } from '../stores/extension-runtime';
+import { extensionHost } from '../stores/extension-host';
+import { extensionRuntime, type WebExtension } from '../stores/extension-runtime';
 
 // Mirrors the <meta> internal/extensions/icons.go renders in <head>.
 function renderedIcons(id: string, generation: string, symbols: string): HTMLMetaElement {

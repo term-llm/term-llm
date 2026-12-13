@@ -1,6 +1,7 @@
 package uploads
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/uploadstore"
 )
 
 // ParseReferencePart resolves a strict input_upload part from trusted metadata.
@@ -20,6 +22,14 @@ func ParseReferencePart(part map[string]json.RawMessage) (core.Part, error) {
 	ref, path, raw, err := ResolveReference(partString(part["upload_id"]))
 	if err != nil {
 		return core.Part{}, err
+	}
+	if audio := uploadstore.NormalizeAudioMediaType(ref.Filename, ref.MediaType, raw); audio != "" {
+		ref.MediaType = audio
+		return uploadstore.AudioReferencePart(context.Background(), ref, path, raw)
+	}
+	if mt := uploadstore.VideoMediaType(raw); mt != "" {
+		ref.MediaType = mt
+		return uploadstore.VideoReferencePart(ref, path), nil
 	}
 	if !IsLLMImageType(ref.MediaType) {
 		return FilePart(ref.Filename, ref.MediaType, path, raw, base64.StdEncoding.EncodeToString(raw)), nil

@@ -50,7 +50,7 @@ func (rt *serveRuntime) InterruptMessage(ctx context.Context, msg core.Message, 
 		cancelOnly = immediate && action == engine.InterruptCancel
 	}
 	if !cancelOnly && rt.activeInterrupt != nil {
-		if err := checkLinkedMCPPolicy(ctx, rt.activeInterrupt.mcpPolicy); err != nil {
+		if err := rt.activeInterrupt.checkLinkedGuidance(ctx); err != nil {
 			rt.interruptMu.Unlock()
 			return engine.InterruptSteer, false, err
 		}
@@ -90,8 +90,6 @@ func (rt *serveRuntime) InterruptMessage(ctx context.Context, msg core.Message, 
 		rt.interruptMu.Unlock()
 		return engine.InterruptSteer, false, fmt.Errorf("session has no active stream: %w", errSteeringRunFinished)
 	}
-	cancel := state.cancel
-	requestCancel := state.requestCancel
 	persistPendingSteering := state.persistPendingSteering
 	removePendingSteering := state.removePendingSteering
 	activity := engine.InterruptActivity{
@@ -116,22 +114,9 @@ func (rt *serveRuntime) InterruptMessage(ctx context.Context, msg core.Message, 
 	var resultErr error
 	switch action {
 	case engine.InterruptCancel:
-		rt.steeringMutationMu.Lock()
-		var discarded []engine.QueuedSteering
-		if rt.engine != nil {
-			discarded = rt.engine.ListPendingSteering()
-			rt.engine.DiscardPendingSteering()
-		}
-		if removePendingSteering != nil {
-			for _, entry := range discarded {
-				removePendingSteering(context.WithoutCancel(ctx), entry.ID)
-			}
-		}
-		rt.steeringMutationMu.Unlock()
-		if requestCancel != nil {
-			requestCancel()
-		} else if cancel != nil {
-			cancel()
+		resultErr = rt.parkPendingSteering(context.WithoutCancel(ctx), state.sessionID)
+		if (state.responseRun == nil || !state.responseRun.cancelRun()) && state.cancel != nil {
+			state.cancel()
 		}
 	case engine.InterruptSteer:
 		entry := engine.QueuedSteering{ID: steeringID, Message: msg, DisplayText: displayText, Origin: engine.SteeringOriginForMessage(msg)}
@@ -139,6 +124,20 @@ func (rt *serveRuntime) InterruptMessage(ctx context.Context, msg core.Message, 
 			entry.Origin = origins[0]
 		}
 		rt.steeringMutationMu.Lock()
+		// Classification may have outlived the authorized turn. Teardown
+		// closes done before draining this queue under the same lock.
+		select {
+		case <-state.done:
+			rt.steeringMutationMu.Unlock()
+			rt.completeSteeringCall(steeringID, call, action, errSteeringRunFinished)
+			return action, false, errSteeringRunFinished
+		default:
+		}
+		if state.removedSteering[steeringID] {
+			resultErr = fmt.Errorf("steering %q was removed", steeringID)
+			rt.steeringMutationMu.Unlock()
+			break
+		}
 		if rt.engine.SteeringTransitioning() {
 			resultErr = engine.ErrSteeringTransition
 			rt.steeringMutationMu.Unlock()

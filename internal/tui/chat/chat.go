@@ -44,6 +44,7 @@ import (
 	"github.com/term-llm/term-llm/internal/termimage"
 	"github.com/term-llm/term-llm/internal/tooldiscovery"
 	"github.com/term-llm/term-llm/internal/tools"
+	"github.com/term-llm/term-llm/internal/tui/chat/agentbarrier"
 	"github.com/term-llm/term-llm/internal/tui/chat/composer"
 	"github.com/term-llm/term-llm/internal/tui/chat/streamview"
 	"github.com/term-llm/term-llm/internal/tui/inspector"
@@ -395,11 +396,11 @@ type Model struct {
 	mcpStr                  string   // Original MCP setting (for session persistence)
 	pendingSteeringText     string   // Interrupt text waiting to be injected or cancelled (latest, for compatibility)
 	steeringHandoff         string
+	chatStop                *agentbarrier.Stop
+	localUnsent             agentbarrier.Unsent
 	pendingSteeringID       string // Stable ID for the latest displayed pending steering
 	pendingSteering         []pendingSteeringUI
 	selectedSteering        int       // Selected pending steering; -1 means none
-	steeringSeq             uint64    // Monotonic sequence for locally generated steering IDs
-	steeringNonce           string    // Per-process entropy keeping those IDs unique across resumes
 	interruptNotice         string    // One-line UI notice for recent interrupt actions
 	ctrlCExitArmedUntil     time.Time // Second Ctrl+C before this time exits the TUI
 	promptHistory           promptHistoryState
@@ -413,6 +414,7 @@ type Model struct {
 	// Directory approval
 	approvedDirs    *ApprovedDirs
 	pendingFilePath string // File waiting for directory approval
+	fileLoad        *attachmentLoad
 
 	// History scroll
 	scrollOffset int
@@ -686,12 +688,8 @@ func (m *Model) releaseStreamCancelFunc() {
 }
 
 func (m *Model) setStreamCancelRequested(requested bool) {
-	if requested {
-		if m.mainRunManager != nil && m.mainRunID != "" {
-			m.mainRunManager.Stop(m.SessionID(), m.mainRunID)
-		} else if stopped := m.agentUserStop.Load(); stopped != nil {
-			stopped.Store(true)
-		}
+	if stopped := m.agentUserStop.Load(); requested && stopped != nil {
+		stopped.Store(true)
 	}
 	if m.streamCancelRequested == nil {
 		return
@@ -715,10 +713,6 @@ type (
 		mainRunID           string
 		mainRunSubscription uint64
 		mainRunSeq          uint64
-	}
-	streamCancelTimeoutMsg struct {
-		done       <-chan struct{}
-		generation uint64
 	}
 	startupWorkspaceApprovalMsg struct{ err error }
 	sessionSavedMsg             struct{}
@@ -2162,16 +2156,6 @@ func chatSpinnerFPSFromEnv() time.Duration {
 	return time.Duration(millis) * time.Millisecond
 }
 
-func (m *Model) handleStreamCancelTimeout(msg streamCancelTimeoutMsg) (tea.Model, tea.Cmd) {
-	if msg.done != m.streamDone || msg.generation != m.streamGeneration {
-		return m, nil
-	}
-	if !m.streaming || !m.isStreamCancelRequested() {
-		return m, nil
-	}
-	return m.Update(streamEventMsg{event: ui.ErrorEvent(context.Canceled), generation: msg.generation})
-}
-
 func (m *Model) shouldIgnoreStreamEvent(msg streamEventMsg) bool {
 	if msg.generation != 0 && msg.generation != m.streamGeneration {
 		return true
@@ -2300,6 +2284,9 @@ func (m *Model) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 		m.inspectReload(inspect)
 		return m, nil
 	}
+	if done, ok := msg.(attachmentsLoadedMsg); ok {
+		return m.finishAttachmentLoad(done)
+	}
 	if m.reloadBlocksInput(msg) {
 		return m, nil
 	}
@@ -2315,6 +2302,9 @@ func (m *Model) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 	m.textarea.Placeholder = "Type a message…"
 	if m.streaming && m.engine != nil && m.engine.SteeringAvailability().CanSteer {
 		m.textarea.Placeholder = "Steer conversation…"
+	}
+	if stopped, ok := msg.(agentbarrier.StopNotice); ok {
+		return m.handleChatStopNotice(stopped)
 	}
 	if ready, ok := msg.(steeringReadyMsg); ok {
 		return m.handleSteeringReady(ready)
@@ -2418,9 +2408,6 @@ func (m *Model) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 	if keyMsg, ok := msg.(tea.KeyPressMsg); ok && m.isYoloToggleKey(keyMsg) {
 		return m.toggleYoloMode()
 	}
-	if timeoutMsg, ok := msg.(streamCancelTimeoutMsg); ok {
-		return m.handleStreamCancelTimeout(timeoutMsg)
-	}
 	if notice, ok := msg.(agentBarrierNoticeMsg); ok {
 		m.applyAgentBarrierNotice(notice)
 		return m, nil
@@ -2431,7 +2418,9 @@ func (m *Model) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 		}
 		m.mainRunID = started.runID
 		m.steeringHandoff = ""
-		m.interruptNotice = ""
+		if !m.chatTurnStopped() {
+			m.interruptNotice = ""
+		}
 		return m, m.attachMainRun(started.sessionID)
 	}
 	if closed, ok := msg.(mainRunSubscriberClosedMsg); ok {

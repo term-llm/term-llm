@@ -437,7 +437,7 @@ func (e *Engine) drainBoundarySteering(canContinue, canAcceptMore bool) []queued
 	return out
 }
 
-func (e *Engine) continueWithSteering(ctx context.Context, send corestream.Sender, req *core.Request, turnCallback TurnCompletedCallback, attempt int, finalMsg core.Message, canContinue, canAcceptMore bool) (bool, error) {
+func (e *Engine) continueWithSteering(ctx context.Context, send corestream.Sender, req *core.Request, turnCallback TurnCompletedCallback, attempt int, finalMsg core.Message, canContinue, canAcceptMore bool, stallGuard *stallGuardRunState) (bool, error) {
 	steering := e.drainBoundarySteering(canContinue, canAcceptMore)
 	if len(steering) == 0 {
 		return false, nil
@@ -445,15 +445,16 @@ func (e *Engine) continueWithSteering(ctx context.Context, send corestream.Sende
 	if len(finalMsg.Parts) > 0 {
 		req.Messages = append(req.Messages, finalMsg)
 	}
-	err := appendTurnSteering(ctx, send, req, turnCallback, attempt, steering)
+	err := appendTurnSteering(ctx, send, req, turnCallback, attempt, steering, stallGuard)
 	return err == nil, err
 }
 
 // appendTurnSteering persists and publishes steering already committed by the queue.
-func appendTurnSteering(ctx context.Context, send corestream.Sender, req *core.Request, turnCallback TurnCompletedCallback, attempt int, steering []queuedSteering) error {
+func appendTurnSteering(ctx context.Context, send corestream.Sender, req *core.Request, turnCallback TurnCompletedCallback, attempt int, steering []queuedSteering, stallGuard *stallGuardRunState) error {
 	if len(steering) == 0 {
 		return nil
 	}
+	stallGuard.observeSteering(steering)
 	steeringMsgs := make([]core.Message, 0, len(steering))
 	for _, steering := range steering {
 		steeringMsg := steering.Message

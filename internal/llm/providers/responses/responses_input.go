@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/llm/core"
 	"strings"
+
+	"github.com/term-llm/term-llm/internal/llm/core"
 )
 
 func BuildResponsesInputWithInstructions(messages []Message) (instructions string, input []ResponsesInputItem) {
@@ -16,6 +17,16 @@ func BuildResponsesInputWithInstructions(messages []Message) (instructions strin
 // BuildResponsesInputWithInstructions but gates native input_file parts using
 // the supplied provider policy.
 func BuildResponsesInputWithInstructionsAndFilePolicy(messages []Message, policy FilePolicy) (instructions string, input []ResponsesInputItem) {
+	return buildResponsesInputWithInstructions(messages, responsesInputOptions{policy: policy})
+}
+
+type responsesInputOptions struct {
+	video      *clientVideo
+	policy     FilePolicy
+	audioInput bool
+}
+
+func buildResponsesInputWithInstructions(messages []Message, options responsesInputOptions) (instructions string, input []ResponsesInputItem) {
 	messages = sanitizeToolHistory(messages)
 	var systemParts []string
 	for _, msg := range messages {
@@ -25,7 +36,7 @@ func BuildResponsesInputWithInstructionsAndFilePolicy(messages []Message, policy
 				systemParts = append(systemParts, text)
 			}
 		default:
-			input = append(input, buildResponsesInputForRole(msg, policy)...)
+			input = append(input, buildResponsesInputForRole(msg, options)...)
 		}
 	}
 	return strings.Join(systemParts, "\n\n"), sanitizeResponsesToolItems(input)
@@ -36,29 +47,31 @@ func BuildResponsesInputWithInstructionsAndFilePolicy(messages []Message, policy
 // message sanitizer repaired or removed, so pair calls and outputs again after
 // replay items have been expanded.
 func sanitizeResponsesToolItems(items []ResponsesInputItem) []ResponsesInputItem {
-	pending := make(map[string][]int)
+	type key struct{ kind, id string }
+	pending := make(map[key][]int)
 	matched := make([]bool, len(items))
 	toolItem := make([]bool, len(items))
 
 	for i, item := range items {
 		itemType, callID := responsesToolItemRef(item)
+		k := key{strings.TrimSuffix(itemType, "_output"), callID}
 		switch itemType {
-		case "function_call":
+		case "function_call", videoReadCall, videoMetadataCall:
 			toolItem[i] = true
 			if callID != "" {
-				pending[callID] = append(pending[callID], i)
+				pending[k] = append(pending[k], i)
 			}
-		case "function_call_output":
+		case "function_call_output", videoReadCall + "_output", videoMetadataCall + "_output":
 			toolItem[i] = true
-			calls := pending[callID]
+			calls := pending[k]
 			if callID == "" || len(calls) == 0 {
 				continue
 			}
 			callIndex := calls[0]
 			if len(calls) == 1 {
-				delete(pending, callID)
+				delete(pending, k)
 			} else {
-				pending[callID] = calls[1:]
+				pending[k] = calls[1:]
 			}
 			matched[callIndex] = true
 			matched[i] = true
@@ -75,10 +88,10 @@ func sanitizeResponsesToolItems(items []ResponsesInputItem) []ResponsesInputItem
 }
 
 func responsesToolItemRef(item ResponsesInputItem) (itemType, callID string) {
-	if len(item.Raw) == 0 {
+	if len(item.Raw) == 0 || videoOutputType(item.Type) {
 		return strings.TrimSpace(item.Type), strings.TrimSpace(item.CallID)
 	}
-	if !bytes.Contains(item.Raw, []byte(`"function_call`)) {
+	if !bytes.Contains(item.Raw, []byte(`"function_call`)) && !bytes.Contains(item.Raw, []byte(`"video_`)) {
 		return "", ""
 	}
 	var ref struct {
@@ -91,13 +104,13 @@ func responsesToolItemRef(item ResponsesInputItem) (itemType, callID string) {
 	return strings.TrimSpace(ref.Type), strings.TrimSpace(ref.CallID)
 }
 
-func buildResponsesInputItems(messages []Message, policy FilePolicy) []ResponsesInputItem {
+func buildResponsesInputItems(messages []Message, options responsesInputOptions) []ResponsesInputItem {
 	var inputItems []ResponsesInputItem
 	for _, msg := range messages {
 		if msg.Role == RoleSystem || msg.Role == RoleDeveloper {
-			inputItems = append(inputItems, buildResponsesMessageItems("developer", msg.Parts, policy)...)
+			inputItems = append(inputItems, buildResponsesMessageItems("developer", msg.Parts, options)...)
 		} else {
-			inputItems = append(inputItems, buildResponsesInputForRole(msg, policy)...)
+			inputItems = append(inputItems, buildResponsesInputForRole(msg, options)...)
 		}
 	}
 	return inputItems
@@ -112,7 +125,11 @@ func BuildResponsesInput(messages []Message) []ResponsesInputItem {
 // format and sends PartFile as native input_file only when policy allows its
 // MIME type and decoded size. Passing nil uses OpenAI Responses defaults.
 func BuildResponsesInputWithFilePolicy(messages []Message, policy FilePolicy) []ResponsesInputItem {
-	return sanitizeResponsesToolItems(buildResponsesInputItems(sanitizeToolHistory(messages), policy))
+	return buildResponsesInput(messages, responsesInputOptions{policy: policy})
+}
+
+func buildResponsesInput(messages []Message, options responsesInputOptions) []ResponsesInputItem {
+	return sanitizeResponsesToolItems(buildResponsesInputItems(sanitizeToolHistory(messages), options))
 }
 
 // BuildResponsesContinuationInput converts only the newest turn payload needed for a
@@ -131,6 +148,10 @@ func BuildResponsesContinuationInputWithFilePolicy(messages []Message, policy Fi
 }
 
 func buildResponsesContinuationInputWithFilePolicy(messages []Message, policy FilePolicy, includeDeveloper bool) []ResponsesInputItem {
+	return buildResponsesContinuationInput(messages, responsesInputOptions{policy: policy}, includeDeveloper)
+}
+
+func buildResponsesContinuationInput(messages []Message, options responsesInputOptions, includeDeveloper bool) []ResponsesInputItem {
 	messages = core.FilterConversationMessages(messages)
 	if len(messages) == 0 {
 		return nil
@@ -166,49 +187,60 @@ func buildResponsesContinuationInputWithFilePolicy(messages []Message, policy Fi
 		}
 	}
 
-	return buildResponsesInputItems(messages[start:], policy)
+	return buildResponsesInputItems(messages[start:], options)
 }
 
 // buildResponsesInputForRole converts a single non-system message to input items.
-func buildResponsesInputForRole(msg Message, policy FilePolicy) []ResponsesInputItem {
+func buildResponsesInputForRole(msg Message, options responsesInputOptions) []ResponsesInputItem {
 	switch msg.Role {
 	case RoleUser:
-		return buildResponsesMessageItems("user", msg.Parts, policy)
+		return buildResponsesMessageItems("user", msg.Parts, options)
 	case RoleDeveloper:
-		return buildResponsesMessageItems("developer", msg.Parts, policy)
+		return buildResponsesMessageItems("developer", msg.Parts, options)
 	case RoleAssistant:
 		return buildResponsesAssistantItems(msg.Parts)
 	case RoleTool:
-		var items []ResponsesInputItem
-		for _, part := range msg.Parts {
-			if part.Type != PartToolResult || part.ToolResult == nil {
-				continue
-			}
-			callID := strings.TrimSpace(part.ToolResult.ID)
-			if callID == "" {
-				continue
-			}
-			items = append(items, ResponsesInputItem{
-				Type:   "function_call_output",
-				CallID: callID,
-				Output: toolResultTextContent(part.ToolResult),
-				Caller: part.ToolResult.Caller,
-			})
-			if richParts, hasImage := toolResultResponsesImageParts(part.ToolResult); hasImage {
-				items = append(items, ResponsesInputItem{
-					Type:    "message",
-					Role:    "user",
-					Content: richParts,
-				})
-			}
-		}
-		return items
+		return buildResponsesToolResultItems(msg.Parts, options)
 	default:
 		return nil
 	}
 }
 
-func buildResponsesMessageItems(role string, parts []Part, policy FilePolicy) []ResponsesInputItem {
+func buildResponsesToolResultItems(parts []Part, options responsesInputOptions) []ResponsesInputItem {
+	orderedMedia := options.audioInput
+	var items []ResponsesInputItem
+	for _, part := range parts {
+		if part.Type != PartToolResult || part.ToolResult == nil {
+			continue
+		}
+		result := part.ToolResult
+		callID := strings.TrimSpace(result.ID)
+		if callID == "" {
+			continue
+		}
+		if v := options.video; v != nil && v.calls[callID] != "" {
+			items = append(items, videoResultItem(v.calls[callID], result))
+			continue
+		}
+		output := ResponsesInputItem{Type: "function_call_output", CallID: callID, Caller: result.Caller}
+		if orderedMedia {
+			output.OutputParts = responsesOrderedToolOutput(result)
+		}
+		if output.OutputParts == nil {
+			output.Output = toolResultTextContent(result)
+		}
+		items = append(items, output)
+		if !orderedMedia {
+			if richParts, hasImage := toolResultResponsesImageParts(result); hasImage {
+				items = append(items, ResponsesInputItem{Type: "message", Role: "user", Content: richParts})
+			}
+		}
+	}
+	return items
+}
+
+func buildResponsesMessageItems(role string, parts []Part, options responsesInputOptions) []ResponsesInputItem {
+	options.audioInput = options.audioInput && role == "user"
 	var items []ResponsesInputItem
 	var textBuf strings.Builder
 	flushText := func() {
@@ -231,30 +263,22 @@ func buildResponsesMessageItems(role string, parts []Part, policy FilePolicy) []
 				textBuf.WriteString(part.Text)
 			}
 		case PartImage:
-			if part.ImageData != nil && strings.TrimSpace(part.ImageData.Base64) != "" {
+			if images := responsesMessageImageParts(part); len(images) > 0 {
 				flushText()
-				dataURL := fmt.Sprintf("data:%s;base64,%s", part.ImageData.MediaType, part.ImageData.Base64)
-				imageParts := []ResponsesContentPart{{Type: "input_image", ImageURL: dataURL, Detail: imageDetail(part.ImageData.Detail)}}
-				if part.ImagePath != "" {
-					imageParts = append(imageParts, ResponsesContentPart{Type: "input_text", Text: "[image saved at: " + part.ImagePath + "]"})
-				}
-				items = append(items, ResponsesInputItem{Type: "message", Role: role, Content: imageParts})
+				items = append(items, ResponsesInputItem{Type: "message", Role: role, Content: images})
 			}
 		case PartFile:
-			switch {
-			case responsesFilePrefersTextEmbed(part, policy):
-				// The stored part already carries the file body fenced as
-				// markdown (see FormatEmbeddedFileText), so inlining it cannot be
-				// rejected by the provider's MIME allowlist. Native input_file
-				// stays reserved for binary documents and spreadsheets.
-				textBuf.WriteString(part.Text)
-			case responseNativeFileAllowed(part, policy):
+			if options.video != nil && role == "user" && videoUpload(part) != "" {
 				flushText()
-				items = append(items, ResponsesInputItem{Type: "message", Role: role, Content: []ResponsesContentPart{responsesNativeFilePart(part)}})
-			default:
-				if text := responseFileTextFallback(part, policy); text != "" {
-					textBuf.WriteString(text)
-				}
+				ref := ResponsesContentPart{Type: "input_video_reference", Execution: "client", VideoID: videoID(part.FileData.UploadID)}
+				items = append(items, ResponsesInputItem{Type: "message", Role: role, Content: []ResponsesContentPart{ref}})
+				continue
+			}
+			if file, text := responsesFileOrAudio(part, options); file != nil {
+				flushText()
+				items = append(items, ResponsesInputItem{Type: "message", Role: role, Content: []ResponsesContentPart{*file}})
+			} else {
+				textBuf.WriteString(text)
 			}
 		case PartToolCall:
 			if part.ToolCall == nil {
@@ -278,6 +302,38 @@ func buildResponsesMessageItems(role string, parts []Part, policy FilePolicy) []
 	}
 	flushText()
 	return items
+}
+
+func responsesMessageImageParts(part Part) []ResponsesContentPart {
+	if part.ImageData == nil || strings.TrimSpace(part.ImageData.Base64) == "" {
+		return nil
+	}
+	dataURL := fmt.Sprintf("data:%s;base64,%s", part.ImageData.MediaType, part.ImageData.Base64)
+	images := []ResponsesContentPart{{Type: "input_image", ImageURL: dataURL, Detail: imageDetail(part.ImageData.Detail)}}
+	if part.ImagePath != "" {
+		images = append(images, ResponsesContentPart{Type: "input_text", Text: "[image saved at: " + part.ImagePath + "]"})
+	}
+	return images
+}
+
+func responsesFileOrAudio(part Part, options responsesInputOptions) (*ResponsesContentPart, string) {
+	if core.IsAudioFilePart(part) {
+		if options.audioInput && part.FileData.Base64 != "" {
+			return &ResponsesContentPart{Type: "input_audio", AudioURL: responsesAudioURL(part.FileData.Base64)}, ""
+		}
+		return nil, fmt.Sprintf("\n[Audio attachment: %q] %s\n", part.FileData.Filename, core.AudioUnsupportedNotice)
+	}
+	policy := options.policy
+	switch {
+	case responsesFilePrefersTextEmbed(part, policy):
+		// Preserve safe text embedding before the native document path.
+		return nil, part.Text
+	case responseNativeFileAllowed(part, policy):
+		file := responsesNativeFilePart(part)
+		return &file, ""
+	default:
+		return nil, responseFileTextFallback(part, policy)
+	}
 }
 
 func effectiveResponsesFilePolicy(policy FilePolicy) FilePolicy {

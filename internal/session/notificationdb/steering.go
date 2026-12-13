@@ -40,14 +40,17 @@ func SaveSteeringOriginTx(ctx context.Context, q QueryExecer, sessionID, steerin
 }
 
 func IncorporateSteeringTx(ctx context.Context, q QueryExecer, sessionID, steeringID, responseID string) error {
-	var provenance, encoded string
+	var provenance, encoded, owner string
 	var validated bool
-	err := q.QueryRowContext(ctx, `SELECT p.origin,COALESCE(n.origin,''),COALESCE(n.validated,0) FROM session_pending_steering p LEFT JOIN notification_steering_origins n ON n.session_id=p.session_id AND n.steering_id=p.id WHERE p.session_id=? AND p.id=?`, sessionID, steeringID).Scan(&provenance, &encoded, &validated)
+	err := q.QueryRowContext(ctx, `SELECT p.origin,p.owner_kind,COALESCE(n.origin,''),COALESCE(n.validated,0) FROM session_pending_steering p LEFT JOIN notification_steering_origins n ON n.session_id=p.session_id AND n.steering_id=p.id WHERE p.session_id=? AND p.id=?`, sessionID, steeringID).Scan(&provenance, &owner, &encoded, &validated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if owner == "unsent" {
+		return ErrSteeringOriginConflict
 	}
 	if provenance != "user" {
 		return nil

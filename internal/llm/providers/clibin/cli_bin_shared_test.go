@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/llm/providers/mcpcontent"
 	"github.com/term-llm/term-llm/internal/mcphttp"
 )
 
@@ -169,13 +170,13 @@ func TestCLIToolBridgeForwardsImageParts(t *testing.T) {
 			defer state.deactivate(bridge)
 
 			server := mcphttp.NewServer(state.wrappedResultExecutor(func(output core.ToolOutput) mcphttp.ToolResult {
-				return mcphttp.ToolResult{
-					Content: output.Content,
-					Parts: append([]mcphttp.ContentPart{{
-						Type: mcphttp.ContentPartText,
-						Text: output.Content,
-					}}, mcpImageContentParts(output)...),
+				parts := []mcphttp.ContentPart{{Type: mcphttp.ContentPartText, Text: output.Content}}
+				for _, part := range output.ContentParts {
+					if image, ok := mcpcontent.ImagePart(part); ok {
+						parts = append(parts, image)
+					}
 				}
+				return mcphttp.ToolResult{Content: output.Content, Parts: parts}
 			}))
 			url, token, err := server.Start(testCtx, []mcphttp.ToolSpec{{
 				Name:   "view_image",

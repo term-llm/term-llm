@@ -93,19 +93,29 @@ func (m *Manager) CreateJob(req Job) (Job, error) {
 	return created, nil
 }
 
+const jobColumns = "id, name, enabled, runner_type, runner_config, trigger_type, trigger_config, schedule_timezone, concurrency_policy, max_concurrent_runs, retry_policy, timeout_seconds, misfire_policy, labels, next_run_at, created_at, updated_at"
+
 func (m *Manager) GetJob(id string) (Job, error) {
-	row := m.db.QueryRow(`SELECT id, name, enabled, runner_type, runner_config, trigger_type, trigger_config, schedule_timezone, concurrency_policy, max_concurrent_runs, retry_policy, timeout_seconds, misfire_policy, labels, next_run_at, created_at, updated_at FROM jobs_v2 WHERE id = ?`, id)
+	return m.getJob(id, jobColumns, RunSummaryColumns)
+}
+
+func (m *Manager) getJob(id, columns, runColumns string) (Job, error) {
+	row := m.db.QueryRow(`SELECT `+columns+` FROM jobs_v2 WHERE id = ?`, id)
 	job, err := scanJobV2(row)
 	if err != nil {
 		return Job{}, err
 	}
-	if err := m.attachLastRuns([]*Job{&job}); err != nil {
+	if err := m.attachLastRuns([]*Job{&job}, runColumns); err != nil {
 		return Job{}, err
 	}
 	return job, nil
 }
 
 func (m *Manager) ListJobs(limit, offset int) ([]Job, int, error) {
+	return m.listJobs(limit, offset, jobColumns, RunSummaryColumns)
+}
+
+func (m *Manager) listJobs(limit, offset int, columns, runColumns string) ([]Job, int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -119,7 +129,7 @@ func (m *Manager) ListJobs(limit, offset int) ([]Job, int, error) {
 	if err := m.db.QueryRow(`SELECT COUNT(1) FROM jobs_v2`).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := m.db.Query(`SELECT id, name, enabled, runner_type, runner_config, trigger_type, trigger_config, schedule_timezone, concurrency_policy, max_concurrent_runs, retry_policy, timeout_seconds, misfire_policy, labels, next_run_at, created_at, updated_at FROM jobs_v2 ORDER BY created_at DESC LIMIT ? OFFSET ?`, limit, offset)
+	rows, err := m.db.Query(`SELECT `+columns+` FROM jobs_v2 ORDER BY created_at DESC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -143,13 +153,13 @@ func (m *Manager) ListJobs(limit, offset int) ([]Job, int, error) {
 	for i := range jobs {
 		jobPtrs = append(jobPtrs, &jobs[i])
 	}
-	if err := m.attachLastRuns(jobPtrs); err != nil {
+	if err := m.attachLastRuns(jobPtrs, runColumns); err != nil {
 		return nil, 0, err
 	}
 	return jobs, total, nil
 }
 
-func (m *Manager) attachLastRuns(jobs []*Job) error {
+func (m *Manager) attachLastRuns(jobs []*Job, columns string) error {
 	ids := make([]string, 0, len(jobs))
 	byID := make(map[string]*Job, len(jobs))
 	for _, job := range jobs {
@@ -171,7 +181,7 @@ func (m *Manager) attachLastRuns(jobs []*Job) error {
 	}
 
 	query := `SELECT ` + RunSummaryColumns + ` FROM (
-		SELECT ` + RunSummaryColumns + `,
+		SELECT ` + columns + `,
 			ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY created_at DESC, id DESC) AS rn
 		FROM job_runs_v2
 		WHERE job_id IN (` + strings.Join(placeholders, ",") + `)
@@ -338,14 +348,14 @@ func (m *Manager) GetRunSummary(id string) (Run, error) {
 }
 
 func (m *Manager) ListRuns(jobID string, limit, offset int) ([]Run, int, error) {
-	return m.listRuns(jobID, limit, offset, true)
+	return m.listRuns(jobID, limit, offset, RunFullColumns)
 }
 
 func (m *Manager) ListRunSummaries(jobID string, limit, offset int) ([]Run, int, error) {
-	return m.listRuns(jobID, limit, offset, false)
+	return m.listRuns(jobID, limit, offset, RunSummaryColumns)
 }
 
-func (m *Manager) listRuns(jobID string, limit, offset int, includeOutput bool) ([]Run, int, error) {
+func (m *Manager) listRuns(jobID string, limit, offset int, columns string) ([]Run, int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -366,10 +376,6 @@ func (m *Manager) listRuns(jobID string, limit, offset int, includeOutput bool) 
 	if err := m.db.QueryRow(countQuery, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	columns := RunSummaryColumns
-	if includeOutput {
-		columns = RunFullColumns
-	}
 	query := "SELECT " + columns + " FROM job_runs_v2" + where + " ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?"
 	args = append(args, limit, offset)
 	rows, err := m.db.Query(query, args...)
@@ -381,7 +387,7 @@ func (m *Manager) listRuns(jobID string, limit, offset int, includeOutput bool) 
 	for rows.Next() {
 		var run Run
 		var err error
-		if includeOutput {
+		if columns == RunFullColumns {
 			run, err = scanRunV2(rows)
 		} else {
 			run, err = scanRunSummaryV2(rows)

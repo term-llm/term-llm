@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/term-llm/term-llm/internal/app/serve/extdbweb"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/extensions"
@@ -22,7 +23,8 @@ import (
 // Main config supplies only directory/legacy defaults. Enablement is written
 // exclusively to extensions/extensions.yaml, never to credential-bearing config.
 type serveExtensions struct {
-	mu                   sync.Mutex
+	mu                   sync.RWMutex
+	databases            extdbweb.Host
 	manager              *extensions.Manager
 	configPath           string
 	directoryFlag        string
@@ -155,6 +157,7 @@ func (e *serveExtensions) rescanLocked(dir string) error {
 	if err := e.manager.Reload(state.directory, state.enabled, state.source, e.disabled, state.revision, state.path); err != nil {
 		return err
 	}
+	e.databases.Reset()
 	// A plain rescan supersedes any pending activation, even when it restores
 	// the content fingerprint of an earlier activated snapshot.
 	e.activationGeneration = ""
@@ -217,6 +220,9 @@ func (e *serveExtensions) authorizeBuilder(rt *serveRuntime) error {
 	if err != nil {
 		return err
 	}
+	if err := extensions.CheckDatabaseApprovalDirectory(dir); err != nil {
+		return err
+	}
 	return registry.SetExtensionDirectory(dir, e.configPath)
 }
 
@@ -245,10 +251,12 @@ func (e *serveExtensions) status() struct {
 } {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	snapshot := e.manager.Status()
+	e.databases.AddErrors(snapshot)
 	return struct {
 		extensions.Snapshot
 		ActivationGeneration string `json:"activation_generation"`
-	}{e.manager.Status(), e.activationGeneration}
+	}{snapshot, e.activationGeneration}
 }
 func (s *serveServer) handleExtensionsActivate(w http.ResponseWriter, r *http.Request) {
 	if !extensionMutation(w, r) {
@@ -265,6 +273,7 @@ func (s *serveServer) registerExtensionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/extensions/activate", s.auth(s.cors(s.handleExtensionsActivate)))
 	mux.HandleFunc("/admin/extensions/status", s.auth(s.cors(s.handleExtensionsStatus)))
 	mux.HandleFunc("/admin/extensions/reload", s.auth(s.cors(s.handleExtensionsReload)))
+	mux.HandleFunc("/admin/extensions/db", s.auth(s.cors(s.handleExtensionDB)))
 	mux.HandleFunc("/admin/extensions/config", s.auth(s.cors(s.handleExtensionsConfig)))
 	mux.HandleFunc("/extensions/", s.auth(s.handleExtensionAsset))
 }
@@ -356,4 +365,38 @@ func (s *serveServer) handleExtensionAsset(w http.ResponseWriter, r *http.Reques
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(data)
 	}
+}
+
+func (e *serveExtensions) closeDatabases() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.databases.Reset()
+}
+
+func (s *serveServer) handleExtensionDB(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !extensionMutation(w, r) {
+		return
+	}
+	req, err := extdbweb.Decode(w, r)
+	if err != nil {
+		writeOpenAIError(w, 400, "invalid_request", err.Error())
+		return
+	}
+	e := s.extensions
+	// Keep the current generation alive through commit, not request/response I/O.
+	status, result, err := func() (int, extdbweb.Response, error) {
+		e.mu.RLock()
+		defer e.mu.RUnlock()
+		return e.databases.Call(r.Context(), e.manager, s.store, req)
+	}()
+	if err != nil {
+		writeOpenAIError(w, status, "extension_database", err.Error())
+		return
+	}
+	if req.Kind == "execute" {
+		s.publishEvent(serveEventInput{Type: serveEventExtensionDBChanged, ExtensionID: req.ID,
+			ExtensionRevision: result.Revision, ExtensionScope: result.Scope})
+	}
+	writeJSON(w, status, result)
 }

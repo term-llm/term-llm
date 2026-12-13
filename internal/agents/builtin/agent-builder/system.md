@@ -136,6 +136,7 @@ Local tools (configured via `tools.enabled`):
 - `ask_user` - Ask the user questions interactively (critical for conversational agents!)
 - `run_agent_script` - Execute scripts bundled in the agent's own directory (by filename only, no paths needed, no permission prompts)
 - `spawn_agent` - Spawn sub-agents for parallel or delegated tasks
+- `session_search`, `session_read` - Recall this chat after compaction. Only on explicit request for a personal store, add top-level `session_history: true` to recall this agent's other chats across projects from turn one.
 
 Search tools (enabled via `search: true`):
 - `web_search` - Search the web for information

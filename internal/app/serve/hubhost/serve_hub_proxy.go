@@ -194,7 +194,11 @@ func (s *hubServer) handleReverseNodeProxy(w http.ResponseWriter, r *http.Reques
 	if strings.HasPrefix(contentType, "text/event-stream") || resp.Header.Get("Content-Length") == "" {
 		bodyWriter = &hubFlushingWriter{dst: w, controller: http.NewResponseController(w)}
 	}
-	_, _ = io.Copy(bodyWriter, resp.Body)
+	if _, err := io.Copy(bodyWriter, resp.Body); err != nil {
+		// Like httputil.ReverseProxy, abort after a committed body fails. A
+		// normal return would end a chunked download with a successful EOF.
+		panic(http.ErrAbortHandler)
+	}
 }
 
 type hubFlushingWriter struct {

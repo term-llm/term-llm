@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/app/serve/mcpweb"
+	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/session"
 )
 
@@ -141,6 +142,16 @@ func (s *serveServer) routeSessionRuntime(w http.ResponseWriter, r *http.Request
 		return true
 	}
 
+	if suffix == "stop" {
+		s.handleSessionStop(w, r, sessionID)
+		return true
+	}
+	if id, ok := strings.CutPrefix(suffix, "steering/unsent/"); ok {
+		wire.UnsentSteering(w, r, s.store, sessionID, id, func() {
+			s.publishEvent(serveEventInput{Type: serveEventSessionRuntimeChanged, SessionID: sessionID, Reason: "steering_cancelled"})
+		})
+		return true
+	}
 	if suffix == "steering/rush" || strings.HasPrefix(suffix, "steering/rush/") {
 		s.handleSteeringRush(w, r, sessionID, strings.TrimPrefix(strings.TrimPrefix(suffix, "steering/rush"), "/"))
 		return true
@@ -191,13 +202,17 @@ func (s *serveServer) routeSessionRuntime(w http.ResponseWriter, r *http.Request
 }
 
 func (s *serveServer) routeSessionState(w http.ResponseWriter, r *http.Request, sessionID, requestedSessionID, suffix string) bool {
-	if suffix == "title/refine" {
+	if suffix == "title/refine" || suffix == "title/refresh" {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
 			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
 			return true
 		}
-		s.handleSessionTitleRefine(w, r, sessionID)
+		if suffix == "title/refresh" {
+			s.handleSessionTitleRefresh(w, r, sessionID)
+		} else {
+			s.handleSessionTitleRefine(w, r, sessionID)
+		}
 		return true
 	}
 
@@ -244,84 +259,8 @@ func (s *serveServer) routeSessionState(w http.ResponseWriter, r *http.Request, 
 	return false
 }
 
-func (s *serveServer) routeSessionCommit(w http.ResponseWriter, r *http.Request, sessionID, requestedSessionID, suffix string) bool {
-	if suffix == "commit/publish-plan" {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", "GET")
-			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
-			return true
-		}
-		s.commitFeature().HandleCommitPublishPlan(w, r, sessionID)
-		return true
-	}
-	if suffix == "commit/status" {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", "GET")
-			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
-			return true
-		}
-		s.commitFeature().HandleCommitStatus(w, r, sessionID)
-		return true
-	}
-	if suffix == "commit/stage" {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
-			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
-			return true
-		}
-		s.commitFeature().HandleCommitStage(w, r, sessionID)
-		return true
-	}
-	if suffix == "commit-runs" {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
-			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
-			return true
-		}
-		s.commitFeature().HandleCreateCommitRun(w, r, sessionID)
-		return true
-	}
-	if strings.HasPrefix(suffix, "commit-runs/") {
-		rest := strings.TrimPrefix(suffix, "commit-runs/")
-		if strings.HasSuffix(rest, "/events") {
-			if r.Method != http.MethodGet {
-				w.Header().Set("Allow", "GET")
-				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
-				return true
-			}
-			s.commitFeature().HandleCommitRunEvents(w, r, sessionID, strings.TrimSuffix(rest, "/events"))
-			return true
-		}
-		switch r.Method {
-		case http.MethodGet:
-			s.commitFeature().HandleGetCommitRun(w, r, sessionID, rest)
-		case http.MethodDelete:
-			s.commitFeature().HandleCancelCommitRun(w, r, sessionID, rest)
-		default:
-			w.Header().Set("Allow", "GET, DELETE")
-			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
-		}
-		return true
-	}
-	if suffix == "commit-operations" {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
-			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
-			return true
-		}
-		s.commitFeature().HandleCreateCommitOperation(w, r, sessionID)
-		return true
-	}
-	if strings.HasPrefix(suffix, "commit-operations/") {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", "GET")
-			writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
-			return true
-		}
-		s.commitFeature().HandleGetCommitOperation(w, r, sessionID, strings.TrimPrefix(suffix, "commit-operations/"))
-		return true
-	}
-	return false
+func (s *serveServer) routeSessionCommit(w http.ResponseWriter, r *http.Request, sessionID, _, suffix string) bool {
+	return strings.HasPrefix(suffix, "commit") && s.commitFeature().Route(w, r, sessionID, suffix)
 }
 
 func (s *serveServer) routeSessionResources(w http.ResponseWriter, r *http.Request, sessionID, requestedSessionID, suffix string) bool {

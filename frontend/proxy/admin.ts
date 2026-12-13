@@ -1,6 +1,10 @@
 import type { ProxyClient, ProxyState } from '../src/api/proxy-client';
 import { adminKeysView } from './admin-keys';
 import { button, card, download, el, field, input, select, submit, type UIContext } from './dom';
+import { requestHeaderRulesView } from './request-header-rules';
+
+const importHeaderRules =
+  'Import replaces header rules only if strip_request_headers is present. An empty list clears them.';
 
 export function adminView(state: ProxyState, api: ProxyClient, context: UIContext): HTMLElement {
   const readonly = state.mode === 'file';
@@ -8,29 +12,31 @@ export function adminView(state: ProxyState, api: ProxyClient, context: UIContex
     'div',
     card(
       'Admin',
-      el(
-        'p',
-        'This is not a full backup: route YAML excludes credentials, client tokens and passkeys.',
-      ),
+      el('p', 'Manage request headers, transfer configuration and issue admin API keys.'),
     ),
   );
   section.firstElementChild?.classList.add('page-intro');
-  section.append(adminKeysView(state, api, context));
+  section.append(requestHeaderRulesView(state, api, context));
+  const keys = adminKeysView(state, api, context);
   const exportButton = button('Download routes.yaml', () => {
     void context.run(async () => {
       download('routes.yaml', await api.exportYAML(), 'text/yaml');
-      context.toast('Route configuration downloaded. Secret values are not included.', 'success');
+      context.toast('Configuration downloaded. Secret values are not included.', 'success');
     }, exportButton);
   });
   section.append(
     card(
       'Download configuration',
-      el('p', 'Export route definitions and secret references for --config.'),
+      el('p', 'Export routes, request header rules and secret references for --config.'),
+      el(
+        'p',
+        'This is not a full backup: configuration YAML excludes credentials, client tokens and passkeys.',
+      ),
       exportButton,
     ),
   );
   if (readonly) {
-    section.append(el('p', 'Edit that file and use Reload file to apply --config changes.'));
+    section.append(el('p', 'Edit that file and use Reload file to apply --config changes.'), keys);
     return section;
   }
   const file = input('', 'file');
@@ -55,7 +61,7 @@ export function adminView(state: ProxyState, api: ProxyClient, context: UIContex
   const form = el('form', field('Import source', source), fileField, pasteField);
   const tokenGuard = () => {
     if (!context.hasProtectedToken?.()) return false;
-    context.announce('Save or dismiss the one-time API key token before replacing routes.');
+    context.announce('Save or dismiss the one-time API key token before importing configuration.');
     return true;
   };
   const replace = submit(
@@ -80,21 +86,29 @@ export function adminView(state: ProxyState, api: ProxyClient, context: UIContex
         }
       }
       if (!contents.trim())
-        throw new Error(
-          'The configuration is empty. Choose a file or paste YAML containing route definitions.',
-        );
+        throw new Error('The configuration is empty. Choose a file or paste configuration YAML.');
       if (new TextEncoder().encode(contents).length > 1 << 20)
         throw new Error('Configuration must be 1 MiB or smaller.');
       if (tokenGuard()) return;
+      const count = state.strip_request_headers?.length;
+      const headerWarning = count
+        ? `Active header rules: ${count}. Importing strip_request_headers: [] clears them. Omit the key to keep them.`
+        : importHeaderRules;
       if (
         !window.confirm(
-          'Replace routes? Removed or authority-changed routes lose client grants; dispatched requests may continue. Credentials, client tokens and passkeys are not restored.',
+          `Replace routes and import any header rules?\n\n${headerWarning}\n\nRemoved or authority-changed routes lose client grants; dispatched requests may continue. Credentials, client tokens and passkeys are not restored.`,
         )
       )
         return;
       await api.importYAML(state.revision, contents);
+      if (context.hasProtectedToken?.()) {
+        context.announce(
+          'Configuration imported. Save or dismiss the one-time API key token to refresh state and review client grants.',
+        );
+        return;
+      }
       await context.refresh();
-      context.announce('Route configuration replaced. Review client grants.');
+      context.announce('Configuration imported. Review client grants.');
     },
     'Replace routes from YAML',
   );
@@ -102,9 +116,11 @@ export function adminView(state: ProxyState, api: ProxyClient, context: UIContex
   section.append(
     card(
       'Replace route configuration',
-      el('p', 'Replaces routes only; removed or authority-changed routes lose client grants.'),
+      el('p', 'Replaces routes. Removed or authority-changed routes lose client grants.'),
+      el('p', importHeaderRules),
       form,
     ),
+    keys,
   );
   return section;
 }

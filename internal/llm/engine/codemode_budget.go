@@ -12,9 +12,9 @@ type codeModeOutputBudget struct {
 	callID string
 }
 
-func (e *Engine) codeModeOutputLimit() int {
-	e.callbackMu.Lock()
-	defer e.callbackMu.Unlock()
+func (e *Engine) effectiveToolOutputLimit() int {
+	e.callbackMu.RLock()
+	defer e.callbackMu.RUnlock()
 	limit := e.maxToolOutputChars
 	if cc := e.compactionConfig; cc != nil && cc.MaxToolResultChars > 0 && (limit <= 0 || cc.MaxToolResultChars < limit) {
 		limit = cc.MaxToolResultChars

@@ -25,6 +25,9 @@ func (e *Engine) applyPendingRequestModelSwitch(ctx context.Context, req *core.R
 	if targetModel == previousModel && targetEffort == previousEffort {
 		return nil
 	}
+	if req.Persistent != nil {
+		return fmt.Errorf("switching model or effort stops a persistent turn; explicitly start a new turn to use %q", targetModel)
+	}
 	if previousModel == "" || targetModel == "" {
 		return fmt.Errorf("model switch requires complete runtime identity: %q -> %q", previousModel, targetModel)
 	}

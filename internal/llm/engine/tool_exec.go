@@ -115,6 +115,13 @@ func (e *Engine) executeSingleToolCallOutcomeSafe(ctx context.Context, call core
 			}
 		}
 	}()
+	if clock, ok := persistentClockForCall(ctx, call.Name); ok {
+		// This read-only control is scoped to the root provider loop and is
+		// never registered, permissioned, or visible through nested execution.
+		out, err := clock.Execute(ctx, call.Arguments)
+		sendToolExecEndFor(ctx, send, core.Event{Type: core.EventToolExecEnd, ToolCallID: call.ID, ToolName: call.Name, ToolSuccess: err == nil, ToolOutput: out.Content})
+		return toolCallOutcome{call: call, output: out, err: err}
+	}
 	tool, ok := e.tools.Get(call.Name)
 	if override, _ := ctx.Value(nestedToolOverrideKey{}).(core.Tool); override != nil {
 		tool, ok = override, true
@@ -124,7 +131,7 @@ func (e *Engine) executeSingleToolCallOutcomeSafe(ctx context.Context, call core
 	if ft, isFinisher := tool.(core.FinishingTool); isFinisher {
 		finishing = ft.IsFinishingTool()
 	}
-	return e.executeBoundToolCall(ctx, call, send, debug, debugRaw, tool, ok)
+	return e.executeScopedToolCall(ctx, call, send, debug, debugRaw, tool, ok)
 }
 
 type toolExecutionResult struct {
@@ -141,7 +148,8 @@ func (e *Engine) executeToolWithCancellation(ctx context.Context, tool core.Tool
 	if err != nil {
 		return core.ToolOutput{}, err, nil
 	}
-	if err := e.beginSteeringTool(ctx); err != nil {
+	done, err := e.beginToolWork(ctx, false)
+	if err != nil {
 		release()
 		return core.ToolOutput{}, err, nil
 	}
@@ -150,7 +158,7 @@ func (e *Engine) executeToolWithCancellation(ctx context.Context, tool core.Tool
 	if cooperative {
 		delivery, _ := ctx.Value(scriptDeliveryKey{}).(*scriptDelivery)
 		if err := startScriptDelivery(ctx, delivery); err != nil {
-			e.actualSteeringToolDone()
+			done()
 			release()
 			return core.ToolOutput{}, err, nil
 		}
@@ -169,11 +177,11 @@ func (e *Engine) executeToolWithCancellation(ctx context.Context, tool core.Tool
 		defer func() {
 			results <- result
 		}()
+		defer done()
+		defer release()
 		if lease != nil {
 			defer lease.done()
 		}
-		defer release()
-		defer e.actualSteeringToolDone()
 		defer func() {
 			if r := recover(); r != nil {
 				result.panicValue = r
@@ -288,6 +296,9 @@ func scriptToolErrorOutput(ctx context.Context, name, text string) string {
 // executeBoundToolCall executes a single tool call and retains its
 // structured output for both transcript and bridge result adapters.
 func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, send corestream.Sender, debug bool, debugRaw bool, tool core.Tool, ok bool) toolCallOutcome {
+	if call.VideoUploadID != "" && (!ok || !tool.Spec().ClientVideo) {
+		return toolCallOutcome{call: call, err: fmt.Errorf("native video requires the built-in attachment reader")}
+	}
 	if !ok && nestedExecution(ctx) {
 		return toolCallOutcome{call: call, err: fmt.Errorf("nested tool not registered: %s", call.Name)}
 	}
@@ -320,6 +331,9 @@ func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, s
 
 	// Add call ID to context for spawn_agent event bubbling
 	toolCtx := core.ContextWithCallID(ctx, call.ID)
+	if call.VideoUploadID != "" {
+		toolCtx = core.ContextWithVideoUpload(toolCtx, call.VideoUploadID)
+	}
 	if !nestedExecution(ctx) {
 		switch call.Name {
 		case codemode.LegacyToolName:
@@ -385,7 +399,7 @@ func (e *Engine) executeBoundToolCall(ctx context.Context, call core.ToolCall, s
 		ToolSuccess:                !output.TimedOut && !output.IsError,
 		ToolOutput:                 eventOutput.Content,
 		SpawnAgentReceipt:          eventOutput.SpawnAgentReceipt,
-		ToolContentParts:           eventOutput.ContentParts,
+		ToolContentParts:           core.DisplayToolContentParts(eventOutput.ContentParts),
 		ToolDiffs:                  output.Diffs,
 		ToolFileChanges:            output.FileChanges,
 		ToolFilesystemObservations: output.FilesystemObservations,

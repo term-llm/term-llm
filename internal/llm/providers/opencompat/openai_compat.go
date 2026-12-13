@@ -185,6 +185,7 @@ type oaiStreamOptions struct {
 type oaiMessage struct {
 	Role             string        `json:"role"`
 	Content          interface{}   `json:"content,omitempty"` // string or []oaiContentPart for multimodal
+	Refusal          string        `json:"refusal,omitempty"`
 	ToolCalls        []oaiToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string        `json:"tool_call_id,omitempty"`
 	ReasoningContent string        `json:"reasoning_content,omitempty"` // For sending to API (thinking models)
@@ -724,11 +725,10 @@ func (p *OpenAICompatProvider) Stream(ctx context.Context, req Request) (Stream,
 		var reasoningBuilder strings.Builder
 		sawVisibleText := false
 		sawToolCallsFinish := false
-		sawLengthFinish := false
-		var terminationReason string
+		var termination ChatTermination
 		defer func() {
-			if retErr != nil && terminationReason != "" {
-				retErr = &terminationError{err: retErr, reason: terminationReason}
+			if retErr != nil && termination.raw != "" {
+				retErr = &terminationError{err: retErr, reason: termination.raw}
 			}
 		}()
 		for {
@@ -770,27 +770,19 @@ func (p *OpenAICompatProvider) Stream(ctx context.Context, req Request) (Stream,
 			}
 
 			for _, choice := range chatResp.Choices {
-				if choice.FinishReason != "" {
-					terminationReason = choice.FinishReason
-				}
+				termination.ObserveFinish(choice.FinishReason)
 				if choice.FinishReason == "tool_calls" {
 					sawToolCallsFinish = true
 				}
-				if choice.FinishReason == "length" {
-					sawLengthFinish = true
-				}
 				if choice.Delta != nil {
-					reasoningDelta := choice.Delta.Reasoning
-					if reasoningDelta == "" {
-						reasoningDelta = choice.Delta.ReasoningContent
-					}
+					content, reasoningDelta := termination.ObserveMessage(choice.Delta)
 					if reasoningDelta != "" {
 						reasoningBuilder.WriteString(reasoningDelta)
 						if err := send.Send(Event{Type: EventReasoningDelta, Text: reasoningDelta, ReasoningKind: ReasoningKindRaw}); err != nil {
 							return err
 						}
 					}
-					if content, ok := choice.Delta.Content.(string); ok && content != "" {
+					if content != "" {
 						// Some OpenAI-compatible reasoning models emit a pure-whitespace
 						// assistant content prefix (commonly "\n\n") in the same delta as
 						// reasoning_content. That prefix is an artifact of the hidden-thinking
@@ -816,7 +808,7 @@ func (p *OpenAICompatProvider) Stream(ctx context.Context, req Request) (Stream,
 
 		sawDone := decoder.DoneSeen()
 		// Check the authoritative output limit before [DONE].
-		if sawLengthFinish {
+		if termination.sawLength {
 			if len(toolState.order) > 0 {
 				return &OutputLimitError{Provider: p.name, Limit: req.MaxOutputTokens, TruncTool: true}
 			}
@@ -825,7 +817,7 @@ func (p *OpenAICompatProvider) Stream(ctx context.Context, req Request) (Stream,
 			}
 		}
 
-		if !sawDone && !sawToolCallsFinish && !sawLengthFinish {
+		if !sawDone && !sawToolCallsFinish && !termination.sawLength {
 			return &StreamIncompleteError{Transport: p.name + " SSE", Terminal: "[DONE]"}
 		}
 		if err := toolState.Validate(); err != nil {
@@ -844,10 +836,10 @@ func (p *OpenAICompatProvider) Stream(ctx context.Context, req Request) (Stream,
 				return err
 			}
 		}
-		if !sawDone && !sawLengthFinish {
+		if !sawDone && !termination.sawLength {
 			return &StreamIncompleteError{Transport: p.name + " SSE", Terminal: "[DONE]"}
 		}
-		if err := send.Send(Event{Type: EventDone, TerminationReason: terminationReason}); err != nil {
+		if err := send.Send(Event{Type: EventDone, TerminationReason: termination.Reason()}); err != nil {
 			return err
 		}
 		return nil

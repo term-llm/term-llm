@@ -51,11 +51,19 @@ func finishTokenMoney(in MoneyInput, observed *ObservedUsage, rates []MoneyRate,
 		money.Reason = "Bundled prices require complete single-response usage; request boundaries or the price tier are not known."
 		return money
 	}
-	if (!evidence.requestTierObserved && observed.Usage.Tier != in.Tier) || !offlineUsageMatches(provider, in, *observed) {
+	if !evidence.requestTierObserved && observed.Usage.Tier != in.Tier {
 		return money
 	}
 	price, ok := usage.LookupOfflinePricing(provider, in.Model)
 	if !ok {
+		return money
+	}
+	// Standard tariffs with a published minimum write TTL use the same
+	// conservative split and whole-request cutoff as their Fast versions.
+	if provider == "openai" && price.CacheWriteTTL != "" && in.Tier == "default" && openAITokenSplitMatches(in, *observed) {
+		return pricing.OpenAITariff(in, price, observed.Usage.CacheWrite, money)
+	}
+	if !offlineUsageMatches(provider, in, *observed) {
 		return money
 	}
 	if provider == "openai" && price.Base.CacheWrite > 0 && observed.Usage.CacheWrite < 0 {

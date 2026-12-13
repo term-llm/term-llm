@@ -127,11 +127,10 @@ func (p *XAIProvider) streamStandard(ctx context.Context, req Request) (Stream, 
 		tagStripper := newXAITagStripper()
 		var lastUsage *Usage
 		sawVisibleText := false
-		sawLengthFinish := false
-		var terminationReason string
+		var termination ChatTermination
 		defer func() {
-			if retErr != nil && terminationReason != "" {
-				retErr = &terminationError{err: retErr, reason: terminationReason}
+			if retErr != nil && termination.raw != "" {
+				retErr = &terminationError{err: retErr, reason: termination.raw}
 			}
 		}()
 		skippedJSONChunks := 0
@@ -186,18 +185,10 @@ func (p *XAIProvider) streamStandard(ctx context.Context, req Request) (Stream, 
 			}
 
 			for _, choice := range chatResp.Choices {
-				if choice.FinishReason != "" {
-					terminationReason = choice.FinishReason
-				}
-				if choice.FinishReason == "length" {
-					sawLengthFinish = true
-				}
+				termination.ObserveFinish(choice.FinishReason)
 				if choice.Delta != nil {
-					reasoningDelta := choice.Delta.Reasoning
-					if reasoningDelta == "" {
-						reasoningDelta = choice.Delta.ReasoningContent
-					}
-					if content, ok := choice.Delta.Content.(string); ok && content != "" {
+					content, reasoningDelta := termination.ObserveMessage(choice.Delta)
+					if content != "" {
 						if !isLeadingReasoningWhitespaceArtifact(content, reasoningDelta, sawVisibleText) {
 							// Use buffered tag stripper to handle tags split across chunks.
 							// Track sawVisibleText from what is actually emitted, not raw
@@ -217,11 +208,8 @@ func (p *XAIProvider) streamStandard(ctx context.Context, req Request) (Stream, 
 					}
 				}
 				if choice.Message != nil {
-					reasoning := choice.Message.Reasoning
-					if reasoning == "" {
-						reasoning = choice.Message.ReasoningContent
-					}
-					if content, ok := choice.Message.Content.(string); ok && content != "" {
+					content, reasoning := termination.ObserveMessage(choice.Message)
+					if content != "" {
 						if !isLeadingReasoningWhitespaceArtifact(content, reasoning, sawVisibleText) {
 							if err := emitStrippedText(content); err != nil {
 								return err
@@ -248,7 +236,7 @@ func (p *XAIProvider) streamStandard(ctx context.Context, req Request) (Stream, 
 			}
 		}
 
-		if sawLengthFinish {
+		if termination.sawLength {
 			if len(toolState.order) > 0 {
 				return &OutputLimitError{Provider: "xAI", Limit: req.MaxOutputTokens, TruncTool: true}
 			}
@@ -266,7 +254,7 @@ func (p *XAIProvider) streamStandard(ctx context.Context, req Request) (Stream, 
 				return err
 			}
 		}
-		return send.Send(Event{Type: EventDone, TerminationReason: terminationReason})
+		return send.Send(Event{Type: EventDone, TerminationReason: termination.Reason()})
 	}), nil
 }
 

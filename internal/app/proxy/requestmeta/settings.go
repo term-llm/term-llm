@@ -56,7 +56,16 @@ func (s *settings) openTools(m *Metadata) {
 	m.ParallelTools = s.boolean("parallel_tool_calls")
 }
 func (s *settings) responses(m *Metadata, upstream string) {
-	m.ReasoningEffort = s.enum("reasoning.effort", "none", "minimal", "low", "medium", "high", "xhigh", "max")
+	efforts := []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+	// ChatGPT's Persistent adapter sends this sentinel, not a user-selectable
+	// effort. Rejecting it would also discard valid service-tier evidence.
+	if m.Model == "gpt-6.3-astra" {
+		switch strings.TrimSuffix(upstream, "/") {
+		case "https://chatgpt.com/backend-api/codex", "https://chatgpt.com:443/backend-api/codex":
+			efforts = append(efforts, "disabled")
+		}
+	}
+	m.ReasoningEffort = s.enum("reasoning.effort", efforts...)
 	m.ReasoningSummary = s.enum("reasoning.summary", "auto", "concise", "detailed")
 	m.OutputLimit = s.integer("max_output_tokens", 0, maxSetting)
 	m.ServiceTier = s.responsesServiceTier()

@@ -3,6 +3,7 @@ package sessionactivity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 	"unicode/utf8"
@@ -23,8 +24,8 @@ type ActivityJobDetail struct {
 	Truncated bool   `json:"truncated"`
 }
 
-// ServeRun revalidates the stored conversation membership on every read. There
-// is no global run lookup endpoint or cached client-supplied membership grant.
+// ServeRun is scoped to this conversation, unlike the owner jobs inspector.
+// Revalidate stored membership on each read; never trust a client-supplied grant.
 func (s Handler) ServeRun(w http.ResponseWriter, r *http.Request, sessionID, runID string) {
 	if _, device := linkeddevices.DeviceFromRequest(r); device {
 		writeError(w, http.StatusForbidden, "permission_error", "job activity is restricted on this device")
@@ -48,7 +49,7 @@ func (s Handler) ServeRun(w http.ResponseWriter, r *http.Request, sessionID, run
 	snapshot := SessionActivityResponse{Agents: []ChildRunProjection{}}
 	scope := s.collectActivityAgents(ctx, sessionID, &snapshot)
 	refs, _ := s.collectActivityJobReferences(ctx, scope)
-	source := s.activityJobsSource()
+	source := servejobs.NewReader(s.Jobs)
 	if source == nil {
 		writeError(w, http.StatusServiceUnavailable, "server_error", "job activity is unavailable")
 		return
@@ -57,9 +58,9 @@ func (s Handler) ServeRun(w http.ResponseWriter, r *http.Request, sessionID, run
 		writeError(w, http.StatusNotFound, "not_found_error", "activity run not found")
 		return
 	}
-	run, err := source.detail(ctx, runID)
+	run, err := source.ReadRun(ctx, runID, false)
 	if err != nil {
-		if activityRunMissing(err) {
+		if errors.Is(err, servejobs.ErrReadNotFound) {
 			// Retention removed this run. An expired record is not a source outage.
 			writeError(w, http.StatusNotFound, "not_found_error", "activity run not found")
 			return
@@ -119,16 +120,6 @@ func detailReference(refs []jobReference, run servejobs.Run) (jobReference, bool
 		}
 	}
 	return jobReference{}, false
-}
-
-func (source *activityJobsSource) detail(ctx context.Context, id string) (servejobs.Run, error) {
-	if source.local != nil {
-		run, err := source.local.GetRun(id)
-		return run, expiredOrError(err)
-	}
-	var run servejobs.Run
-	err := source.getJSON(ctx, "/v2/runs/"+id, &run)
-	return run, expiredOrError(err)
 }
 
 // boundedOutput caps a preview at maxActivityOutputBytes. Only a partial rune at

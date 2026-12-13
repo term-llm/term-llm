@@ -100,6 +100,10 @@ func ModelInfosFromCache(cached *cache.ModelCache) []ModelInfo {
 				OutputPrice:       m.OutputPrice,
 				ReasoningEfforts:  cloneEfforts(m.ReasoningEfforts),
 				ReasoningModes:    cloneEfforts(m.ReasoningModes),
+
+				InputModalities:          cloneEfforts(m.InputModalities),
+				PersistentBudgetSeconds:  m.PersistentBudgetSeconds,
+				PersistentRefreshSeconds: m.PersistentRefreshSeconds,
 			})
 		}
 		return models
@@ -131,6 +135,10 @@ func ModelInfosToCache(models []ModelInfo) []cache.CachedModel {
 			OutputPrice:       m.OutputPrice,
 			ReasoningEfforts:  cloneEfforts(m.ReasoningEfforts),
 			ReasoningModes:    cloneEfforts(m.ReasoningModes),
+
+			InputModalities:          cloneEfforts(m.InputModalities),
+			PersistentBudgetSeconds:  m.PersistentBudgetSeconds,
+			PersistentRefreshSeconds: m.PersistentRefreshSeconds,
 		})
 	}
 	return cached

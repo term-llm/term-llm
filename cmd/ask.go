@@ -19,6 +19,7 @@ var (
 	askText            bool
 	askPorcelain       bool
 	askJSON            bool
+	askPersistent      bool
 	askProgressive     bool
 	askProvider        string
 	askFiles           []string
@@ -122,6 +123,7 @@ func init() {
 	askCmd.Flags().BoolVarP(&askText, "text", "t", false, "Output plain text instead of rendered markdown")
 	askCmd.Flags().BoolVar(&askPorcelain, "porcelain", false, "Output plain text without tool status lines (implies --text)")
 	askCmd.Flags().BoolVar(&askJSON, "json", false, "Emit JSONL event stream on stdout (one event per line, implies --text)")
+	askCmd.Flags().BoolVar(&askPersistent, "persistent", false, "Reason on this Astra 6.3 prompt for up to 24h within local limits")
 	askCmd.Flags().BoolVar(&askProgressive, "progressive", false, "Enable progressive execution with persisted best-so-far progress")
 	askCmd.Flags().DurationVar(&askTimeout, "timeout", 0, "Set a hard deadline for the run; outside --progressive, reaching it is an error (progressive uses it as the finalization budget)")
 	askCmd.Flags().StringVar(&askStopWhen, "stop-when", "", "Progressive stop condition: done or timeout (defaults to done in progressive mode)")
@@ -156,6 +158,7 @@ func captureAskInvocation(cmd *cobra.Command) (ask.Options, ask.Dependencies) {
 		Text:            askText,
 		Porcelain:       askPorcelain,
 		JSON:            askJSON,
+		Persistent:      askPersistent,
 		Progressive:     askProgressive,
 		Provider:        askProvider,
 		Files:           append([]string(nil), askFiles...),

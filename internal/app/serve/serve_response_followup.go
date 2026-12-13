@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/app/serve/authorship"
+	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/session"
@@ -15,8 +16,8 @@ import (
 
 // claimUIFollowUp claims only first-party client messages that this runtime
 // owns. The returned lease explicitly owns release until transferred to a run.
-func (s *serveServer) claimUIFollowUp(ctx context.Context, rFirstParty bool, rt *serveRuntime, ownsSession bool, sessionID string, inputMessages []core.Message) (*followUpClaimLease, error) {
-	ids := responseClientMessageIDs(inputMessages)
+func (s *serveServer) claimUIFollowUp(ctx context.Context, rFirstParty, recoverUnsent bool, rt *serveRuntime, ownsSession bool, sessionID string, inputMessages []core.Message) (*followUpClaimLease, error) {
+	ids := wire.ResponseClientMessageIDs(inputMessages)
 	if !ownsSession || len(ids) == 0 || !rFirstParty || rt == nil {
 		return nil, nil
 	}
@@ -56,9 +57,13 @@ func (s *serveServer) claimUIFollowUp(ctx context.Context, rFirstParty bool, rt 
 	}
 	for _, id := range ids {
 		_, exists := durable[id]
-		if (found[id] || exists) && !unanswered[id] {
+		if (found[id] || exists) && (recoverUnsent || !unanswered[id]) {
 			return nil, fmt.Errorf("%w: %q", errResponseClientMessageAlreadyCommitted, id)
 		}
+	}
+	// An explicit recovery claims the parked row at commit, never a live queue entry.
+	if recoverUnsent {
+		return nil, nil
 	}
 	claims := make([]engine.SteeringClaimStatus, len(ids))
 	for i := range claims {

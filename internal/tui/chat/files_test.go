@@ -183,13 +183,29 @@ func TestCmdFileClearsComposerAfterAttach(t *testing.T) {
 	}
 	m.setTextareaValue("/file " + path)
 
-	result, _ := m.cmdFile([]string{path})
+	result, read := m.cmdFile([]string{path})
 	rm := result.(*Model)
+	if len(rm.files) != 0 || read == nil || rm.fileLoad == nil {
+		t.Fatal("attachment work did not leave the update loop")
+	}
+	rm.Update(read())
 	if got := rm.textarea.Value(); got != "" {
 		t.Fatalf("composer = %q, want cleared", got)
 	}
 	if len(rm.files) != 1 || rm.files[0].Name != "test.txt" {
 		t.Fatalf("attached files = %#v, want test.txt", rm.files)
+	}
+	rm.cmdFile([]string{path})
+	if rm.fileLoad != nil {
+		t.Fatal("duplicate attachment was staged again")
+	}
+	rm.clearFiles()
+	_, read = rm.cmdFile([]string{filepath.Join(dir, "*.txt")})
+	done := read()
+	rm.cmdFile([]string{"clear"})
+	rm.Update(done)
+	if len(rm.files) != 0 || rm.fileLoad != nil {
+		t.Fatal("cancelled glob reattached files")
 	}
 }
 

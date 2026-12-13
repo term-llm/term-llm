@@ -88,6 +88,7 @@ func TestRouteAllowedDefaultDeny(t *testing.T) {
 		{http.MethodGet, "/v1/linked-uploads", false},
 		{http.MethodPost, "/uploads", false},
 		{http.MethodGet, "/admin/widgets/status", false},
+		{http.MethodGet, "/admin/jobs", false},
 		{http.MethodGet, "/v1/linked-devices", false},
 		{http.MethodPost, "/v1/linked-devices/stop", false},
 		{http.MethodGet, "/v1/mcp/catalogue", false},

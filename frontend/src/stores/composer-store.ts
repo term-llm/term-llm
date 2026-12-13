@@ -226,7 +226,7 @@ export class ComposerStore {
   }
 
   restore(id: string, owner: ComposerOwner): void {
-    this.releaseAttachmentResources(this.attachments.peek(), false);
+    this.releaseResources(this.attachments.peek());
     const draft = readDrafts(this.services.storage, this.services.keys.draftMessages).find(
       (entry) => entry.sessionId === id,
     );
@@ -311,6 +311,7 @@ export class ComposerStore {
     attachments: Attachment[],
     draftSessionId = sessionId,
     submittedDraftRev?: number,
+    releaseSubmitted = false,
   ): void {
     const value = inputText.trim();
     const submittedIDs = new Set(
@@ -320,12 +321,13 @@ export class ComposerStore {
       batch(() => {
         if (this.prompt.peek().trim() === value) this.prompt.value = '';
         const submitted = new Set(attachments);
-        this.attachments.value = this.attachments
-          .peek()
-          .filter(
-            (attachment) =>
-              !submitted.has(attachment) && (!attachment.id || !submittedIDs.has(attachment.id)),
-          );
+        // On late steering receipts, release only the live previews for these
+        // exact ids. A newer caption or additional files belong to the draft.
+        const sent = (file: Attachment) =>
+          submitted.has(file) || Boolean(file.id && submittedIDs.has(file.id));
+        const current = this.attachments.peek();
+        if (releaseSubmitted) this.releaseResources(current.filter(sent));
+        this.attachments.value = current.filter((file) => !sent(file));
       });
     try {
       const draft = readDrafts(this.services.storage, this.services.keys.draftMessages).find(
@@ -562,7 +564,14 @@ export class ComposerStore {
     if (previewURL?.startsWith('blob:')) URL.revokeObjectURL(previewURL);
   }
 
-  private releaseAttachmentResources(attachments: Attachment[], _deleteBlobs: boolean): void {
+  attachmentsReady(attachments: Attachment[]): boolean {
+    const blocked = attachments.find((item) => item.status && item.status !== 'ready');
+    if (!blocked) return true;
+    this.services.toast(blocked.error || `${blocked.name} is still being prepared.`, 'error');
+    return false;
+  }
+
+  releaseResources(attachments: Attachment[]): void {
     for (const { id, previewURL } of attachments) this.releaseAttachment(id, previewURL);
   }
 
@@ -573,12 +582,8 @@ export class ComposerStore {
     this.persist();
   }
 
-  releaseResources(attachments: Attachment[], deleteBlobs: boolean): void {
-    this.releaseAttachmentResources(attachments, deleteBlobs);
-  }
-
   dispose(): void {
-    this.releaseAttachmentResources(this.attachments.peek(), false);
+    this.releaseResources(this.attachments.peek());
     this.attachmentFiles?.close();
   }
 }

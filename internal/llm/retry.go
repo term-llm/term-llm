@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
-	"github.com/term-llm/term-llm/internal/llm/core/stream"
+	corestream "github.com/term-llm/term-llm/internal/llm/core/stream"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/providerhttp"
 )
@@ -42,9 +42,10 @@ func DefaultRetryConfig() RetryConfig {
 
 // RetryProvider wraps a provider with automatic retry on transient errors.
 type RetryProvider struct {
-	inner      core.Provider
-	config     RetryConfig
-	checkModel func(model, effort string) error
+	providerKey string
+	inner       core.Provider
+	config      RetryConfig
+	checkModel  func(*core.Request) error
 }
 
 // WrapWithRetry wraps a provider with retry logic.
@@ -79,6 +80,24 @@ func (r *RetryProvider) Name() string {
 	return r.inner.Name()
 }
 
+// ConfiguredProviderKey preserves the factory-selected key through retry and
+// native conversation forks without changing the provider's display Name.
+func (r *RetryProvider) ConfiguredProviderKey() string {
+	if r.providerKey != "" {
+		return r.providerKey
+	}
+	if inner, ok := r.inner.(core.ConfiguredProvider); ok {
+		return inner.ConfiguredProviderKey()
+	}
+	return ""
+}
+
+func (r *RetryProvider) withInner(inner core.Provider) *RetryProvider {
+	copy := *r
+	copy.inner = inner
+	return &copy
+}
+
 func (r *RetryProvider) Credential() string {
 	return r.inner.Credential()
 }
@@ -99,7 +118,7 @@ func (r *RetryProvider) isolateHelperConversation() core.Provider {
 	if isolated == r.inner {
 		return r
 	}
-	return &RetryProvider{inner: isolated, config: r.config, checkModel: r.checkModel}
+	return r.withInner(isolated)
 }
 
 func (r *RetryProvider) forkHelperConversation() (core.Provider, bool) {
@@ -107,7 +126,7 @@ func (r *RetryProvider) forkHelperConversation() (core.Provider, bool) {
 	if !ok {
 		return nil, false
 	}
-	return &RetryProvider{inner: forked, config: r.config, checkModel: r.checkModel}, true
+	return r.withInner(forked), true
 }
 
 func (r *RetryProvider) ForkConversationAtBoundary(state []byte, requestMessages []core.Message) (core.Provider, bool) {
@@ -115,7 +134,7 @@ func (r *RetryProvider) ForkConversationAtBoundary(state []byte, requestMessages
 	if !ok {
 		return nil, false
 	}
-	return &RetryProvider{inner: forked, config: r.config, checkModel: r.checkModel}, true
+	return r.withInner(forked), true
 }
 
 func (r *RetryProvider) HelperPromptByteBudget() int {
@@ -135,7 +154,7 @@ func (r *RetryProvider) ResetConversation() {
 // supports it.
 func (r *RetryProvider) NativeCompact(ctx context.Context, req core.NativeCompactRequest) (*core.NativeCompactResult, error) {
 	if r.checkModel != nil {
-		if err := r.checkModel(req.Model, ""); err != nil {
+		if err := r.checkModel(&core.Request{Model: req.Model}); err != nil {
 			return nil, err
 		}
 	}
@@ -284,9 +303,15 @@ func (r *RetryProvider) RefreshModelMetadata(ctx context.Context) error {
 
 func (r *RetryProvider) Stream(ctx context.Context, req core.Request) (core.Stream, error) {
 	if r.checkModel != nil {
-		if err := r.checkModel(req.Model, req.ReasoningEffort); err != nil {
+		if err := r.checkModel(&req); err != nil {
 			return nil, err
 		}
+	}
+	if req.Persistent != nil {
+		// A generic retry after dispatch cannot prove that the upstream
+		// response (and its deadline) did not start. Let the Responses
+		// transport recover only protocol-confirmed rejections.
+		return r.inner.Stream(ctx, req)
 	}
 	config := normalizeRetryConfig(r.config)
 	return newEventStream(ctx, func(ctx context.Context, send eventSender) error {
@@ -383,15 +408,6 @@ func checkRetryBudget(started time.Time, maxElapsedTime time.Duration, wait time
 	return fmt.Errorf("%w (next retry wait %s exceeds remaining retry window %s; max retry window %s)", lastErr, wait.Round(time.Millisecond), remaining.Round(time.Millisecond), maxElapsedTime)
 }
 
-// committedError wraps an error that occurred after events were already
-// forwarded to the outer stream (e.g. after a synchronous tool call was
-// executed). Retrying at this point would duplicate side effects, so the
-// retry loop must treat this as non-retryable.
-type committedError struct{ err error }
-
-func (e *committedError) Error() string { return e.err.Error() }
-func (e *committedError) Unwrap() error { return e.err }
-
 // forwardAttempt reads a single inner stream attempt.
 //
 // Before any externally-visible side effects, events are buffered so retryable
@@ -408,7 +424,7 @@ func (e *committedError) Unwrap() error { return e.err }
 //
 // After that point the attempt has already escaped, so retrying would duplicate
 // visible output or side effects. Any subsequent error is wrapped in
-// committedError so the retry loop will not retry.
+// stream.ReplayUnsafeError so the retry loop will not retry.
 func (r *RetryProvider) forwardAttempt(ctx context.Context, stream core.Stream, send eventSender) error {
 	defer stream.Close()
 
@@ -431,7 +447,7 @@ func (r *RetryProvider) forwardAttempt(ctx context.Context, stream core.Stream, 
 		}
 		if err != nil {
 			if live {
-				return &committedError{err}
+				return &corestream.ReplayUnsafeError{Err: err}
 			}
 			return err
 		}
@@ -439,7 +455,7 @@ func (r *RetryProvider) forwardAttempt(ctx context.Context, stream core.Stream, 
 		// Check for error events from the stream (e.g., 429 during streaming)
 		if event.Type == core.EventError && event.Err != nil {
 			if live {
-				return &committedError{event.Err}
+				return &corestream.ReplayUnsafeError{Err: event.Err}
 			}
 			return event.Err
 		}
@@ -492,8 +508,8 @@ func isRetryable(err error) bool {
 		return false
 	}
 
-	// Never retry if events were already committed to the outer stream.
-	var ce *committedError
+	// Never reinterpret an unsafe replay as a transient transport error.
+	var ce *corestream.ReplayUnsafeError
 	if errors.As(err, &ce) {
 		return false
 	}
@@ -510,7 +526,7 @@ func isRetryable(err error) bool {
 	}
 
 	// Stream framing / terminal marker failures are transient transport failures.
-	var incomplete *stream.StreamIncompleteError
+	var incomplete *corestream.StreamIncompleteError
 	if errors.As(err, &incomplete) {
 		return true
 	}

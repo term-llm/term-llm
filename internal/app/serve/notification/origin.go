@@ -82,7 +82,7 @@ func validID(value string) bool {
 func (s *Endpoints) TurnAdmission(host Host, ctx context.Context, messages []core.Message, previous string) *session.NotificationTurnAdmission {
 	admission := &session.NotificationTurnAdmission{PreviousResponseID: previous}
 	for _, msg := range messages {
-		if msg.Role == core.RoleUser && !core.IsGoalSteeringMessage(msg) {
+		if msg.Role == core.RoleUser && !core.IsGoalSteeringMessage(msg) && !core.IsStallGuardNudgeMessage(msg) {
 			admission.Human = true
 		}
 	}

@@ -52,6 +52,7 @@ type MainRunSnapshot struct {
 // Execute must publish normalized stream events through emit and return only
 // after provider/tool work and persistence callbacks have stopped.
 type MainRunExecution struct {
+	Engine       *engine.Engine
 	Reloadable   bool
 	AgentBarrier bool
 	UserStop     *atomic.Bool    // execution-owned human Stop intent, retained across view changes
@@ -65,7 +66,6 @@ type MainRunExecution struct {
 	Cleanup             func()
 	QueueSteering       func(engine.QueuedSteering) engine.SteeringQueueStatus
 	CancelSteering      func(string) bool
-	DiscardSteering     func()
 	ListSteering        func() []engine.QueuedSteering
 	DrainSteering       func() []engine.QueuedSteering
 	AnchorMessageID     int64
@@ -90,6 +90,7 @@ type mainRunPresentation struct {
 }
 
 type mainRunState struct {
+	engine          *engine.Engine
 	epoch           int64
 	id              string
 	sessionID       string
@@ -101,27 +102,26 @@ type mainRunState struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	mu              sync.Mutex
-	active          bool
-	agentBarrier    bool
-	userStop        *atomic.Bool
-	visited         bool
-	completedAt     time.Time
-	err             error
-	nextSeq         uint64
-	events          []MainRunEvent
-	subscribers     map[uint64]*mainRunSubscriber
-	pendingUI       []tea.Msg
-	uiSink          func(tea.Msg)
-	uiSinkID        uint64
-	presentation    *mainRunPresentation
-	cleanup         func()
-	queueSteering   func(engine.QueuedSteering) engine.SteeringQueueStatus
-	cancelSteering  func(string) bool
-	discardSteering func()
-	listSteering    func() []engine.QueuedSteering
-	drainSteering   func() []engine.QueuedSteering
-	cleanupOnce     sync.Once
+	mu             sync.Mutex
+	active         bool
+	agentBarrier   bool
+	userStop       *atomic.Bool
+	visited        bool
+	completedAt    time.Time
+	err            error
+	nextSeq        uint64
+	events         []MainRunEvent
+	subscribers    map[uint64]*mainRunSubscriber
+	pendingUI      []tea.Msg
+	uiSink         func(tea.Msg)
+	uiSinkID       uint64
+	presentation   *mainRunPresentation
+	cleanup        func()
+	queueSteering  func(engine.QueuedSteering) engine.SteeringQueueStatus
+	cancelSteering func(string) bool
+	listSteering   func() []engine.QueuedSteering
+	drainSteering  func() []engine.QueuedSteering
+	cleanupOnce    sync.Once
 }
 
 // MainRunStatus is an atomic activity and completion-attention snapshot for a session.
@@ -147,6 +147,8 @@ type MainRunManager struct {
 	closed            bool
 	changed           chan struct{}
 	steering          sync.Map
+	chatStops         map[string]*agentbarrier.Stop
+	unsent            agentbarrier.Unsent
 	agentBarriers     map[string]*agentBarrierCoordinator
 	agentWakeCleanups []func()
 	agentWakeSend     func(tea.Msg)
@@ -171,19 +173,19 @@ func (m *MainRunManager) Start(sessionID string, execution MainRunExecution) (Ma
 		return MainRunSnapshot{}, errors.New("invalid main run")
 	}
 	m.mu.Lock()
+	if !m.chatStops[sessionID].Settled() {
+		m.mu.Unlock()
+		return MainRunSnapshot{}, errors.New("previous work has not settled after Stop")
+	}
 	coordinator := m.steeringCoordinator(sessionID)
-	if execution.SteeringOperationID != "" && (coordinator == nil || coordinator.cancelled.Load() || execution.SteeringOperationID != coordinator.owner.OperationID) {
+	if execution.SteeringOperationID != "" && (coordinator == nil || coordinator.Cancelled() || execution.SteeringOperationID != coordinator.ID) {
 		m.mu.Unlock()
 		return MainRunSnapshot{}, context.Canceled
 	}
-	if coordinator != nil && execution.SteeringOperationID != coordinator.owner.OperationID {
+	if coordinator != nil && execution.SteeringOperationID != coordinator.ID {
 		m.mu.Unlock()
 		return MainRunSnapshot{}, errors.New("steering transition in progress")
 	}
-	if coordinator != nil {
-		m.steering.Delete(sessionID)
-	}
-
 	if m.closed {
 		m.mu.Unlock()
 		return MainRunSnapshot{}, errors.New("main run manager is closed")
@@ -235,15 +237,18 @@ func (m *MainRunManager) Start(sessionID string, execution MainRunExecution) (Ma
 		runID = "tui-run-" + session.NewID()
 	}
 	run := &mainRunState{
-		epoch: epoch,
-		id:    runID, sessionID: sessionID,
+		epoch: epoch, engine: execution.Engine,
+		id: runID, sessionID: sessionID,
 		anchorMessageID: execution.AnchorMessageID,
 		boundary:        execution.Boundary,
 		startedAt:       time.Now(), ctx: runCtx, cancel: runCancel, done: make(chan struct{}),
 		active: true, agentBarrier: execution.AgentBarrier, userStop: execution.UserStop, subscribers: make(map[uint64]*mainRunSubscriber), cleanup: execution.Cleanup,
 		uiSink: sink.send, uiSinkID: sink.id, queueSteering: execution.QueueSteering,
-		cancelSteering: execution.CancelSteering, discardSteering: execution.DiscardSteering,
-		listSteering: execution.ListSteering, drainSteering: execution.DrainSteering,
+		cancelSteering: execution.CancelSteering,
+		listSteering:   execution.ListSteering, drainSteering: execution.DrainSteering,
+	}
+	if coordinator != nil {
+		m.steering.Delete(sessionID)
 	}
 	m.runs[sessionID] = run
 	m.mu.Unlock()
@@ -674,25 +679,6 @@ func (m *MainRunManager) CancelSteering(sessionID, steeringID string) bool {
 	cancel := run.cancelSteering
 	run.mu.Unlock()
 	return cancel != nil && cancel(steeringID)
-}
-
-// DiscardSteering clears all queued steering for the owning run.
-func (m *MainRunManager) DiscardSteering(sessionID string) {
-	if m == nil {
-		return
-	}
-	m.mu.RLock()
-	run := m.runs[sessionID]
-	m.mu.RUnlock()
-	if run == nil {
-		return
-	}
-	run.mu.Lock()
-	discard := run.discardSteering
-	run.mu.Unlock()
-	if discard != nil {
-		discard()
-	}
 }
 
 // ListSteering returns a snapshot of steering queued on the owning run.

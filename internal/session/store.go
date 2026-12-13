@@ -125,11 +125,17 @@ type SessionInputRefreshResult struct {
 
 func (r SessionInputRefreshResult) Changed() bool { return r.ToolsChanged || len(r.Messages) > 0 }
 
+type SessionInputRefreshOption uint8
+
+// ResetSessionInputProviderState clears a continuation even if prompt and tools
+// strings match, e.g. when edits changed a tool implementation or agent hooks.
+const ResetSessionInputProviderState SessionInputRefreshOption = iota
+
 // SessionInputRefresher atomically updates application-owned leading prompts
 // and configured local tools, invalidating all provider continuations on change.
 // equalTools must be a pure comparison; it can be called again on busy retry.
 type SessionInputRefresher interface {
-	RefreshSessionInputs(context.Context, string, string, string, func(string, string) bool) (SessionInputRefreshResult, error)
+	RefreshSessionInputs(context.Context, string, string, string, func(string, string) bool, ...SessionInputRefreshOption) (SessionInputRefreshResult, error)
 }
 
 func AsSessionInputRefresher(store Store) (SessionInputRefresher, bool) {

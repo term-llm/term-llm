@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -30,6 +31,12 @@ func (m *Model) handleStreamEvent(msg streamEventMsg) (tea.Model, tea.Cmd, bool,
 	}
 	if m.streamPerf != nil {
 		m.streamPerf.tracef("stream_event type=%v", ev.Type)
+	}
+
+	// A terminal event may already be queued when the user stops. Keep the
+	// partial transcript, but never handle that event as a successful turn.
+	if m.chatTurnStopped() && (ev.Type == ui.StreamEventDone || ev.Type == ui.StreamEventError) {
+		ev = ui.ErrorEvent(context.Canceled)
 	}
 
 	switch ev.Type {

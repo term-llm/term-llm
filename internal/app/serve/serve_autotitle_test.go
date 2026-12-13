@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/autotitle"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/mockprovider"
@@ -53,7 +54,7 @@ func TestServeAutoTitleGeneratesAndPersists(t *testing.T) {
 	}
 
 	server.scheduleAutoTitle(sessionID, "mock")
-	server.autoTitleWG.Wait()
+	server.autoTitles.Wait()
 
 	got, err := store.Get(context.Background(), sessionID)
 	if err != nil {
@@ -98,7 +99,7 @@ func TestServeAutoTitleDisabledOrManualNameSkipsProvider(t *testing.T) {
 			}
 
 			server.scheduleAutoTitle(sessionID, "mock")
-			server.autoTitleWG.Wait()
+			server.autoTitles.Wait()
 			if provider.CurrentTurn() != 0 {
 				t.Fatalf("provider turns = %d, want 0", provider.CurrentTurn())
 			}
@@ -122,7 +123,7 @@ func TestServeAutoTitleDeduplicatesConcurrentSchedules(t *testing.T) {
 
 	server.scheduleAutoTitle(sessionID, "mock")
 	server.scheduleAutoTitle(sessionID, "mock")
-	server.autoTitleWG.Wait()
+	server.autoTitles.Wait()
 	if provider.CurrentTurn() != 1 {
 		t.Fatalf("provider turns = %d, want 1", provider.CurrentTurn())
 	}
@@ -146,10 +147,10 @@ func TestServeAutoTitleCapsFailedAttempts(t *testing.T) {
 			}
 		}
 		server.scheduleAutoTitle(sessionID, "mock")
-		server.autoTitleWG.Wait()
+		server.autoTitles.Wait()
 	}
-	if provider.CurrentTurn() != serveAutoTitleMaxAttempts {
-		t.Fatalf("provider turns = %d, want capped at %d", provider.CurrentTurn(), serveAutoTitleMaxAttempts)
+	if provider.CurrentTurn() != autotitle.MaxAttempts {
+		t.Fatalf("provider turns = %d, want capped at %d", provider.CurrentTurn(), autotitle.MaxAttempts)
 	}
 }
 
@@ -223,7 +224,7 @@ func TestServeAutoTitleManualRenameWinsInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(provider.release)
-	server.autoTitleWG.Wait()
+	server.autoTitles.Wait()
 
 	got, _ := store.Get(context.Background(), sessionID)
 	if got.PreferredShortTitle() != "Manual cache investigation" || got.TitleSource != session.TitleSourceUser {

@@ -2,12 +2,8 @@ import { signal } from '@preact/signals';
 import { testSession } from './store-test-fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readInjectedConfig } from '../app/config';
-import {
-  extensionHost,
-  extensionRuntime,
-  initializeExtensionRecovery,
-  recoveryURL,
-} from './extension-runtime';
+import { extensionHost } from './extension-host';
+import { extensionRuntime, initializeExtensionRecovery, recoveryURL } from './extension-runtime';
 import { updateSessionRoute } from '../platform/routing';
 import {
   loadExtensions,

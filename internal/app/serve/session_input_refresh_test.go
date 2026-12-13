@@ -122,3 +122,44 @@ func TestSessionInputToolEquality(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionInputCoordinatorEditDuringElection(t *testing.T) {
+	c := NewSessionInputCoordinator()
+	store := testutil.NewSessionInputStore(t, filepath.Join(t.TempDir(), "test.db"))
+	ctx := context.Background()
+	binding := InputBinding("ada", "dir")
+	first, err := c.Acquire(ctx, store, "session", binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Fail()
+	c.AgentChanged("ada")
+	// The first owner has already started. A later election may not steal its
+	// ticket even if its waiter disconnects before the first one publishes.
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	if _, err := c.Acquire(waitCtx, store, "session", binding); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second election did not wait: %v", err)
+	}
+	previous := first.Finish(SessionInputSelection{Prompt: "original"})
+	if previous == nil {
+		t.Fatal("in-flight election could not finish")
+	}
+	second, err := c.Acquire(ctx, store, "session", binding)
+	if err != nil || !second.Owner() || !second.AgentEdited() {
+		t.Fatalf("edit was not pending for the next election: %v", err)
+	}
+	defer second.Fail()
+	if ready := c.Ready(store, "session"); ready != previous {
+		t.Fatal("staging a refresh hid the last ready selection")
+	}
+	second.Finish(SessionInputSelection{Prompt: "edited"})
+	fresh, err := c.AcquireFresh(ctx, store, "session", binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Fail()
+	if fresh.AgentEdited() {
+		t.Fatal("a fresh election on the already selected agent revision reset it again")
+	}
+}

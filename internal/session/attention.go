@@ -166,7 +166,7 @@ func (s *SQLiteStore) AdmitResponseRun(ctx context.Context, admission ResponseRu
 }
 
 func (s *SQLiteStore) ValidateResponseRunLease(ctx context.Context, responseID, owner string, fence int64) error {
-	return responseLeaseError("validate response run lease", activetimedb.Validate(ctx, s.queryDB(), responseID, owner, fence))
+	return responseLeaseError("validate response run lease", activetimedb.Validate(ctx, s.queryDB(), responseID, owner, fence, ""))
 }
 
 func (s *SQLiteStore) CheckpointResponseRun(ctx context.Context, c ResponseRunCheckpoint) error {

@@ -45,17 +45,7 @@ func (rt *serveRuntime) signalStoppedChildren(ctx context.Context, parent string
 	}
 	if delivery := session.AsAgentRunDeliveryStore(rt.store); delivery != nil && parent != "" {
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		var err error
-		if run := responseRunFromContext(ctx); run != nil {
-			err = delivery.SuppressAgentWakesForTurn(persistCtx, parent, run.id)
-			if err == nil {
-				err = delivery.SuppressAgentEvents(persistCtx, run.agentEvents)
-			}
-		} else if fence, ok := session.ResponseRunFenceFromContext(ctx); ok {
-			err = delivery.SuppressAgentWakesForTurn(persistCtx, parent, fence.ResponseID)
-		} else {
-			err = delivery.SuppressPendingAgentWakes(persistCtx, parent)
-		}
+		err := delivery.SuppressPendingAgentWakes(persistCtx, parent)
 		if err != nil {
 			runtimeoutput.Logf("suppress stopped parent wake %s: %v", parent, err)
 		}

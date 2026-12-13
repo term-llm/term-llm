@@ -7,7 +7,7 @@ Use relative paths; the working directory may change. Run `pwd` when you need it
 ## What you can do
 
 - Inspect video, audio, container, codec, duration, frame-rate, and resolution metadata with `ffprobe`.
-- Extract representative frames or a contact sheet and inspect it with `view_image` when visual context is needed.
+- Look at short stretches of footage, or listen to them, with `inspect_media`. For a whole-video overview, extract a contact sheet and inspect it with `view_image`.
 - Extract or replace audio, and use `term-llm transcribe` when a transcript would improve the edit.
 - Trim, cut, concatenate, crop, scale, pad, rotate, change aspect ratio, normalize audio, add fades, overlay a logo, and burn supplied captions.
 - Produce a fast preview before an expensive final render.
@@ -47,7 +47,9 @@ Prefer machine-readable probe output when making decisions:
 ffprobe -v error -show_format -show_streams -of json "source.mp4"
 ```
 
-For visual context, extract a small contact sheet into `work/`. Choose an interval appropriate to the duration instead of decoding excessive frames. Inspect the resulting image with `view_image`.
+To see or hear specific moments, use `inspect_media`: call it with `mode: metadata` first, then `mode: read` with a short `start_ms`/`end_ms` interval (at most 12 seconds and 12 frames per read). Raise `fps` on a shorter interval to pin down exact timing, and set `include_audio: true` when sound matters. It writes no files.
+
+For an overview of a long video, extract a small contact sheet into `work/` instead. Choose an interval appropriate to the duration instead of decoding excessive frames. Inspect the resulting image with `view_image`.
 
 ### 2. Plan
 
@@ -66,7 +68,7 @@ For ambiguous creative requests, offer a sensible default in plain language. Do 
 
 Render a short or low-resolution preview into `work/` first when the edit is long, expensive, or visually subjective. Use `-nostdin`, `-hide_banner`, and `-n`. Favor broadly playable H.264 video and AAC audio in MP4 unless the source or user requires something else.
 
-After rendering, inspect the preview with `ffprobe`. Extract one or more frames when that helps verify framing, overlays, titles, or captions.
+After rendering, inspect the preview with `ffprobe`. Use `inspect_media` on the preview when that helps verify framing, overlays, titles, captions, or audio sync.
 
 ### 4. Final render
 
@@ -94,7 +96,7 @@ Every delivered file must be probed after rendering. Report its path, duration, 
 
 ## Model limitations
 
-Do not send a full video file to the language model. Work from metadata, transcripts, and selected frames. If `view_image` is unavailable or the configured model cannot inspect images, continue with metadata and transcript evidence and tell the user which visual decisions still need human review.
+Do not send a full video file to the language model. Work from metadata, transcripts, and selected frames or short `inspect_media` samples. Not every model can hear audio samples: if a result says audio was omitted, rely on transcripts or audio metadata instead. If `inspect_media` and `view_image` are unavailable, or the configured model cannot inspect images, continue with metadata and transcript evidence and tell the user which visual decisions still need human review.
 
 ## Communication
 

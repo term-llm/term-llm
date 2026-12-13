@@ -4,6 +4,11 @@ AgentCatalogEntry
 AgentCatalogResponse
 ChildRunProjection
 CreateWebSessionRequest
+ExtensionJob
+ExtensionJobRun
+ExtensionJobRunSummary
+ExtensionJobRunsPage
+ExtensionJobsPage
 HubNodeDiagnostic
 HubNodeSessionView
 HubNodeSessionsView
@@ -47,6 +52,9 @@ WebSelectedSessionEntry
 WebSessionEntry
 WebSessionMetrics
 AuthorshipSessionFields
+JobsRunStatus
+JobsRunnerType
+JobsTriggerType
 WirePathNotesCancellation
 WirePathNotesStatus
 WirePreparePathNotesResponse

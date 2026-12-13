@@ -66,55 +66,20 @@ func finishOpenAISpeedMoney(in MoneyInput, observed *ObservedUsage, e moneyReque
 		m.Reason = fmt.Sprintf("No dated OpenAI rate for the exact response model %q and service tier %q at the request time.", in.Model, in.Tier)
 		return m
 	}
-	total, ok := pricing.TotalInput(in)
-	if !ok {
-		return m
-	}
-	selected := p.Base
-	if p.LongContextThreshold > 0 && total > p.LongContextThreshold {
-		if p.LongContext == nil {
-			m.Reason = "No published long-context rate for this OpenAI model and service tier."
-			return m
-		}
-		selected = *p.LongContext
-		p.Source += " (whole-request long-context rates)"
-	}
-	return priceOpenAISpeedTokens(in, p, selected, observed.Usage.CacheWrite)
+	return pricing.OpenAITariff(in, p, observed.Usage.CacheWrite, m)
 }
 
 func openAISpeedUsageMatches(in MoneyInput, obs ObservedUsage, requested bool) bool {
+	return (requested || canonicalOpenAITier(obs.Usage.Tier) == in.Tier) && openAITokenSplitMatches(in, obs)
+}
+
+// Responses includes both reads and writes in input_tokens. Verify the split
+// made by InputFromUsage rather than rejecting every nonzero write counter.
+func openAITokenSplitMatches(in MoneyInput, obs ObservedUsage) bool {
 	u := obs.Usage
 	return (obs.Protocol == usagetap.Responses || obs.Protocol == usagetap.ChatCompletions) &&
-		u.Model == in.Model && (requested || canonicalOpenAITier(u.Tier) == in.Tier) && u.Input >= 0 && u.Output >= 0 &&
+		u.Model == in.Model && u.Input >= 0 && u.Output >= 0 &&
 		u.CachedInput >= 0 && u.CachedInput <= u.Input && u.CacheWrite >= -1 && u.CacheWrite <= u.Input-u.CachedInput &&
 		in.InputTokens == u.Input-u.CachedInput-max(u.CacheWrite, 0) && in.CacheReadTokens == u.CachedInput &&
 		in.OutputTokens == u.Output && in.CacheWriteTokens == max(u.CacheWrite, 0)
-}
-
-func priceOpenAISpeedTokens(in MoneyInput, p usage.OfflinePricing, r usage.OfflineTokenPrices, writes int64) Money {
-	card := MoneyRate{Provider: in.Provider, Model: in.Model, Tier: in.Tier, Currency: p.Currency, Source: p.Source, AsOf: p.AsOf,
-		Input: &r.Input, Output: &r.Output, CacheRead: &r.CacheRead}
-	if writes > 0 && r.CacheWrite == 0 {
-		return Money{Billing: in.Billing, Kind: "unpriced", Reason: "No published cache-write rate for this OpenAI model and service tier."}
-	}
-	// Both published write tariffs exceed normal input. Without a count, the
-	// input rate is a lower bound, not an assertion of zero writes. With a
-	// count but no TTL, only the lowest published write rate (30m) is defensible.
-	var floorReason string
-	switch {
-	case writes > 0:
-		card.CacheWrite = &r.CacheWrite
-		floorReason = "Cache-write TTL is not reported; lower bound uses the lowest published write rate (" + p.CacheWriteTTL + ")."
-	case writes < 0 && r.CacheWrite > 0:
-		floorReason = "Separate cache-write usage is not reported; lower bound excludes any cache-write premium."
-	}
-	if floorReason == "" {
-		return CalculateMoney(in, []MoneyRate{card})
-	}
-	in.UsageState = "partial" // Mark the resulting dollar estimate as a lower bound, not the observed token counters.
-	money := CalculateMoney(in, []MoneyRate{card})
-	if money.Kind == "estimated_floor" {
-		money.Reason = floorReason
-	}
-	return money
 }

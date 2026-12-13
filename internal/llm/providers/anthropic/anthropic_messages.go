@@ -152,6 +152,8 @@ func normalizedAnthropicResultContent(result *core.ToolResult) []anthropicResult
 			if part.Text != "" {
 				content = append(content, anthropicResultContent{text: part.Text})
 			}
+		case core.ToolContentPartAudioData:
+			content = append(content, anthropicResultContent{text: core.AudioUnsupportedNotice})
 		case core.ToolContentPartImageData:
 			mimeType, base64Data, ok := core.ToolResultImageData(part)
 			if ok {

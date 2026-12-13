@@ -59,6 +59,11 @@ export function Rename() {
       setSaving(false);
     }
   };
+  const saveOnEnter = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) void save();
+  };
   return (
     <Overlay title="Rename session" close={false} onEscape={close} className="rename-session-modal">
       <p>
@@ -78,6 +83,7 @@ export function Rename() {
             value={name}
             placeholder={target.title || 'Project kickoff notes'}
             onInput={(event) => setName(event.currentTarget.value)}
+            onKeyDown={saveOnEnter}
           />
         </div>
       ) : (
@@ -93,6 +99,7 @@ export function Rename() {
               value={generatedTitle}
               placeholder="vLLM provider docs review"
               onInput={(event) => setGeneratedTitle(event.currentTarget.value)}
+              onKeyDown={saveOnEnter}
             />
           </div>
           <div class="settings-field">

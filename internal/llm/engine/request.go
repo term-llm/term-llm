@@ -77,6 +77,10 @@ func (e *Engine) IsToolAllowed(name string) bool {
 const indirectVisionInstruction = "Uploaded images are represented as local file-path references for this text-only model. When visual content matters, call the view_image tool with the referenced file_path and, if useful, a focused question. Do not claim to have inspected an image unless you have called view_image or the user-provided text is sufficient."
 
 func (e *Engine) prepareProviderRequest(req core.Request) core.Request {
+	return e.prepareProviderRequestWithContext(req, false)
+}
+
+func (e *Engine) prepareProviderRequestWithContext(req core.Request, recall bool) core.Request {
 	prepared := req
 	prepared.Messages = providerSafeRequestMessages(core.WithoutMessageAuthors(req.Messages))
 	if e.IndirectVision() {
@@ -90,6 +94,10 @@ func (e *Engine) prepareProviderRequest(req core.Request) core.Request {
 		prepared.Messages = hydrateImageDataFromPaths(prepared.Messages)
 	}
 	turnContext := e.codeModeTurnContext(req.SessionID)
+	if recall {
+		prepared.IncludeDeveloperInContinuation = true
+		turnContext = append(turnContext, core.Message{Role: core.RoleDeveloper, Parts: []core.Part{{Type: core.PartText, Text: recallCue}}})
+	}
 	prepared.ProviderConversation = &core.ProviderConversation{
 		Messages:    prepared.Messages,
 		TurnContext: turnContext,
@@ -103,7 +111,7 @@ func providerSafeRequestMessages(messages []core.Message) []core.Message {
 	for index, message := range messages {
 		needsRewrite := false
 		for _, part := range message.Parts {
-			if part.Type == core.PartDisplayText || part.Type == core.PartConversationStart || part.Type == core.PartPlatformContext || part.Type == core.PartSkillActivation || part.Type == core.PartAgentMention || part.Type == core.PartDiffComment || part.Type == core.PartGoalSteering || part.Type == core.PartJobNotification {
+			if part.PromptExcerpt != nil || part.Type == core.PartDisplayText || part.Type == core.PartConversationStart || part.Type == core.PartPlatformContext || part.Type == core.PartSkillActivation || part.Type == core.PartAgentMention || part.Type == core.PartDiffComment || part.Type == core.PartGoalSteering || part.Type == core.PartJobNotification || part.Type == core.PartStallGuardNudge {
 				needsRewrite = true
 				break
 			}
@@ -121,11 +129,12 @@ func providerSafeRequestMessages(messages []core.Message) []core.Message {
 		copyMessage.Parts = make([]core.Part, 0, len(message.Parts))
 		for _, part := range message.Parts {
 			switch part.Type {
-			case core.PartDisplayText, core.PartConversationStart, core.PartPlatformContext, core.PartSkillActivation, core.PartDiffComment, core.PartGoalSteering, core.PartJobNotification:
+			case core.PartDisplayText, core.PartConversationStart, core.PartPlatformContext, core.PartSkillActivation, core.PartDiffComment, core.PartGoalSteering, core.PartJobNotification, core.PartStallGuardNudge:
 				continue
 			case core.PartAgentMention:
 				part.Type = core.PartText
 			}
+			part.PromptExcerpt = nil
 			copyMessage.Parts = append(copyMessage.Parts, part)
 		}
 		if len(copyMessage.Parts) > 0 {
@@ -404,7 +413,7 @@ func (e *Engine) prepareRequestContext(ctx context.Context, req *core.Request) {
 		req.Messages = messages
 		// Context preparation may register skill capabilities before the run starts.
 		for _, added := range e.tools.AllSpecs() {
-			if !hasToolNamed(before, added.Name) && !hasToolNamed(req.Tools, added.Name) && e.IsToolAllowed(added.Name) {
+			if e.canAppendContextTool(before, req.Tools, added.Name) {
 				req.Tools = append(req.Tools, added)
 			}
 		}

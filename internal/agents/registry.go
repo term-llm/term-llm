@@ -12,6 +12,10 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 )
 
+// agentFilesGeneration is protected by agentFilesMu. Only native API writes
+// advance it; no file polling or registry retention is required.
+var agentFilesGeneration uint64
+
 // Registry manages agent discovery and resolution.
 type Registry struct {
 	mu sync.RWMutex
@@ -23,7 +27,8 @@ type Registry struct {
 	useBuiltin bool
 
 	// Cache of discovered agents (name -> agent)
-	cache map[string]*Agent
+	cache           map[string]*Agent
+	cacheGeneration uint64
 
 	// Preferences to apply on top of agent configs
 	preferences map[string]config.AgentPreference
@@ -105,9 +110,15 @@ func (r *Registry) Get(name string) (*Agent, error) {
 	if !IsSafeLookupName(name) {
 		return nil, fmt.Errorf("invalid agent lookup name %q", name)
 	}
+	agentFilesMu.RLock()
+	defer agentFilesMu.RUnlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.cacheGeneration != agentFilesGeneration {
+		clear(r.cache)
+		r.cacheGeneration = agentFilesGeneration
+	}
 	// Check cache first
 	if agent, ok := r.cache[name]; ok {
 		return agent, nil
@@ -157,9 +168,11 @@ func (r *Registry) Get(name string) (*Agent, error) {
 }
 
 // List returns all available agent definitions without applying preferences.
-// Each agent appears only once, with first-found taking precedence.
+// Each lookup name appears only once, with first-found taking precedence.
 // Use Get to resolve an agent with its preference overrides.
 func (r *Registry) List() ([]*Agent, error) {
+	agentFilesMu.RLock()
+	defer agentFilesMu.RUnlock()
 	r.mu.RLock()
 	searchPaths := append([]searchPath(nil), r.searchPaths...)
 	useBuiltin := r.useBuiltin
@@ -175,8 +188,8 @@ func (r *Registry) List() ([]*Agent, error) {
 			continue // Skip directories that don't exist or can't be read
 		}
 		for _, agent := range found {
-			if !seen[agent.Name] {
-				seen[agent.Name] = true
+			if !seen[agent.lookupName] {
+				seen[agent.lookupName] = true
 				agents = append(agents, agent)
 			}
 		}
@@ -185,8 +198,8 @@ func (r *Registry) List() ([]*Agent, error) {
 	// Add built-in agents (not shadowed by user agents)
 	if useBuiltin {
 		for _, agent := range getBuiltinAgents() {
-			if !seen[agent.Name] {
-				seen[agent.Name] = true
+			if !seen[agent.lookupName] {
+				seen[agent.lookupName] = true
 				agents = append(agents, agent)
 			}
 		}
@@ -201,7 +214,7 @@ func (r *Registry) List() ([]*Agent, error) {
 		if left.Source == SourceSearchPath && filepath.Dir(left.SourcePath) != filepath.Dir(right.SourcePath) {
 			return filepath.Dir(left.SourcePath) < filepath.Dir(right.SourcePath)
 		}
-		return left.Name < right.Name
+		return left.lookupName < right.lookupName
 	})
 
 	return agents, nil
@@ -210,6 +223,8 @@ func (r *Registry) List() ([]*Agent, error) {
 // ListNames returns just the names of available agents without loading full content.
 // This is optimized for completions where only names are needed.
 func (r *Registry) ListNames() ([]string, error) {
+	agentFilesMu.RLock()
+	defer agentFilesMu.RUnlock()
 	r.mu.RLock()
 	searchPaths := append([]searchPath(nil), r.searchPaths...)
 	useBuiltin := r.useBuiltin
@@ -285,7 +300,7 @@ func (r *Registry) scanDir(dir string, source AgentSource) ([]*Agent, error) {
 
 	var agents []*Agent
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || !IsSafeLookupName(entry.Name()) {
 			continue
 		}
 
@@ -373,6 +388,7 @@ tools:
 # Behavior
 # max_turns: 10
 # time_grounding: true  # Add an immutable conversation-start timestamp
+# session_history: true # Personal stores only; enable session_search and session_read too
 
 # MCP servers to auto-connect
 # mcp:

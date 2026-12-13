@@ -1775,6 +1775,112 @@ describe('Preact-owned chat surfaces', () => {
     expect(container.querySelector('.side-question-transcript')).not.toHaveAttribute('aria-live');
   });
 
+  it('uses a one-shot /side action, skips unavailable notify and keeps drafts on Escape', async () => {
+    const store = createStore();
+    store.modal.value = 'side';
+    store.sideQuestion.value = {
+      ...store.sideQuestion.value,
+      sessionId: 's1',
+      draft: 'Explore XLSX',
+    };
+    const ask = vi.spyOn(store, 'askSideQuestion').mockResolvedValue(undefined);
+    render(
+      <StoreContext.Provider value={store}>
+        <Modals />
+      </StoreContext.Provider>,
+    );
+    const plus = () => screen.getByRole('button', { name: 'Side actions' });
+    const start = () => screen.getByRole('menuitem', { name: 'Start new session' });
+    fireEvent.click(plus());
+    expect(screen.getByRole('menuitem', { name: /Notify main session/ })).toBeDisabled();
+    await waitFor(() => expect(start()).toHaveFocus());
+    fireEvent.keyDown(start(), { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(store.sideQuestion.value.draft).toBe('Explore XLSX');
+    fireEvent.click(plus());
+    fireEvent.click(start());
+    const input = screen.getByRole('textbox', { name: 'Start new session' });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.getByLabelText('Ask a side question')).toHaveValue('Explore XLSX');
+    fireEvent.click(plus());
+    fireEvent.click(start());
+    fireEvent.click(screen.getByRole('button', { name: 'Start new session' }));
+    expect(ask).toHaveBeenCalledExactlyOnceWith('Explore XLSX', 'start', undefined);
+    expect(plus()).toBeInTheDocument();
+  });
+
+  it('blocks a stale main target and shows the actual /side receipt without navigating', () => {
+    const store = createStore();
+    store.modal.value = 'side';
+    store.sessions.value = [
+      { ...store.sessions.value[0], activeRun: true, activeResponseId: 'r1' },
+    ];
+    store.sideQuestion.value = {
+      ...store.sideQuestion.value,
+      sessionId: 's1',
+      draft: 'Add that test.',
+      history: [
+        {
+          question: 'XLSX?',
+          response: 'hidden summary',
+          receipt: { action: 'start', status: 'started', text: 'Explore XLSX', session_id: 's2' },
+        },
+      ],
+    };
+    const ask = vi.spyOn(store, 'askSideQuestion').mockResolvedValue(undefined);
+    const open = vi.spyOn(store, 'openSideSession').mockResolvedValue(undefined);
+    render(
+      <StoreContext.Provider value={store}>
+        <Modals />
+      </StoreContext.Provider>,
+    );
+    const arm = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Side actions' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Notify main session' }));
+    };
+    arm();
+    fireEvent.click(screen.getByText('Notify main'));
+    act(() => {
+      store.sessions.value = [{ ...store.sessions.value[0], activeResponseId: 'r2' }];
+    });
+    expect(screen.getByRole('button', { name: 'Notify main session' })).toBeDisabled();
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Notify main session' }));
+    arm();
+    fireEvent.click(screen.getByRole('button', { name: 'Notify main session' }));
+    expect(ask).toHaveBeenCalledExactlyOnceWith('Add that test.', 'notify', 'r2');
+    expect(screen.queryByText('hidden summary')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Explore XLSX' }));
+    expect(open).toHaveBeenCalledExactlyOnceWith('s2');
+  });
+
+  it('clears /side selection with empty Backspace and respects session eligibility', () => {
+    const store = createStore();
+    store.modal.value = 'side';
+    store.sideQuestion.value = { ...store.sideQuestion.value, sessionId: 's1' };
+    render(
+      <StoreContext.Provider value={store}>
+        <Modals />
+      </StoreContext.Provider>,
+    );
+    const plus = () => screen.queryByRole('button', { name: 'Side actions' });
+    fireEvent.click(plus()!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Start new session' }));
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Backspace' });
+    expect(plus()).toBeInTheDocument();
+    act(() => {
+      store.sessions.value = [{ ...store.sessions.value[0], delegated: true }];
+    });
+    fireEvent.click(plus()!);
+    expect(screen.getByRole('menuitem', { name: /Start new session/ })).toBeDisabled();
+    act(() => {
+      store.linkedDevicesMode.value = true;
+    });
+    expect(plus()).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Ask a side question' })).toBeInTheDocument();
+  });
+
   it('uses Escape to stop, clear the draft, and then close /side', () => {
     const store = createStore();
     store.modal.value = 'side';
@@ -6029,15 +6135,13 @@ describe('Preact-owned chat surfaces', () => {
     expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('id', 'stopBtn');
   });
 
-  it('ignores a Stop click that lands within a double-click of Send', async () => {
+  it('honors a Stop click immediately after the send slot changes', async () => {
     const store = createStore();
     const cancel = vi.spyOn(store, 'cancel').mockResolvedValue();
     // Steering clears the draft, which turns the slot into Stop under the cursor.
     vi.spyOn(store, 'steer').mockImplementation(async () => {
       store.prompt.value = '';
     });
-    let now = 1_000;
-    vi.spyOn(performance, 'now').mockImplementation(() => now);
     store.runs.value = {
       s1: initialProjection({
         responseId: 'r1',
@@ -6059,16 +6163,123 @@ describe('Preact-owned chat surfaces', () => {
       await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'change course');
       await userEvent.click(screen.getByRole('button', { name: 'Steer' }));
 
-      now += 200;
-      await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
-      expect(cancel).not.toHaveBeenCalled();
-
-      now += 400;
       await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
       expect(cancel).toHaveBeenCalledOnce();
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  it('recovers older unsent guidance separately, with attachments and no automatic send', async ({
+    onTestFinished,
+  }) => {
+    const store = createStore();
+    onTestFinished(() => store.dispose());
+    store.prompt.value = 'unfinished newer draft';
+    const attachments = [
+      { id: 'new-file', name: 'new.txt', type: 'text/plain', dataURL: 'data:text/plain,hello' },
+    ];
+    store.attachments.value = attachments;
+    const content = [
+      { type: 'input_upload', upload_id: 'saved-upload' },
+      { type: 'input_text', text: 'saved guidance' },
+    ];
+    store.endpoints.recoverUnsent = vi.fn(async () => ({ text: 'saved guidance', content }));
+    store.endpoints.discardUnsent = vi.fn(async () => undefined);
+    const send = vi.spyOn(store, 'send').mockResolvedValue();
+    store.runEngine.reconcilePendingSteering('s1', {
+      unsent_steering: [
+        {
+          id: 'older',
+          text: 'saved guidance',
+          attachment_summary: 'one file',
+          origin: 'web',
+          status: 'unsent',
+        },
+        { id: 'discard', text: 'not needed', origin: 'web', status: 'unsent' },
+      ],
+    });
+    render(
+      <StoreContext.Provider value={store}>
+        <Composer />
+      </StoreContext.Provider>,
+    );
+    const panel = await screen.findByRole('region', { name: 'Unsent steering' });
+    expect(within(panel).getByText('one file')).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+    expect(store.endpoints.recoverUnsent).not.toHaveBeenCalled();
+    await userEvent.click(within(panel).getAllByRole('button', { name: 'Recover' })[0]);
+    expect(store.endpoints.recoverUnsent).toHaveBeenCalledExactlyOnceWith('s1', 'older');
+    expect(send).not.toHaveBeenCalled();
+    expect(store.endpoints.discardUnsent).not.toHaveBeenCalled();
+    await userEvent.click(within(panel).getByRole('button', { name: 'Send recovered' }));
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        inputText: '',
+        contentParts: content,
+        recoveredSteeringId: 'older',
+        preserveComposer: true,
+      }),
+    );
+    expect(store.prompt.value).toBe('unfinished newer draft');
+    expect(store.attachments.value).toEqual(attachments);
+    await userEvent.click(
+      within(panel).getByRole('button', { name: 'Discard unsent steering: not needed' }),
+    );
+    expect(store.endpoints.discardUnsent).toHaveBeenCalledExactlyOnceWith('s1', 'discard');
+  });
+
+  it('uses Escape to request Stop when steering has not been acknowledged', async ({
+    onTestFinished,
+  }) => {
+    const store = createStore();
+    onTestFinished(() => store.dispose());
+    store.runs.value = {
+      s1: initialProjection({
+        responseId: 'r1',
+        sessionId: 's1',
+        epoch: 1,
+        status: 'streaming',
+        lastSequence: 1,
+        startedRev: 0,
+        reconnects: 0,
+      }),
+    };
+    store.steering.value = [{ id: 'waiting', sessionId: 's1', content: 'held', state: 'sending' }];
+    const cancel = vi.spyOn(store, 'cancel').mockResolvedValue();
+    const rush = vi.spyOn(store, 'rush').mockResolvedValue();
+    render(
+      <StoreContext.Provider value={store}>
+        <Composer />
+      </StoreContext.Provider>,
+    );
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), { key: 'Escape' });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(rush).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit prompt for each Persistent submission', async ({ onTestFinished }) => {
+    const store = createStore();
+    onTestFinished(() => store.dispose());
+    store.send = vi.fn(async () => undefined);
+    store.toast = vi.fn();
+    render(
+      <StoreContext.Provider value={store}>
+        <Composer />
+      </StoreContext.Provider>,
+    );
+    const input = screen.getByRole('textbox', { name: 'Message' });
+    await userEvent.type(input, '/persistent{Enter}');
+    expect(store.send).not.toHaveBeenCalled();
+    expect(store.toast).toHaveBeenCalledWith(
+      expect.stringContaining('/persistent <prompt>'),
+      'error',
+    );
+    await userEvent.type(input, ' check this{Enter}');
+    expect(store.send).toHaveBeenCalledWith({ inputText: 'check this', persistent: true });
+    await userEvent.clear(input);
+    await userEvent.type(input, 'normal{Enter}');
+    expect(store.send).toHaveBeenLastCalledWith({ fromComposer: true });
   });
 
   it('drives send from public composer UI and opens attachment picker behavior', async () => {
@@ -8794,7 +9005,7 @@ describe('Preact-owned chat surfaces', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
-  it('restores manual rename saving without submitting an ancestor form', async () => {
+  it('saves manual renames by button and Enter without submitting an ancestor form', async () => {
     const store = createStore();
     store.renameTarget.value = { ...store.sessions.value[0], name: 'Custom label' };
     store.modal.value = 'rename';
@@ -8820,9 +9031,18 @@ describe('Preact-owned chat surfaces', () => {
     expect(store.renameSession).toHaveBeenCalledWith({ name: 'New label' });
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not rename this session');
     expect(screen.getByRole('dialog', { name: 'Rename session' })).toBeInTheDocument();
+
+    await userEvent.type(input, ' revised');
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    fireEvent.keyDown(input, { key: 'Enter', repeat: true });
+    expect(store.renameSession).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard('{Enter}');
+    expect(store.renameSession).toHaveBeenLastCalledWith({ name: 'New label revised' });
+    expect(submit).not.toHaveBeenCalled();
   });
 
-  it('restores editable AI title previews in the rename dialog', async () => {
+  it('saves an edited AI title with Enter while allowing newlines in its detail', async () => {
     const store = createStore();
     store.renameTarget.value = store.sessions.value[0];
     store.modal.value = 'rename';
@@ -8845,11 +9065,12 @@ describe('Preact-owned chat surfaces', () => {
     expect(detail).toHaveValue('Suggested detail');
     expect(screen.getByRole('button', { name: 'Try again with AI' })).toBeInTheDocument();
     await userEvent.clear(title);
-    await userEvent.type(title, 'Edited suggestion');
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.type(detail, '{End}{Enter}More detail');
+    expect(store.renameSession).not.toHaveBeenCalled();
+    await userEvent.type(title, 'Edited suggestion{Enter}');
     expect(store.renameSession).toHaveBeenCalledWith({
       generatedShortTitle: 'Edited suggestion',
-      generatedLongTitle: 'Suggested detail',
+      generatedLongTitle: 'Suggested detail\nMore detail',
     });
   });
 
@@ -12527,6 +12748,241 @@ it.each(['spawn_script', 'wait_script', 'cancel_script'])(
     store.dispose();
   },
 );
+
+it('collapses the view_image preview and metadata independently of its tool group', () => {
+  const store = createStore();
+  store.sessions.value[0].messages = [
+    {
+      id: 'group',
+      role: 'tool-group',
+      content: '',
+      created: 1,
+      tools: [
+        {
+          id: 'view',
+          name: 'view_image',
+          status: 'done',
+          arguments: '{"detail":"auto","file_path":"logo.png"}',
+          contentParts: [
+            { type: 'text', text: 'Image loaded: logo.png' },
+            { type: 'image', url: '/ui/images/logo.png' },
+          ],
+        },
+        { id: 'show', name: 'show_image', status: 'done', images: ['/ui/images/other.png'] },
+      ],
+    },
+  ];
+  render(
+    <StoreContext.Provider value={store}>
+      <Transcript />
+    </StoreContext.Provider>,
+  );
+  const group = screen.getByRole('button', { name: /2 tool calls/ });
+  fireEvent.click(group);
+  const show = screen.getByRole('button', { name: /^show_image/, expanded: false });
+  fireEvent.click(show);
+  const toggle = screen.getByRole('button', { name: /^view_image/, expanded: false });
+  fireEvent.click(toggle);
+  expect(screen.getByRole('img', { name: 'view_image output' })).toHaveAttribute(
+    'src',
+    '/ui/images/logo.png',
+  );
+  expect(screen.getByText('Image loaded: logo.png')).toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('img', { name: 'view_image output' })).toBeNull();
+  expect(screen.queryByText('Image loaded: logo.png')).toBeNull();
+  expect(group).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('img', { name: 'show_image output' })).toBeInTheDocument();
+  fireEvent.click(show);
+  expect(screen.queryByRole('img', { name: 'show_image output' })).toBeNull();
+  store.dispose();
+});
+
+it('expands a recovered MCP screenshot with its ordered metadata without expanding its siblings', async () => {
+  const store = createStore();
+  const url = '/ui/images/frame.png';
+  store.endpoints.response = vi.fn(async () => ({
+    id: 'r1',
+    status: 'in_progress',
+    last_sequence_number: 8,
+    recovery: {
+      sequence_number: 8,
+      messages: [
+        {
+          id: 'recovered-tools',
+          role: 'tool-group',
+          created: 4,
+          tools: [
+            {
+              id: 'screenshot',
+              name: 'browser__screenshot',
+              status: 'done',
+              result: 'Screenshot captured',
+              images: [url],
+              contentParts: [
+                { type: 'text', text: 'Screenshot captured' },
+                { type: 'image', url },
+                { type: 'text', text: 'End of screenshot' },
+              ],
+            },
+            {
+              id: 'describe',
+              name: 'browser__describe',
+              status: 'done',
+              contentParts: [{ type: 'text', text: 'Page title' }],
+            },
+          ],
+        },
+      ],
+    },
+  }));
+  store.streamResponse = vi.fn(async () => undefined);
+  await store.runEngine.resumeResponse('s1', 'r1');
+  expect(store.streamResponse).toHaveBeenCalledWith('r1', 's1', 8);
+
+  const { container } = render(
+    <StoreContext.Provider value={store}>
+      <Transcript />
+    </StoreContext.Provider>,
+  );
+  const group = screen.getByRole('button', { name: /2 tool calls/ });
+  fireEvent.click(group);
+  const toggle = screen.getByRole('button', { name: /^browser__screenshot/, expanded: false });
+  const sibling = screen.getByRole('button', { name: /^browser__describe/, expanded: false });
+  expect(screen.queryByRole('img', { name: 'browser__screenshot output' })).toBeNull();
+  expect(screen.queryByText('Screenshot captured')).toBeNull();
+  expect(screen.getByText('Page title')).toBeVisible();
+
+  fireEvent.click(toggle);
+  const parts = container.querySelector('[data-tool-id="screenshot"] .tool-ordered-output')!;
+  expect(parts.children[0]).toHaveTextContent('Screenshot captured');
+  expect(parts.children[1].querySelector('img')).toHaveAttribute('src', url);
+  expect(parts.children[2]).toHaveTextContent('End of screenshot');
+  expect(screen.getAllByRole('img', { name: 'browser__screenshot output' })).toHaveLength(1);
+  expect(screen.getAllByText('Screenshot captured')).toHaveLength(1);
+  expect(sibling).toHaveAttribute('aria-expanded', 'false');
+
+  fireEvent.click(toggle);
+  expect(screen.queryByRole('img', { name: 'browser__screenshot output' })).toBeNull();
+  expect(screen.queryByText('Screenshot captured')).toBeNull();
+  expect(screen.queryByText('End of screenshot')).toBeNull();
+  expect(group).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('Page title')).toBeVisible();
+  store.dispose();
+});
+
+it.each(['image_generate', 'generate_image'])(
+  'keeps ordered %s images visible by default',
+  (name) => {
+    const store = createStore();
+    const url = '/ui/images/generated.png';
+    store.sessions.value[0].messages = [
+      {
+        id: 'generated',
+        role: 'tool-group',
+        content: '',
+        created: 1,
+        tools: [
+          {
+            id: 'generator',
+            name,
+            status: 'done',
+            images: [url],
+            contentParts: [{ type: 'image', url }],
+          },
+        ],
+      },
+    ];
+    render(
+      <StoreContext.Provider value={store}>
+        <Transcript />
+      </StoreContext.Provider>,
+    );
+    const toggle = screen.getByRole('button', { name: new RegExp(`^${name}`), expanded: false });
+    expect(screen.getByRole('img', { name: `${name} output` })).toBeVisible();
+    fireEvent.click(toggle);
+    expect(screen.getAllByRole('img', { name: `${name} output` })).toHaveLength(1);
+    store.dispose();
+  },
+);
+
+it.each([
+  { name: 'a failure message', status: 'error', result: 'Image not found' },
+  { name: 'text metadata', status: 'done', result: 'Image metadata only' },
+  { name: 'no output', status: 'done', result: '' },
+] as const)(
+  'renders a view_image call with $name without an empty Result heading',
+  ({ status, result }) => {
+    const store = createStore();
+    store.sessions.value[0].messages = [
+      {
+        id: 'text-output',
+        role: 'tool-group',
+        content: '',
+        created: 1,
+        tools: [{ id: 'view', name: 'view_image', status, result, contentParts: [], images: [] }],
+      },
+    ];
+    const { container } = render(
+      <StoreContext.Provider value={store}>
+        <Transcript />
+      </StoreContext.Provider>,
+    );
+    const toggle = screen.getByRole('button', { name: /^view_image/, expanded: false });
+    if (result) expect(screen.queryByText(result)).toBeNull();
+    fireEvent.click(toggle);
+    if (status === 'done' && result) {
+      expect(screen.getByText('Result')).toBeVisible();
+      expect(container.querySelector('.tool-result')).toHaveTextContent(result);
+    } else {
+      expect(screen.queryByText('Result')).toBeNull();
+      expect(container.querySelector('.tool-result')).toBeNull();
+    }
+    if (status === 'error') expect(screen.getByRole('alert')).toHaveTextContent(result);
+    expect(screen.queryByText('0')).toBeNull();
+    store.dispose();
+  },
+);
+
+it('previews published images only when the show_media card is expanded', () => {
+  const store = createStore();
+  const url = '/ui/media/fedcba9876543210fedcba9876543210.png';
+  store.sessions.value[0].messages = [
+    {
+      id: 'publication',
+      role: 'tool-group',
+      content: '',
+      created: 1,
+      tools: [
+        {
+          id: 'show',
+          name: 'show_media',
+          status: 'done',
+          media: [
+            { reference: 'chart', type: 'image/png', url },
+            { reference: 'foreign', type: 'image/png', url: `https://example.org${url}` },
+            { reference: 'audio', type: 'audio/mpeg', url: url.replace('.png', '.mp3') },
+          ],
+        },
+      ],
+    },
+  ];
+  const { container } = render(
+    <StoreContext.Provider value={store}>
+      <Transcript />
+    </StoreContext.Provider>,
+  );
+  const toggle = screen.getByRole('button', { name: /show_media/ });
+  expect(container.querySelector('.tool-card img')).toBeNull();
+  fireEvent.click(toggle);
+  const previews = container.querySelectorAll('.tool-card img');
+  expect(previews).toHaveLength(1);
+  expect(previews[0]).toHaveAttribute('src', url);
+  fireEvent.click(toggle);
+  expect(container.querySelector('.tool-card img')).toBeNull();
+  store.dispose();
+});
 
 it('resolves a final assistant Markdown image from a persisted spawn_script result', () => {
   const store = createStore();

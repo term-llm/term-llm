@@ -189,6 +189,20 @@ func TestActivityActiveETagStableAcrossLeaseRenewal(t *testing.T) {
 	}
 }
 
+func expireActivityTestLease(t *testing.T, path, responseID string) {
+	t.Helper()
+	// Appending a prompt projects the interaction to SQLite asynchronously.
+	// Let this separate writer wait for that transaction to finish.
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `UPDATE serve_response_lifecycle SET lease_expires_at=0 WHERE response_id=?`, responseID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestActivitySuppressesOldOwnerAfterOrphanCredit(t *testing.T) {
 	for _, sid := range []string{"parent", "child"} {
 		t.Run(sid, func(t *testing.T) {
@@ -223,14 +237,7 @@ func TestActivitySuppressesOldOwnerAfterOrphanCredit(t *testing.T) {
 			if a := visible(); a == nil || a.Live == nil || a.TotalMs != 0 {
 				t.Fatalf("wanted uncredited live sample: %+v", a)
 			}
-			db, err := sql.Open("sqlite", path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			if _, err := db.Exec(`UPDATE serve_response_lifecycle SET lease_expires_at=0 WHERE response_id=?`, r.id); err != nil {
-				t.Fatal(err)
-			}
+			expireActivityTestLease(t, path, r.id)
 			recovered, err := newStore.RecoverExpiredResponseRuns(t.Context(), 10)
 			if err != nil || len(recovered) != 1 || recovered[0].ResponseID != r.id {
 				t.Fatalf("other owner recovery: %+v, %v", recovered, err)
@@ -328,14 +335,7 @@ func TestActivityPreAnchorLiveRunDoesNotCountTowardTurn(t *testing.T) {
 	// Simulate a successor admitting a new turn while the old process has not
 	// yet finalized its expired response. After the successor completes, the
 	// prior run is the newest remaining running fence, and may still be polled.
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(`UPDATE serve_response_lifecycle SET lease_expires_at=0 WHERE response_id=?`, old.id); err != nil {
-		t.Fatal(err)
-	}
+	expireActivityTestLease(t, path, old.id)
 	lease, err := store.AdmitResponseRun(t.Context(), session.ResponseRunAdmission{Timed: true, StartsTurn: true, ResponseID: "new-turn", SessionID: "parent", OwnerInstanceID: "new-owner", StartedAt: clock.now()})
 	if err != nil {
 		t.Fatal(err)

@@ -25,6 +25,7 @@ type CodeModeCallResult struct {
 	StateCommitted       bool
 	StateBytes           int
 	Parts                []ToolContentPart
+	RecallOutput         bool            `json:"-"` // The cell may have emitted recalled session content.
 	Media                []MediaArtifact `json:"-"` // Local attachments for complete URLs in Parts, never receipt content.
 	MaxOutputTokens      int
 	OutputTruncated      bool

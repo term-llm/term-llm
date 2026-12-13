@@ -436,6 +436,13 @@ func showAgentTools(agent *agents.Agent) {
 		fmt.Printf("Workspace: %s\n", agent.Workspace)
 	}
 
+	if agent.SessionHistory {
+		if agents.SessionHistoryIdentity(agent) != "" {
+			fmt.Println("Session history: own chats across projects")
+		} else {
+			fmt.Println("Session history: ignored for untrusted agent source")
+		}
+	}
 	if agent.MaxTurns > 0 {
 		fmt.Printf("Max turns: %d\n", agent.MaxTurns)
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,6 +192,44 @@ func TestCLIMCPBridgeIsolatesToolBearingEphemeralTurns(t *testing.T) {
 	bridge.finishTurn(invalid)
 	if got := prepare(parent); got != persistent {
 		t.Fatal("failed ephemeral setup replaced the parent bridge")
+	}
+}
+
+func TestCLIMCPBridgeReplacesDeadListener(t *testing.T) {
+	p := newClaudeBridgeTestProvider(t)
+	req := core.Request{Tools: []core.ToolSpec{testMCPTool("alpha")}}
+	first := prepareTestBridge(t, p, req)
+	if err := p.mcpBridge.active.Load().Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	second := prepareTestBridge(t, p, req)
+	// The OS may reuse a port after a listener dies, but never its config.
+	if second.token == first.token || second.configPath == first.configPath {
+		t.Fatal("dead listener reused")
+	}
+	if _, err := os.Stat(first.configPath); !os.IsNotExist(err) {
+		t.Fatalf("stale config not removed: %v", err)
+	}
+	assertBridgeToolNames(t, second, "alpha")
+}
+
+func TestCLIMCPBridgeMilestoneObserverScopedToTurn(t *testing.T) {
+	p := newClaudeBridgeTestProvider(t)
+	req := core.Request{Tools: []core.ToolSpec{testMCPTool("alpha")}}
+	first := prepareTestBridge(t, p, req)
+	var lists atomic.Int64
+	p.mcpBridge.active.Load().SetMilestoneObserver(func(m mcphttp.Milestone) {
+		if m == mcphttp.MilestoneToolsList {
+			lists.Add(1)
+		}
+	})
+	// A concurrent tool-free helper must not disturb the active observer.
+	p.mcpBridge.finishTurn(core.Request{Ephemeral: true})
+	assertBridgeToolNames(t, first, "alpha")
+	p.mcpBridge.finishTurn(req)
+	assertBridgeToolNames(t, first, "alpha")
+	if lists.Load() != 1 {
+		t.Fatalf("expected one active tools/list, got %d", lists.Load())
 	}
 }
 

@@ -25,6 +25,7 @@ type Options struct {
 	All     bool
 	Yes     bool
 	AllowJS bool
+	AllowDB bool
 	// Scan is ScanAuto, ScanAlways or ScanNever.
 	Scan string
 	// Provider overrides the AI review's provider and model (provider:model).
@@ -154,20 +155,20 @@ func (o Options) Install(ctx context.Context, source string) error {
 	o.printPlan(plan)
 	if plan.HasJS {
 		fmt.Fprintln(o.Out, "\nThis extension contains JavaScript. It runs in your signed-in web session and can")
-		fmt.Fprintln(o.Out, "read your conversations and act as you. Only install code you trust.")
+		fmt.Fprintln(o.Out, "act as you, read chats and change agent files, including executable scripts. Only install code you trust.")
 	}
 	risky, err := o.checkSafety(ctx, plan)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(o.Out)
-	if ok, err := o.approve("Install "+plan.ID, approval{risky: risky}); err != nil || !ok {
+	if ok, err := o.approve("Install "+plan.ID, approval{risky: risky, database: plan.Manifest.Database}); err != nil || !ok {
 		if err == nil {
 			fmt.Fprintln(o.Out, "Not installed.")
 		}
 		return err
 	}
-	if err := in.Apply(plan); err != nil {
+	if err := in.ApplyWithDatabaseApproval(plan); err != nil {
 		return err
 	}
 	fmt.Fprintf(o.Out, "Installed %s at %s in %s.\n", plan.ID, short(plan.Commit), filepath.Join(in.Dir, plan.ID))
@@ -261,24 +262,24 @@ func (o Options) updateOne(ctx context.Context, in *ext.Installer, id string) (b
 	}
 	if plan.AddsJS() {
 		fmt.Fprintln(o.Out, "  This update adds JavaScript to a CSS-only extension. JavaScript runs in your signed-in")
-		fmt.Fprintln(o.Out, "  web session and can read your conversations and act as you.")
+		fmt.Fprintln(o.Out, "  web session and can act as you, read chats and change agent files, including executable scripts.")
 	}
 	risky, err := o.checkSafety(ctx, plan)
 	if err != nil {
 		return false, err
 	}
 	fmt.Fprintln(o.Out)
-	gate := approval{risky: risky, addsJS: plan.AddsJS(), overwritesLocal: plan.OverwritesLocalEdits()}
+	gate := approval{risky: risky, addsJS: plan.AddsJS(), overwritesLocal: plan.OverwritesLocalEdits(), database: plan.Manifest.Database}
 	if ok, err := o.approve("Update "+id, gate); err != nil || !ok {
 		if err == nil {
 			fmt.Fprintf(o.Out, "Skipped %s.\n", id)
 		}
 		return false, err
 	}
-	if err := in.Apply(plan); err != nil {
+	if err := in.ApplyWithDatabaseApproval(plan); err != nil {
 		return false, err
 	}
-	fmt.Fprintf(o.Out, "Updated %s. Undo with `term-llm extensions rollback %s`.\n", id, id)
+	fmt.Fprintf(o.Out, "Updated %s. Restore the previous files with `term-llm extensions rollback %s`.\n", id, id)
 	return true, nil
 }
 
@@ -332,6 +333,9 @@ func (o Options) Rollback(id string) error {
 		return err
 	}
 	fmt.Fprintf(o.Out, "Rolled %s back to %s. Run rollback again to return to %s.\n", id, short(restored.Commit), short(restored.Previous.Commit))
+	if restored.Files["database/queries.sql"] != "" || restored.Previous.Files["database/queries.sql"] != "" {
+		fmt.Fprintln(o.Out, "Rollback restores files, not database contents. Older code may refuse a newer schema; use matching code or restore a matching backup offline.")
+	}
 	fmt.Fprintln(o.Out, rescanHint)
 	return nil
 }

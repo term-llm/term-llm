@@ -42,6 +42,7 @@ describe('inspect projection helpers', () => {
       block('m7.p0.tool_result', 'tool_result'),
       block('m8.p0.compaction_summary', 'compaction_summary'),
       block('m9.p0.assistant_text', 'assistant_text', { compaction_tail: true }),
+      block('m12.p0.stall_guard_nudge', 'stall_guard_nudge'),
       block('m10.p0.user', 'user'),
       block('m11.p0.assistant_text', 'assistant_text'),
     ];

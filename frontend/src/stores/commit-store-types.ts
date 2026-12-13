@@ -34,6 +34,7 @@ export interface CommitStatus {
 export type CommitPhase =
   | 'closed'
   | 'loading'
+  | 'empty'
   | 'choosing_scope'
   | 'planning_scope'
   | 'reviewing_scope'
@@ -52,12 +53,72 @@ export interface PublishForm {
   body: string;
   draft: boolean;
 }
+export interface RecoveryHunk {
+  id: string;
+  path: string;
+  commit: string;
+  base: string;
+  local: string;
+  incoming: string;
+  before?: string;
+  after?: string;
+  result?: string;
+}
+
+export interface PushRecovery {
+  state: 'behind' | 'review' | 'question' | 'manual' | 'blocked';
+  branch: string;
+  remote: string;
+  target: string;
+  head_oid: string;
+  ahead: number;
+  behind: number;
+  candidate_oid?: string;
+  summary?: string;
+  losses?: string[];
+  question?: string;
+  hunks?: RecoveryHunk[];
+  tests?: 'passed' | 'failed' | 'not_run';
+  test_message?: string;
+}
+
+export type RecoveryAction = 'rebase' | 'revise' | 'approve';
+
+export type RecoveryRequest =
+  | { action: 'rebase' | 'approve' }
+  | { action: 'revise'; instruction: string; edits?: never }
+  | { action: 'revise'; edits: Record<string, string>; instruction?: never };
+
+export interface CommitPublishResult {
+  pushed?: boolean;
+  has_pr_changes?: boolean;
+  branch?: string;
+  pr_url?: string;
+  existing?: boolean;
+  head_oid?: string;
+  recovery?: PushRecovery;
+}
+
+export function recoveryCanApprove(recovery: PushRecovery): boolean {
+  return (
+    recovery.state === 'review' &&
+    Boolean(recovery.candidate_oid) &&
+    (recovery.tests === 'passed' || recovery.tests === 'not_run')
+  );
+}
+
+export const recoveryStorageKey = (sessionId: string): string =>
+  `term-llm.commit-recovery.${sessionId}`;
+
 export interface CommitUIState {
   publishForm: PublishForm | null;
   publishBusy: boolean;
   publishLoading: boolean;
   publishPending: boolean;
-  publishResult: Record<string, unknown> | null;
+  publishResult: CommitPublishResult | null;
+  recoveryOperationId: string;
+  recoveryAction: RecoveryAction | 'reconnect' | '';
+  recoveryCancelling: boolean;
   sessionId: string;
   phase: CommitPhase;
   intent: string;
@@ -105,6 +166,9 @@ export const initialState = (): CommitUIState => ({
   publishLoading: false,
   publishPending: false,
   publishResult: null,
+  recoveryOperationId: '',
+  recoveryAction: '',
+  recoveryCancelling: false,
   sessionId: '',
   phase: 'closed',
   intent: '',

@@ -383,7 +383,7 @@ func (m *Model) cmdExport(args []string) (tea.Model, tea.Cmd) {
 	includeReasoningSummaries := internalreasoning.ExportSummaries(exportReasoningCfg)
 	includeRawReasoning := internalreasoning.ExportRaw(exportReasoningCfg)
 	rawReasoningOmitted := strings.EqualFold(strings.TrimSpace(exportReasoningCfg.Export), config.ReasoningExportRaw) && !exportReasoningCfg.Raw
-	for _, msg := range m.messages {
+	for _, msg := range visibleHistoryMessages(m.messages) {
 		// Role header
 		if msg.Role == core.RoleUser {
 			b.WriteString("## ❯\n\n")
@@ -477,8 +477,12 @@ func (m *Model) cmdFile(args []string) (tea.Model, tea.Cmd) {
 	// Handle clear command
 	if args[0] == "clear" {
 		count := len(m.files)
+		loading := m.fileLoad != nil
 		m.clearFiles()
 		m.setTextareaValue("")
+		if loading {
+			return m.showFooterSuccess("Cancelled pending attachments and cleared files.")
+		}
 		if count == 0 {
 			return m.showSystemMessage("No files were attached.")
 		}

@@ -34,6 +34,10 @@ type MediaModelMetadata struct {
 }
 
 type CachedModel struct {
+	InputModalities          []string `json:"input_modalities,omitempty"`
+	PersistentBudgetSeconds  int      `json:"persistent_budget_seconds,omitempty"`
+	PersistentRefreshSeconds int      `json:"persistent_refresh_seconds,omitempty"`
+
 	ID                string           `json:"id"`
 	Type              string           `json:"type,omitempty"`
 	DisplayName       string           `json:"display_name,omitempty"`

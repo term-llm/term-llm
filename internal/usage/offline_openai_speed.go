@@ -11,6 +11,7 @@ var openAIUltrafastListStart = time.Date(2027, time.March, 1, 8, 0, 0, 0, time.U
 // published Fast rates are twice these Standard rates. The write column is
 // the published 30m tariff; the 12h tariff is double and never assumed.
 var openAISpeedBase = map[string][2]OfflineTokenPrices{
+	"gpt-6.3-astra": {{8_000_000, 40_000_000, 400_000, 10_000_000}, {16_000_000, 60_000_000, 800_000, 20_000_000}},
 	"gpt-6.2-astra": {{8_000_000, 40_000_000, 400_000, 10_000_000}, {16_000_000, 60_000_000, 800_000, 20_000_000}},
 	"gpt-6.2-sol":   {{2_000_000, 10_000_000, 100_000, 2_500_000}, {4_000_000, 15_000_000, 200_000, 5_000_000}},
 	"gpt-6-astra":   {{10_000_000, 50_000_000, 1_000_000, 12_500_000}, {20_000_000, 75_000_000, 2_000_000, 25_000_000}},
@@ -50,6 +51,9 @@ func LookupOfflineOpenAISpeedPricing(model, tier string, started time.Time) (Off
 	switch tier {
 	case "priority", "fast":
 		p.Source = source + " — Fast"
+		if model == "gpt-6.3-astra" {
+			p.AsOf = "2026-12-11"
+		}
 		if price, ok := openAIFastLegacy[model]; ok {
 			p.Base = price
 			if model == "gpt-5.5" || model == "gpt-5.4" {

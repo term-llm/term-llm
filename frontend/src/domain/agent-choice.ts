@@ -18,3 +18,9 @@ export function agentChoiceFromValue(value: string): AgentChoice {
   const name = agentNameFromValue(value);
   return name ? { kind: 'agent', name } : { kind: 'auto' };
 }
+
+/** Settings edits the saved choice rather than today's resolved default. */
+export function agentPreferenceValue(selected: string, automatic: boolean): string {
+  if (selected) return agentChoiceValue(selected);
+  return automatic ? AGENT_AUTO_VALUE : AGENT_CHAT_VALUE;
+}

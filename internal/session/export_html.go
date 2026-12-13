@@ -123,7 +123,7 @@ func VisibleExportMessages(messages []Message) []Message {
 	visible := make([]Message, 0, len(messages))
 	for i := range messages {
 		msg := messages[i]
-		if msg.Role != core.RoleDeveloper && !msg.CompactionTail && !msg.IsGoalSteering() {
+		if msg.Role != core.RoleDeveloper && !msg.CompactionTail && !msg.IsHiddenHarnessPrompt() {
 			visible = append(visible, msg)
 		}
 	}

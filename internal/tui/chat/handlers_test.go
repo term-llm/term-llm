@@ -1055,8 +1055,8 @@ func TestHandleKeyMsg_CancelsSelectedPendingSteering(t *testing.T) {
 			m.streaming = true
 			firstID := m.nextPendingSteeringID()
 			secondID := m.nextPendingSteeringID()
-			m.applyInterruptAction(firstID, "first note", engine.InterruptSteer)
-			m.applyInterruptAction(secondID, "second note", engine.InterruptSteer)
+			queueSteeringText(m, firstID, "first note")
+			queueSteeringText(m, secondID, "second note")
 
 			_, _ = m.handleKeyMsg(tea.KeyPressMsg{Code: tea.KeyUp})
 			_, _ = m.handleKeyMsg(tea.KeyPressMsg{Code: tea.KeyUp})
@@ -1090,7 +1090,7 @@ func TestHandleKeyMsg_BackspacePreservesUnselectedOrObscuredSteering(t *testing.
 		t.Run(state, func(t *testing.T) {
 			m := newTestChatModel(false)
 			m.streaming = true
-			m.applyInterruptAction("queued", "keep this", engine.InterruptSteer)
+			queueSteeringText(m, "queued", "keep this")
 			if state != "unselected" {
 				_, _ = m.handleKeyMsg(tea.KeyPressMsg{Code: tea.KeyUp})
 			}
@@ -1169,9 +1169,9 @@ func TestStreamEventSteering_DoesNotDiscardNewerPendingSteer(t *testing.T) {
 	m.phase = "Thinking"
 
 	firstID := m.nextPendingSteeringID()
-	m.applyInterruptAction(firstID, "first note", engine.InterruptSteer)
+	queueSteeringText(m, firstID, "first note")
 	secondID := m.nextPendingSteeringID()
-	m.applyInterruptAction(secondID, "second note", engine.InterruptSteer)
+	queueSteeringText(m, secondID, "second note")
 
 	_, _ = m.Update(streamEventMsg{event: ui.SteeringEvent("first note", firstID)})
 
@@ -1194,9 +1194,9 @@ func TestStreamEventSteering_MatchesByIDNotText(t *testing.T) {
 	m.streaming = true
 
 	firstID := m.nextPendingSteeringID()
-	m.applyInterruptAction(firstID, "same text", engine.InterruptSteer)
+	queueSteeringText(m, firstID, "same text")
 	secondID := m.nextPendingSteeringID()
-	m.applyInterruptAction(secondID, "same text", engine.InterruptSteer)
+	queueSteeringText(m, secondID, "same text")
 
 	_, _ = m.Update(streamEventMsg{event: ui.SteeringEvent("same text", firstID)})
 
@@ -1336,74 +1336,6 @@ func TestHandleKeyMsg_StreamingEscCancelsActiveStream(t *testing.T) {
 	}
 	if got := m.completedAssistantTurns; got != 1 {
 		t.Fatalf("completedAssistantTurns after esc = %d, want 1", got)
-	}
-}
-
-func TestUpdate_StreamCancelTimeoutForcesCancelledState(t *testing.T) {
-	m := newTestChatModel(false)
-	done := make(chan struct{})
-	m.streamGeneration = 1
-	m.streaming = true
-	m.streamDone = done
-	m.setStreamCancelRequested(true)
-	m.phase = "Stopping..."
-	m.currentResponse.WriteString("partial answer")
-
-	updated, _ := m.Update(streamCancelTimeoutMsg{done: done, generation: 1})
-	m = updated.(*Model)
-
-	if m.streaming {
-		t.Fatal("expected timeout to clear streaming state")
-	}
-	if m.isStreamCancelRequested() {
-		t.Fatal("expected timeout to clear cancellation request")
-	}
-}
-
-func TestUpdate_StreamCancelTimeoutIgnoresStaleStream(t *testing.T) {
-	m := newTestChatModel(false)
-	oldDone := make(chan struct{})
-	newDone := make(chan struct{})
-	m.streamGeneration = 2
-	m.streaming = true
-	m.streamDone = newDone
-	m.setStreamCancelRequested(true)
-	m.phase = "Stopping..."
-
-	updated, _ := m.Update(streamCancelTimeoutMsg{done: oldDone, generation: 1})
-	m = updated.(*Model)
-
-	if !m.streaming {
-		t.Fatal("expected stale timeout to leave current stream active")
-	}
-	if !m.isStreamCancelRequested() {
-		t.Fatal("expected stale timeout to preserve current cancellation request")
-	}
-}
-
-func TestUpdate_StreamCancelTimeoutIgnoresLateDone(t *testing.T) {
-	m := newTestChatModel(false)
-	done := make(chan struct{})
-	m.streamGeneration = 1
-	m.streaming = true
-	m.streamDone = done
-	m.setStreamCancelRequested(true)
-	m.autoSendQueue = []string{"next"}
-
-	updated, _ := m.Update(streamCancelTimeoutMsg{done: done, generation: 1})
-	m = updated.(*Model)
-
-	updated, cmd := m.Update(streamEventMsg{event: ui.DoneEvent(0), generation: 1})
-	m = updated.(*Model)
-
-	if cmd != nil {
-		t.Fatal("expected late done after forced cancel to be ignored without scheduling commands")
-	}
-	if m.streaming {
-		t.Fatal("expected model to remain non-streaming after ignored late done")
-	}
-	if len(m.autoSendQueue) != 1 || m.autoSendQueue[0] != "next" {
-		t.Fatalf("late done mutated auto-send queue: %#v", m.autoSendQueue)
 	}
 }
 
@@ -1603,6 +1535,13 @@ func TestPasteCollapse_StreamingSteeringExpandsPlaceholderOnSend(t *testing.T) {
 
 	if len(m.pasteChunks) != 0 {
 		t.Fatalf("expected paste chunks cleared after streaming send, got %d", len(m.pasteChunks))
+	}
+	queued := m.engine.ListPendingSteering()
+	if len(queued) != 1 {
+		t.Fatalf("queued = %d", len(queued))
+	}
+	if prompt, human := engine.StallGuardPrompt(queued[0].Message); !human || prompt != pastePlaceholder(1, pasteText) {
+		t.Fatalf("stall review saw expanded steering paste: %q", prompt)
 	}
 	if got := m.engine.DrainSteeringText(); got != pasteText {
 		t.Fatalf("streaming steering = %q, want expanded paste %q", got, pasteText)

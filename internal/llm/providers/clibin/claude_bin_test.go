@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1859,6 +1860,62 @@ func TestFormatToolResultForClaude_EmitsImageParts(t *testing.T) {
 	}
 }
 
+func TestFormatToolResultForClaude_PreservesPartOrder(t *testing.T) {
+	p := NewClaudeBinProvider("sonnet", nil)
+	image := func(data string) core.ToolContentPart {
+		return core.ToolContentPart{Type: core.ToolContentPartImageData, ImageData: &core.ToolImageData{MediaType: "image/jpeg", Base64: data}}
+	}
+	text := func(s string) core.ToolContentPart {
+		return core.ToolContentPart{Type: core.ToolContentPartText, Text: s}
+	}
+
+	result := p.formatToolResultForClaude(core.ToolOutput{ContentParts: []core.ToolContentPart{
+		text("Metadata."),
+		text("Frame at 0 ms."),
+		image("YQ=="), // "a"
+		text("Frame at 500 ms."),
+		image("Yg=="), // "b"
+		{Type: core.ToolContentPartImageData, ImageData: &core.ToolImageData{MediaType: "image/tiff", Base64: "Yw=="}},
+		text("Audio from 0 ms."),
+		{Type: core.ToolContentPartAudioData, AudioData: &core.ToolAudioData{MediaType: "audio/wav", Base64: "ZA=="}},
+	}})
+
+	type block struct{ typ, value string }
+	var got []block
+	for _, part := range result.Parts {
+		if part.Type == mcphttp.ContentPartImage {
+			got = append(got, block{"image", string(part.Data)})
+		} else {
+			got = append(got, block{"text", part.Text})
+		}
+	}
+	want := []block{
+		{"text", "Metadata.\nFrame at 0 ms."},
+		{"image", "a"},
+		{"text", "Frame at 500 ms."},
+		{"image", "b"},
+		{"text", "Audio from 0 ms.\n" + core.AudioUnsupportedNotice},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Parts = %#v\nwant %#v", got, want)
+	}
+	if !strings.Contains(result.Content, "Frame at 500 ms.") || !strings.HasSuffix(result.Content, core.AudioUnsupportedNotice) {
+		t.Fatalf("Content = %q, want all text and audio notice", result.Content)
+	}
+}
+
+func TestFormatToolResultForClaude_ImageOnlyPartsLeadWithContent(t *testing.T) {
+	p := NewClaudeBinProvider("sonnet", nil)
+
+	result := p.formatToolResultForClaude(core.ToolOutput{Content: "Image loaded", ContentParts: []core.ToolContentPart{
+		{Type: core.ToolContentPartImageData, ImageData: &core.ToolImageData{MediaType: "image/png", Base64: "aGVsbG8="}},
+	}})
+
+	if len(result.Parts) != 2 || result.Parts[0].Text != "Image loaded" || result.Parts[1].Type != mcphttp.ContentPartImage {
+		t.Fatalf("Parts = %#v, want Content text then image", result.Parts)
+	}
+}
+
 func TestFormatToolResultForClaude_TextOnlyHasNoParts(t *testing.T) {
 	p := NewClaudeBinProvider("sonnet", nil)
 
@@ -1878,14 +1935,20 @@ func TestFormatToolResultForClaude_FlushNoticeStaysInTextPart(t *testing.T) {
 
 	result := p.formatToolResultForClaude(testClaudeImageToolOutput())
 
-	if len(result.Parts) != 2 {
-		t.Fatalf("Parts = %#v, want text and image blocks", result.Parts)
+	if len(result.Parts) != 3 {
+		t.Fatalf("Parts = %#v, want text, image and trailing notice blocks", result.Parts)
 	}
-	if result.Parts[0].Type != mcphttp.ContentPartText || !strings.HasSuffix(result.Parts[0].Text, inlineFlushToolNotice) {
-		t.Fatalf("text part = %#v, want inline flush notice", result.Parts[0])
+	if result.Parts[0].Type != mcphttp.ContentPartText || result.Parts[0].Text != "Image loaded" {
+		t.Fatalf("text part = %#v", result.Parts[0])
 	}
 	if result.Parts[1].Type != mcphttp.ContentPartImage {
 		t.Fatalf("image part = %#v", result.Parts[1])
+	}
+	if result.Parts[2].Type != mcphttp.ContentPartText || result.Parts[2].Text != strings.TrimLeft(inlineFlushToolNotice, "\n") {
+		t.Fatalf("notice part = %#v, want inline flush notice", result.Parts[2])
+	}
+	if !strings.HasSuffix(result.Content, inlineFlushToolNotice) {
+		t.Fatalf("Content = %q, want inline flush notice", result.Content)
 	}
 
 	second := p.formatToolResultForClaude(testClaudeImageToolOutput())

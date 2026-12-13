@@ -15,20 +15,15 @@ import (
 )
 
 // Settings is the Web UI-only agent policy resolved once at serve startup.
-// ApprovalActions maps an agent name ("" is the no-agent Chat mode) to whether
-// its resolved capabilities can produce approval-governed actions. An absent
-// entry means unknown, and the UI must not hide approval warnings for it.
 type Settings struct {
+	DefaultAgent        string
 	ProjectDefaultAgent string
 	PickerCommon        []string
-	ApprovalActions     map[string]bool
 }
 
-// Resolve validates web.project_default_agent and resolves draft approval
-// capabilities. A pinned server agent owns every new conversation, so the
-// project default is not applicable and is not validated against the
-// unavailable catalog.
-func Resolve(cfg *config.Config, pinnedAgent string, available []string, projectsEnabled, hasWeb bool, toolsFlag string, toolsSet bool) (Settings, error) {
+// Resolve validates the Web UI defaults. A pin takes precedence over both.
+// defaultOverride is non-nil for an explicit flag, including an empty value.
+func Resolve(cfg *config.Config, pinnedAgent string, available []string, projectsEnabled, hasWeb bool, defaultOverride *string) (Settings, error) {
 	settings := Settings{}
 	if cfg == nil || !hasWeb {
 		return settings, nil
@@ -37,6 +32,15 @@ func Resolve(cfg *config.Config, pinnedAgent string, available []string, project
 	if strings.TrimSpace(pinnedAgent) != "" {
 		return settings, nil
 	}
+	defaultAgent, key := cfg.Web.DefaultAgent, "web.default_agent"
+	if defaultOverride != nil {
+		defaultAgent, key = *defaultOverride, "--default-agent"
+	}
+	defaultAgent = strings.TrimSpace(defaultAgent)
+	if defaultAgent != "" && !contains(available, defaultAgent) {
+		return settings, fmt.Errorf("invalid %s %q: not an available agent (available: %s)", key, defaultAgent, strings.Join(available, ", "))
+	}
+	settings.DefaultAgent = defaultAgent
 	projectDefault := strings.TrimSpace(cfg.Web.ProjectDefaultAgent)
 	if projectsEnabled {
 		if projectDefault == "" {
@@ -47,21 +51,21 @@ func Resolve(cfg *config.Config, pinnedAgent string, available []string, project
 		}
 	}
 	settings.ProjectDefaultAgent = projectDefault
-	settings.ApprovalActions = DraftApprovalActions(cfg, toolsFlag, toolsSet)
 	return settings, nil
 }
 
 // AppendGlobals injects the agent identity and draft capability map. The map is
 // omitted entirely when it could not be resolved so the UI stays conservative.
-func AppendGlobals(headSnippet, agentName string, agentNames []string, projectDefaultAgent string, pickerCommon []string, actions map[string]bool) string {
+func AppendGlobals(headSnippet, agentName string, agentNames []string, settings Settings, actions map[string]bool) string {
 	inject := func(name string, value any) {
 		encoded, _ := json.Marshal(value)
 		headSnippet += `<script>window.` + name + `=` + string(encoded) + `;</script>`
 	}
 	inject("TERM_LLM_AGENT_NAME", agentName)
 	inject("TERM_LLM_AGENT_NAMES", agentNames)
-	inject("TERM_LLM_PROJECT_DEFAULT_AGENT", projectDefaultAgent)
-	inject("TERM_LLM_AGENT_PICKER_COMMON", pickerCommon)
+	inject("TERM_LLM_DEFAULT_AGENT", settings.DefaultAgent)
+	inject("TERM_LLM_PROJECT_DEFAULT_AGENT", settings.ProjectDefaultAgent)
+	inject("TERM_LLM_AGENT_PICKER_COMMON", settings.PickerCommon)
 	if actions != nil {
 		inject("TERM_LLM_AGENT_APPROVAL_ACTIONS", actions)
 	}

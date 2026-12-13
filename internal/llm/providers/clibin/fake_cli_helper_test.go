@@ -47,6 +47,28 @@ func runFakeCLIMode(mode string, args []string) int {
 		return runFakeClaudeStartupSteering()
 	case "claude_native_interrupt":
 		return runFakeClaudeNativeInterrupt()
+	case "claude_pipes_before_stdin":
+		// Exceed both OS pipes and the 256-record stdout channel before
+		// reading a prompt larger than the stdin pipe.
+		writeRepeatedBytes(os.Stderr, 'e', 512<<10)
+		pad := strings.Repeat("x", 1024)
+		for range 320 {
+			fmt.Fprintf(os.Stdout, `{"type":"rate_limit_event","pad":%q}`+"\n", pad)
+		}
+		r := bufio.NewReader(os.Stdin)
+		line, err := r.ReadString('\n')
+		if err != nil || line != strings.Repeat("p", 512<<10)+"\n" {
+			return 1
+		}
+		fmt.Fprintln(os.Stdout, `{"type":"result","result":"done"}`)
+		interrupt, err := r.ReadString('\n')
+		if err != nil || !strings.Contains(interrupt, `"subtype":"interrupt"`) {
+			return 2
+		}
+		if _, err := r.ReadByte(); err != io.EOF {
+			return 3
+		}
+		return 0
 	case "oversized_stdout_claude":
 		r := bufio.NewReader(os.Stdin)
 		_, _ = r.ReadString('\n')

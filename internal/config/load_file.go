@@ -321,6 +321,9 @@ func decodeConfig(file *fileSettings, prepareProxy func(*Config, *fileSettings) 
 	if err := cfg.Tools.GrepRerank.Validate(); err != nil {
 		return nil, err
 	}
+	if err := cfg.validateStallGuard(); err != nil {
+		return nil, err
+	}
 	if err := cfg.Guardian.Fallback.Validate(cfg.Guardian.Backend); err != nil {
 		return nil, err
 	}

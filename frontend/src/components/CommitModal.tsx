@@ -3,6 +3,7 @@ import { Icon } from './Icon';
 import { useEffect, useRef } from 'preact/hooks';
 import { useStore } from '../app/context';
 import { Overlay } from './Overlay';
+import { CommitRecovery } from './CommitRecovery';
 import type { CommitChange } from '../stores/commit-store';
 
 export function fileChangeStats(changes: Array<CommitChange | undefined>): string {
@@ -42,9 +43,12 @@ export function CommitModal() {
   const willApplySelection = state.selectionNeedsApply || state.reviewRequired;
   const phaseContent = useRef<HTMLDivElement>(null);
   const publishing = state.publishBusy || state.publishLoading;
-  const locked = state.phase === 'committing' || state.publishBusy;
+  const locked = commit.dismissalLocked(state);
+  const recoveryVisible = Boolean(state.recoveryAction || state.publishResult?.recovery);
+  const recoveryStage = state.publishResult?.recovery?.state;
   const form = state.publishForm;
   const hasPublishForm = Boolean(form);
+  const pushed = Boolean(state.publishResult?.pushed);
   const prURL = String(state.publishResult?.pr_url || '');
   const safePRURL = /^https:\/\//i.test(prURL) ? prURL : '';
   const busy =
@@ -59,14 +63,16 @@ export function CommitModal() {
     const frame = requestAnimationFrame(() => {
       const root = phaseContent.current;
       if (!root || root.contains(document.activeElement)) return;
-      root
-        .querySelector<HTMLElement>(
+      const heading = root.querySelector<HTMLElement>('[data-commit-focus]');
+      (
+        heading ||
+        root.querySelector<HTMLElement>(
           'textarea:not([disabled]), input:not([disabled]), button:not([disabled])',
         )
-        ?.focus();
+      )?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [state.phase, hasPublishForm]);
+  }, [state.phase, hasPublishForm, recoveryStage, state.recoveryAction, pushed]);
   const close = () => commit.close();
   const counts = status
     ? [
@@ -85,11 +91,12 @@ export function CommitModal() {
       className="commit-modal"
       onEscape={locked ? () => undefined : close}
       onClose={close}
+      focusContent={!recoveryVisible}
       dismissDisabled={locked}
       close={!locked}
     >
       <div class="commit-summary">
-        {status && (
+        {status && !recoveryVisible && !pushed && (
           <p>
             <strong>{status.detached ? 'Detached HEAD' : status.branch || 'Git checkout'}</strong>
             {state.phase !== 'success' && <> · {counts}</>}
@@ -118,6 +125,18 @@ export function CommitModal() {
       </div>
 
       <div ref={phaseContent} class="commit-phase-content">
+        {(state.phase === 'empty' || (state.phase === 'error' && state.publishPending)) && (
+          <div class="commit-actions">
+            {state.publishPending && (
+              <button class="btn" type="button" onClick={() => void commit.reconnectPublish()}>
+                {state.recoveryOperationId ? 'Resume push' : 'Resume publishing'}
+              </button>
+            )}
+            <button class="btn primary" type="button" onClick={close}>
+              Done
+            </button>
+          </div>
+        )}
         {state.phase === 'choosing_scope' && (
           <section aria-label="Choose commit scope">
             <p>Changes are already staged. Choose deliberately before message generation.</p>
@@ -260,12 +279,18 @@ export function CommitModal() {
           </section>
         )}
 
-        {state.phase === 'success' && (
+        {state.phase === 'success' && recoveryVisible && (
+          <CommitRecovery commit={commit} state={state} />
+        )}
+
+        {state.phase === 'success' && !recoveryVisible && (
           <section class="commit-success" aria-label="Commit complete">
-            <p>
-              Committed <strong>{String(state.result?.short_oid || '')}</strong>{' '}
-              {String(state.result?.subject || '')}
-            </p>
+            {state.result && (
+              <p>
+                Committed <strong>{String(state.result.short_oid || '')}</strong>{' '}
+                {String(state.result.subject || '')}
+              </p>
+            )}
             {state.result?.tree_changed && (
               <p class="commit-warning">A hook changed the committed tree after review.</p>
             )}
@@ -395,22 +420,26 @@ export function CommitModal() {
                   </button>
                 ) : (
                   <>
-                    <button
-                      class="btn"
-                      type="button"
-                      disabled={publishing || Boolean(state.publishResult?.pushed)}
-                      onClick={() => void commit.preparePublish('push')}
-                    >
-                      {state.publishResult?.pushed ? 'Pushed' : 'Push'}
-                    </button>
-                    <button
-                      class="btn"
-                      type="button"
-                      disabled={publishing || Boolean(safePRURL)}
-                      onClick={() => void commit.preparePublish('pr')}
-                    >
-                      Make PR
-                    </button>
+                    {!pushed && (
+                      <button
+                        class="btn"
+                        type="button"
+                        disabled={publishing || !state.result?.head_oid}
+                        onClick={() => void commit.preparePublish('push')}
+                      >
+                        Push
+                      </button>
+                    )}
+                    {!safePRURL && (!pushed || state.publishResult?.has_pr_changes) && (
+                      <button
+                        class="btn"
+                        type="button"
+                        disabled={publishing || !state.result?.head_oid}
+                        onClick={() => void commit.preparePublish('pr')}
+                      >
+                        Make PR
+                      </button>
+                    )}
                   </>
                 )}
                 <button

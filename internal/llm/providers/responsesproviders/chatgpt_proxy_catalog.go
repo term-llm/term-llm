@@ -116,6 +116,7 @@ func cloneChatGPTCatalog(models []ModelInfo) []ModelInfo {
 		m.AdditionalSpeedTiers = slices.Clone(m.AdditionalSpeedTiers)
 		m.ReasoningEfforts = slices.Clone(m.ReasoningEfforts)
 		m.ReasoningModes = slices.Clone(m.ReasoningModes)
+		m.InputModalities = slices.Clone(m.InputModalities)
 	}
 	return cloned
 }

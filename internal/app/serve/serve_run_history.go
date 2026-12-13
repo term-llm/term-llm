@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/sideweb"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 )
@@ -19,7 +20,7 @@ type serveRunHistoryPreparation struct {
 	backupUsage        core.Usage
 	backupPlatform     string
 	backupPersisted    bool
-	backupSideQuestion sideQuestionStateBackup
+	backupSideQuestion sideweb.Backup
 }
 
 func (p serveRunHistoryPreparation) restore() {
@@ -27,7 +28,7 @@ func (p serveRunHistoryPreparation) restore() {
 	p.rt.cumulativeUsage = p.backupUsage
 	p.rt.lastInjectedPlatform = p.backupPlatform
 	p.rt.historyPersisted = p.backupPersisted
-	p.rt.sideQuestion.restore(p.backupSideQuestion)
+	p.rt.sideQuestion.Restore(p.backupSideQuestion)
 }
 
 // prepareRunHistory owns provider-history selection and reversible
@@ -40,9 +41,9 @@ func (rt *serveRuntime) prepareRunHistory(ctx context.Context, spec serveRunSpec
 	rt.updateSideQuestionConfig(*req)
 	p := serveRunHistoryPreparation{rt: rt, baseHistory: base, inputMessages: input, replacingExisting: replaceHistory && len(base) > 0, backupHistory: base, backupUsage: rt.cumulativeUsage, backupPlatform: rt.lastInjectedPlatform, backupPersisted: rt.historyPersisted}
 	if replaceHistory {
-		p.backupSideQuestion = rt.sideQuestion.backup()
-		rt.sideQuestion.cancelActive()
-		rt.sideQuestion.clearHistory()
+		p.backupSideQuestion = rt.sideQuestion.Backup()
+		rt.sideQuestion.CancelActive()
+		rt.sideQuestion.ClearHistory()
 		rt.invalidateSideQuestionSnapshot()
 		p.baseHistory = nil
 		rt.history = nil

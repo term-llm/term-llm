@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/muesli/reflow/wordwrap"
+	"github.com/term-llm/term-llm/internal/agents"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
@@ -21,6 +22,7 @@ import (
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools"
+	"github.com/term-llm/term-llm/internal/tools/sessionrecall"
 	"github.com/term-llm/term-llm/internal/tui/chat/agentbarrier"
 	"github.com/term-llm/term-llm/internal/ui"
 )
@@ -223,7 +225,7 @@ func (m *Model) streamPersistenceCallbacks(streamStart time.Time) (engine.Assist
 		}
 		if m.store != nil && streamSess != nil {
 			for _, msg := range turnMessages[appendStart:] {
-				if msg.Role == core.RoleUser {
+				if msg.Role == core.RoleUser && !core.IsStallGuardNudgeMessage(msg) {
 					// Steering are persisted by the UI event path. Until that write
 					// is coordinated, conservatively retain the preceding boundary.
 					persistComplete = false
@@ -284,6 +286,9 @@ func (m *Model) streamCompactionCallback(streamSess *session.Session, generation
 		m.messagesMu.Lock()
 		full := append([]session.Message(nil), m.messages...)
 		m.messagesMu.Unlock()
+		m.pendingMu.Lock()
+		ctx, carry := session.WithPendingAssistant(ctx, m.store, streamSessionID, m.pendingAssistantMsgID)
+		m.pendingMu.Unlock()
 		updated, activeStart, refreshed, err := session.ApplyCompaction(ctx, m.store, streamSess, full, result)
 		if err != nil {
 			return err
@@ -305,11 +310,10 @@ func (m *Model) streamCompactionCallback(streamSess *session.Session, generation
 			msg.model = result.Model
 			msg.usage = result.Usage
 		}
-		// Snapshot persistence may already own an assistant row from before the
-		// boundary. Clear that mutex-protected identity immediately so the response
-		// callback inserts the loose tool call on the compacted side before its
-		// result is persisted.
-		m.resetPendingAssistantAfterCompaction()
+		// A carried streaming row is already on the active side of the boundary.
+		if !carry {
+			m.resetPendingAssistantAfterCompaction()
+		}
 		m.queueCompactionForUI(msg)
 		return nil
 	}
@@ -487,6 +491,9 @@ func (m *Model) conversationMessages() []core.Message {
 // reaches startStream must not linger as a running row, so a displaced claim is
 // released.
 func (m *Model) claimPendingTurnLease() error {
+	if m.chatTransitionBusy() {
+		return errors.New("previous work has not settled after interruption")
+	}
 	lease, err := m.acquireTurnLease(m.rootContext(), m.SessionID())
 	if err != nil {
 		return err
@@ -498,6 +505,13 @@ func (m *Model) claimPendingTurnLease() error {
 }
 
 func (m *Model) sendMessage(content string) (tea.Model, tea.Cmd) {
+	return m.sendUserTurn(content, nil)
+}
+
+func (m *Model) sendUserTurn(content string, persistent *core.PersistentTurn) (tea.Model, tea.Cmd) {
+	if m.fileLoad != nil {
+		return m.showFooterWarning(attachmentBusy)
+	}
 	if m.directShellRun != nil {
 		return m.showFooterWarning("Wait for the shell command to finish or press Esc to cancel it.")
 	}
@@ -509,7 +523,7 @@ func (m *Model) sendMessage(content string) (tea.Model, tea.Cmd) {
 		m.hideMentionPopup()
 		return m.showFooterError(err.Error())
 	}
-	content = m.expandedPastePlaceholders(content)
+	original, content := content, m.expandedPastePlaceholders(content)
 
 	m.selection = Selection{}
 	m.interruptNotice = ""
@@ -523,6 +537,10 @@ func (m *Model) sendMessage(content string) (tea.Model, tea.Cmd) {
 	if err := m.claimPendingTurnLease(); err != nil {
 		return m.showFooterWarning(turnLeaseRefusal(err))
 	}
+	if m.store == nil && len(m.pendingSteering) != 0 && !m.streaming {
+		m.processUnsent().Keep(m.SessionID(), m.drainPendingSteering())
+		m.clearPendingSteering()
+	}
 	var preSendCmds []tea.Cmd
 	if cmd := m.applyPendingStreamModelSwitch(); cmd != nil {
 		preSendCmds = append(preSendCmds, cmd)
@@ -533,20 +551,8 @@ func (m *Model) sendMessage(content string) (tea.Model, tea.Cmd) {
 	// delegation part is converted to provider text only at the provider boundary;
 	// renderers, exports, FTS, resume UI, and prompt history never infer hidden
 	// content by stripping arbitrary text.
-	displayText := content
-	var fileNames []string
-	var explicitFiles string
-
-	if len(m.files) > 0 {
-		var filesContent strings.Builder
-		filesContent.WriteString("\n\n" + llm.EmbeddedFileIntro + "\n\n")
-		for _, f := range m.files {
-			fileNames = append(fileNames, f.Name)
-			filesContent.WriteString(llm.FormatEmbeddedFileText(f.Name, "text/plain", f.Content))
-		}
-		explicitFiles = filesContent.String()
-		displayText += explicitFiles
-	}
+	fileParts, explicitFiles, fileDisplay, fileNames := m.explicitAttachmentParts()
+	displayText := content + fileDisplay
 
 	mentionContext, mentionLabels := m.eagerMentionContext(content)
 	fileNames = append(fileNames, mentionLabels...)
@@ -554,14 +560,15 @@ func (m *Model) sendMessage(content string) (tea.Model, tea.Cmd) {
 	imageLabels := m.imageAttachmentLabels()
 	parts := m.imagePartList()
 	if content != "" {
-		parts = append(parts, core.Part{Type: core.PartText, Text: content})
+		parts = append(parts, core.UserPromptPart(original, content))
 	}
 	if delegationContext != "" {
 		parts = append(parts, core.Part{Type: core.PartAgentMention, Text: delegationContext})
 	}
 	if explicitFiles != "" {
-		parts = append(parts, core.Part{Type: core.PartText, Text: explicitFiles})
+		parts = append(parts, core.UserPromptPart("", explicitFiles))
 	}
+	parts = append(parts, fileParts...)
 	if mentionContext != "" {
 		parts = append(parts, core.Part{Type: core.PartFile, Text: mentionContext})
 	}
@@ -621,7 +628,7 @@ func (m *Model) sendMessage(content string) (tea.Model, tea.Cmd) {
 			fmt.Sprintf("[with: %s]", strings.Join(attachmentNames, ", "))))
 	}
 	// tea.Println adds newline, no need for extra
-	return m.beginUserResponse(content, userDisplay.String(), preSendCmds)
+	return m.beginResponse(content, userDisplay.String(), preSendCmds, nil, persistent)
 }
 
 type streamGoalElapsedMsg struct {
@@ -674,10 +681,10 @@ func (m *Model) refreshStreamGoalElapsed(streamStarted time.Time) tea.Cmd {
 // own structured, literal command result without re-running composer semantics
 // such as @ mentions, pasted placeholders, or attachment expansion.
 func (m *Model) beginUserResponse(content, userDisplay string, preSendCmds []tea.Cmd) (tea.Model, tea.Cmd) {
-	return m.beginResponse(content, userDisplay, preSendCmds, nil)
+	return m.beginResponse(content, userDisplay, preSendCmds, nil, nil)
 }
 
-func (m *Model) beginResponse(content, userDisplay string, preSendCmds []tea.Cmd, barrier *agentBarrierTurn) (tea.Model, tea.Cmd) {
+func (m *Model) beginResponse(content, userDisplay string, preSendCmds []tea.Cmd, barrier *agentBarrierTurn, persistent *core.PersistentTurn) (tea.Model, tea.Cmd) {
 	if barrier == nil {
 		// Clear input and attachments
 		m.resetPromptHistory()
@@ -742,7 +749,7 @@ func (m *Model) beginResponse(content, userDisplay string, preSendCmds []tea.Cmd
 	m.smoothTickPending = false
 	m.streamRenderTickPending = false
 
-	start := m.startStreamTurn(content, barrier)
+	start := m.startStreamTurn(content, barrier, persistent)
 	if barrier != nil && barrier.background {
 		return m, start
 	}
@@ -773,13 +780,26 @@ func (m *Model) beginResponse(content, userDisplay string, preSendCmds []tea.Cmd
 }
 
 func (m *Model) startStream(content string) tea.Cmd {
-	return m.startStreamTurn(content, nil)
+	return m.startStreamTurn(content, nil, nil)
 }
 
-func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.Cmd {
+func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn, persistent *core.PersistentTurn) tea.Cmd {
 	continuation := m.reloadContinuation
+	if m.chatTurnStopped() {
+		continuation = nil
+	}
 	m.reloadContinuation = nil
 	steeringOperationID := m.steeringHandoff
+	sessionID := m.SessionID()
+	fail := func(generation uint64, err error) tea.Msg {
+		if steeringOperationID != "" {
+			if coordinator := m.mainRunManager.steeringCoordinator(sessionID); coordinator != nil && coordinator.ID == steeringOperationID {
+				coordinator.Cancel()
+			}
+			return steeringStartFailedMsg{generation: generation, operationID: steeringOperationID, err: err}
+		}
+		return streamEventMsg{event: ui.ErrorEvent(err), generation: generation}
+	}
 	runID := "tui-run-" + session.NewID()
 	if steeringOperationID != "" {
 		runID = "tui-rush-" + steeringOperationID
@@ -791,11 +811,11 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.C
 		ctx, release, err = restart.Default.Activity(ctx)
 		if err != nil {
 			m.releaseTurnLease(m.pendingTurnLease.Swap(nil), session.ResponseRunCancelled)
-			return func() tea.Msg { return streamEventMsg{event: ui.ErrorEvent(err), generation: m.streamGeneration} }
+			msg := fail(m.streamGeneration, err)
+			return func() tea.Msg { return msg }
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	sessionID := m.SessionID()
 	m.streamGeneration++
 	m.discardPendingCompactionsBeforeGeneration(m.streamGeneration)
 	streamGeneration := m.streamGeneration
@@ -816,7 +836,7 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.C
 		defer release()
 		lease, err := m.claimStreamTurnLease(ctx, sessionID)
 		if err != nil {
-			return streamEventMsg{event: ui.ErrorEvent(fmt.Errorf("%s: %w", turnLeaseRefusal(err), err)), generation: streamGeneration}
+			return fail(streamGeneration, fmt.Errorf("%s: %w", turnLeaseRefusal(err), err))
 		}
 		// Mark session as active when starting a new stream
 		if m.store != nil && m.sess != nil {
@@ -884,6 +904,7 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.C
 		m.engine.ClearPendingRequestServiceTier()
 		serviceTier, serviceTierSet := m.currentServiceTier()
 		req := core.Request{
+			Persistent:              persistent,
 			Resume:                  continuation,
 			SessionID:               m.sess.ID,
 			CacheRoutingID:          m.sess.CacheRoutingID,
@@ -943,6 +964,7 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.C
 		}
 		runWithAdapter := func(runCtx context.Context, streamAdapter *ui.StreamAdapter) {
 			runCtx = session.WithModelSelectionRecording(runCtx, m.store, req.SessionID)
+			runCtx = sessionrecall.Bind(runCtx, m.store, req.SessionID, agents.SessionHistoryIdentity(m.currentAgent))
 			if err := agentbarrier.CheckRun(runCtx); err != nil {
 				streamAdapter.EmitErrorAndClose(err)
 				return
@@ -952,6 +974,7 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.C
 				searchEnabled := m.searchEnabled
 				forceExternalSearch := m.forceExternalSearch
 				runReq := runpkg.Request{
+					Persistent:                persistent,
 					Continuation:              continuation,
 					Platform:                  runpkg.PlatformChat,
 					AgentName:                 m.agentName,
@@ -1008,10 +1031,11 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.C
 		if m.mainRunManager != nil {
 			if err := ctx.Err(); err != nil && (barrier == nil || !explicitStop.Load()) {
 				m.releaseTurnLease(lease, session.ResponseRunCancelled)
-				return streamEventMsg{event: ui.ErrorEvent(err), generation: streamGeneration}
+				return fail(streamGeneration, err)
 			}
-			runSessionID := req.SessionID
+			runSessionID, runEngine := req.SessionID, m.engine
 			snapshot, err := m.mainRunManager.Start(runSessionID, MainRunExecution{
+				Engine:              runEngine,
 				Reloadable:          m.reloadEnabled,
 				AgentBarrier:        barrier != nil,
 				UserStop:            explicitStop,
@@ -1070,21 +1094,15 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.C
 						emit(event)
 					}
 					<-done
+					// Keep the durable turn lease renewed while interrupted work settles.
+					if explicitStop.Load() {
+						_ = runpkg.InterruptConversation(runEngine, runSessionID, nil)(settleCtx)
+					}
 					return agentbarrier.Complete(runCtx, settleCtx, m.mainRunManager.ctx, session.AsAgentRunDeliveryStore(m.store), explicitStop, barrier.offeredEvents(), runErr)
 				},
 				Finalize: func(runErr error) { m.finalizeMainRunTurn(lease, runSessionID, runErr) },
 				QueueSteering: func(steering engine.QueuedSteering) engine.SteeringQueueStatus {
-					steering.Message.ClientMessageID = steering.ID
-					if store, ok := session.AsPendingSteeringStore(m.store); ok {
-						persistCtx, persistCancel := context.WithTimeout(context.Background(), 4*time.Second)
-						err := store.SavePendingSteering(persistCtx, session.PendingSteering{SessionID: runSessionID, ID: steering.ID, Message: steering.Message, DisplayText: steering.DisplayText, Origin: steering.Origin, AttachmentSummary: core.MessageAttachmentSummary(steering.Message)})
-						persistCancel()
-						if err != nil {
-							return engine.SteeringQueueRunFinished
-						}
-					}
-					_, status := m.engine.QueueSteeringWithStatus(steering)
-					return status
+					return agentbarrier.QueueSteering(runEngine, m.store, runSessionID, steering)
 				},
 				CancelSteering: func(id string) bool {
 					if store, ok := session.AsPendingSteeringStore(m.store); ok {
@@ -1094,13 +1112,10 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.C
 							return false
 						}
 					}
-					return m.engine.CancelSteering(id)
+					return runEngine.CancelSteering(id)
 				},
-				DiscardSteering: func() {
-					m.engine.DiscardPendingSteering()
-				},
-				ListSteering:    m.engine.ListPendingSteering,
-				DrainSteering:   m.engine.DrainSteering,
+				ListSteering:    runEngine.ListPendingSteering,
+				DrainSteering:   runEngine.DrainSteering,
 				AnchorMessageID: m.activeBranchAnchorID,
 				Boundary:        boundary,
 			})
@@ -1108,10 +1123,7 @@ func (m *Model) startStreamTurn(content string, barrier *agentBarrierTurn) tea.C
 				cancel()
 				// A rejected start never reaches Finalize, so the claim is released here.
 				m.releaseTurnLease(lease, session.ResponseRunCancelled)
-				if steeringOperationID != "" {
-					return steeringStartFailedMsg{generation: streamGeneration, operationID: steeringOperationID, err: err}
-				}
-				return streamEventMsg{event: ui.ErrorEvent(err), generation: streamGeneration}
+				return fail(streamGeneration, err)
 			}
 			cancel()
 			return mainRunStartedMsg{sessionID: runSessionID, runID: snapshot.RunID, generation: streamGeneration}

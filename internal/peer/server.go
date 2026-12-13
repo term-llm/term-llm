@@ -208,12 +208,15 @@ func (sc *serverConn) onMessage(msg webrtc.DataChannelMessage) {
 
 // reply sends a complete short response without blocking the read loop.
 func (sc *serverConn) reply(id string, status int, msg string) {
-	sc.background(func() { writeError(newResponseWriter(sc.ctx, sc.conn, id, false, nil), status, msg) })
+	sc.background(func(release func()) {
+		writeError(newResponseWriter(sc.ctx, sc.conn, id, false, nil), status, msg, release)
+	})
 }
 
-// background runs a bounded control send off the read loop; when the bound
-// is exhausted the peer is not draining replies and the channel is closed.
-func (sc *serverConn) background(fn func()) {
+// background runs a bounded control send off the read loop. The sender must
+// release its slot when it commits response_end, not when its goroutine exits.
+// Close the channel if the peer isn't draining pending replies.
+func (sc *serverConn) background(fn func(release func())) {
 	sc.mu.Lock()
 	if sc.closing {
 		sc.mu.Unlock()
@@ -231,8 +234,9 @@ func (sc *serverConn) background(fn func()) {
 	sc.mu.Unlock()
 	go func() {
 		defer sc.wg.Done()
-		defer func() { <-sc.replies }()
-		fn()
+		release := sync.OnceFunc(func() { <-sc.replies })
+		defer release() // Also release if the terminal send is canceled.
+		fn(release)
 	}()
 }
 
@@ -244,8 +248,8 @@ func (sc *serverConn) startRequest(f *Frame) {
 	}
 	if _, dup := sc.streams[f.ID]; dup {
 		sc.mu.Unlock()
-		sc.background(func() {
-			_ = sc.conn.send(sc.ctx, &Frame{Type: TypeResponseEnd, ID: f.ID, Error: "duplicate request id"})
+		sc.background(func(release func()) {
+			_ = sc.conn.sendWithCommit(sc.ctx, &Frame{Type: TypeResponseEnd, ID: f.ID, Error: "duplicate request id"}, release)
 		})
 		return
 	}
@@ -264,23 +268,24 @@ func (sc *serverConn) startRequest(f *Frame) {
 
 	go func() {
 		defer sc.wg.Done()
-		defer func() {
+		defer cancel()
+		release := sync.OnceFunc(func() {
 			sc.mu.Lock()
 			delete(sc.streams, f.ID)
-			sc.mu.Unlock()
-			cancel()
 			<-sc.srv.sem
-		}()
-		sc.serve(ctx, f, trace)
+			sc.mu.Unlock()
+		})
+		defer release()
+		sc.serve(ctx, f, trace, release)
 	}()
 }
 
-func (sc *serverConn) serve(ctx context.Context, f *Frame, trace *requestDiagnostics) {
+func (sc *serverConn) serve(ctx context.Context, f *Frame, trace *requestDiagnostics, release func()) {
 	cfg := &sc.srv.cfg
 	rw := newResponseWriter(ctx, sc.conn, f.ID, f.Method == http.MethodHead, trace)
 	req, status, err := sc.buildRequest(ctx, f)
 	if err != nil {
-		writeError(rw, status, err.Error())
+		writeError(rw, status, err.Error(), release)
 		return
 	}
 	if trace != nil {
@@ -291,11 +296,11 @@ func (sc *serverConn) serve(ctx context.Context, f *Frame, trace *requestDiagnos
 			if p != http.ErrAbortHandler {
 				cfg.Logf("peer: handler panic serving %s %s: %v", f.Method, req.URL.Path, p)
 			}
-			rw.abort("internal error")
+			rw.abort("internal error", release)
 		}
 	}()
 	cfg.Handler.ServeHTTP(rw, req)
-	rw.finish("")
+	rw.finish("", release)
 }
 
 // buildRequest applies the session gate, request validation and route
@@ -359,7 +364,7 @@ func requestsWebSocket(header http.Header) bool {
 	return false
 }
 
-func writeError(rw *responseWriter, status int, msg string) {
+func writeError(rw *responseWriter, status int, msg string, release func()) {
 	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	rw.Header().Set("X-Content-Type-Options", "nosniff")
 	switch status {
@@ -370,5 +375,5 @@ func writeError(rw *responseWriter, status int, msg string) {
 	}
 	rw.WriteHeader(status)
 	_, _ = io.WriteString(rw, msg+"\n")
-	rw.finish("")
+	rw.finish("", release)
 }

@@ -2,12 +2,11 @@ package agyacp
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
+	"github.com/term-llm/term-llm/internal/llm/providers/mcpcontent"
 	"github.com/term-llm/term-llm/internal/mcphttp"
 )
 
@@ -144,37 +143,32 @@ func (p *Provider) executeTool(ctx context.Context, name string, args json.RawMe
 	}
 	return p.formatResult(result.Result, t.sessionDir)
 }
+
+// formatResult keeps the tool's text/image order when the text fits the output
+// budget. Spilled text cannot be split around images, so it leads them instead.
 func (p *Provider) formatResult(output core.ToolOutput, sessionDir string) (mcphttp.ToolResult, error) {
+	parts := mcpcontent.Parts(output.ContentParts, output.Content)
 	text := output.Content
-	if len(output.ContentParts) > 0 {
-		var joined strings.Builder
-		for _, part := range output.ContentParts {
-			if part.Type == core.ToolContentPartText {
-				joined.WriteString(part.Text)
-				joined.WriteByte('\n')
-			}
-		}
-		if joined.Len() > 0 {
-			text = joined.String()
-		}
+	if joined := mcpcontent.Text(parts); joined != "" {
+		text = joined
 	}
 	content, err := budgetText(sessionDir, text, p.outputBudget.LoadAsInt())
 	if err != nil {
 		return mcphttp.ToolResult{}, err
 	}
 	result := mcphttp.ToolResult{Content: content, IsError: output.IsError || output.TimedOut}
-	for _, part := range output.ContentParts {
-		if part.Type != core.ToolContentPartImageData || part.ImageData == nil {
-			continue
+	if !mcpcontent.HasImage(parts) {
+		return result, nil
+	}
+	if content == text {
+		result.Parts = parts
+		return result, nil
+	}
+	result.Parts = []mcphttp.ContentPart{{Type: mcphttp.ContentPartText, Text: content}}
+	for _, part := range parts {
+		if part.Type == mcphttp.ContentPartImage {
+			result.Parts = append(result.Parts, part)
 		}
-		data, err := base64.StdEncoding.DecodeString(part.ImageData.Base64)
-		if err != nil {
-			return mcphttp.ToolResult{}, fmt.Errorf("decode tool image: %w", err)
-		}
-		if len(result.Parts) == 0 {
-			result.Parts = append(result.Parts, mcphttp.ContentPart{Type: mcphttp.ContentPartText, Text: content})
-		}
-		result.Parts = append(result.Parts, mcphttp.ContentPart{Type: mcphttp.ContentPartImage, Data: data, MIMEType: part.ImageData.MediaType})
 	}
 	return result, nil
 }

@@ -11,12 +11,14 @@ import (
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
 	"github.com/term-llm/term-llm/internal/app/runtime"
 	"github.com/term-llm/term-llm/internal/app/serve/authorship"
+	"github.com/term-llm/term-llm/internal/app/serve/autotitle"
 	"github.com/term-llm/term-llm/internal/app/serve/browserauth"
 	"github.com/term-llm/term-llm/internal/app/serve/mentionsearch"
 	"github.com/term-llm/term-llm/internal/app/serve/modelcatalog"
 	"github.com/term-llm/term-llm/internal/app/serve/notification"
 	"github.com/term-llm/term-llm/internal/app/serve/sharing"
 	serveshell "github.com/term-llm/term-llm/internal/app/serve/shell"
+	"github.com/term-llm/term-llm/internal/app/serve/webagents"
 	"github.com/term-llm/term-llm/internal/app/serve/widgetweb"
 	"github.com/term-llm/term-llm/internal/app/uploads"
 	"github.com/term-llm/term-llm/internal/config"
@@ -48,6 +50,7 @@ type serveServer struct {
 	sessionMgr               *serveSessionManager
 	jobsV2                   *jobsV2Manager
 	cfgRef                   *config.Config
+	agentChoices             webagents.Choices
 	providerCreds            llm.ProviderCredentialCache
 	store                    session.Store
 	sessionStore             runtime.SessionStoreOverrides
@@ -107,20 +110,14 @@ type serveServer struct {
 	titleProviderFactory     func(*config.Config) (core.Provider, error)
 	autoTitleProviderFactory func(string) (core.Provider, error)
 
-	autoTitleMu              sync.Mutex
-	autoTitleFlights         map[string]struct{}
-	autoTitleAttempts        map[string]serveAutoTitleAttempt
-	autoTitleSlots           chan struct{}
-	autoTitleCtx             context.Context
-	autoTitleCancel          context.CancelFunc
-	autoTitleWG              sync.WaitGroup
-	autoTitleStopping        bool
+	autoTitles               autotitle.Group
 	pathNotesProviderFactory func(providerName, model string) (core.Provider, error)
 	widgetEndpoints          widgetweb.Endpoints
 	notifications            notification.Endpoints
 	extensions               *serveExtensions
 	indexHTMLMu              sync.Mutex
 	cachedIndexHTML          []byte
+	cachedIndexAgentChoices  *webagents.ChoiceSnapshot
 	worktreeRootOnce         sync.Once
 	worktreeRoot             string
 	worktreeRootErr          error

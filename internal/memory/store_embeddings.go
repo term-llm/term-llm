@@ -153,34 +153,46 @@ func cosineSimilarityBinaryPayload(queryVec []float64, payload []byte) (float64,
 	return dotProduct / denom, nil
 }
 
-// UpsertEmbedding inserts or updates an embedding vector for a fragment.
+// UpsertEmbedding inserts or updates an embedding without checking the source.
+// Use UpsertEmbeddingForContent for asynchronous work, including mining.
 func (s *Store) UpsertEmbedding(ctx context.Context, fragmentID, provider, model string, dims int, vec []float64) error {
+	_, err := s.upsertEmbedding(ctx, fragmentID, nil, provider, model, dims, vec)
+	return err
+}
+
+// UpsertEmbeddingForContent stores an asynchronous embedding only if the
+// fragment still exists with the text from which the vector was generated.
+func (s *Store) UpsertEmbeddingForContent(ctx context.Context, fragmentID, content, provider, model string, dims int, vec []float64) (bool, error) {
+	return s.upsertEmbedding(ctx, fragmentID, &content, provider, model, dims, vec)
+}
+
+func (s *Store) upsertEmbedding(ctx context.Context, fragmentID string, content *string, provider, model string, dims int, vec []float64) (bool, error) {
 	fragmentID = strings.TrimSpace(fragmentID)
 	provider = strings.TrimSpace(provider)
 	model = strings.TrimSpace(model)
 	if fragmentID == "" {
-		return fmt.Errorf("fragment_id is required")
+		return false, fmt.Errorf("fragment_id is required")
 	}
 	if provider == "" {
-		return fmt.Errorf("provider is required")
+		return false, fmt.Errorf("provider is required")
 	}
 	if model == "" {
-		return fmt.Errorf("model is required")
+		return false, fmt.Errorf("model is required")
 	}
 	if len(vec) == 0 {
-		return fmt.Errorf("vector cannot be empty")
+		return false, fmt.Errorf("vector cannot be empty")
 	}
 	if dims <= 0 {
 		dims = len(vec)
 	}
 	if len(vec) != dims {
-		return fmt.Errorf("vector dimensions mismatch: got %d values, dims=%d", len(vec), dims)
+		return false, fmt.Errorf("vector dimensions mismatch: got %d values, dims=%d", len(vec), dims)
 	}
 
 	payload := encodeEmbeddingVector(vec)
 	summary := summarizeEmbeddingSearchVector(vec)
 
-	_, err := s.db.ExecContext(ctx, `
+	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO memory_embeddings(
 			fragment_id,
 			provider,
@@ -199,7 +211,8 @@ func (s *Store) UpsertEmbedding(ctx context.Context, fragmentID, provider, model
 			search_vector_norm,
 			embedded_at
 		)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		WHERE ? IS NULL OR EXISTS (SELECT 1 FROM memory_fragments WHERE id = ? AND content = ?)
 		ON CONFLICT(fragment_id, provider, model) DO UPDATE SET
 			dimensions = excluded.dimensions,
 			vector = excluded.vector,
@@ -229,11 +242,15 @@ func (s *Store) UpsertEmbedding(ctx context.Context, fragmentID, provider, model
 		summary.prefix[7],
 		summary.tailNorm,
 		summary.vectorNorm,
-		time.Now())
+		time.Now(), content, fragmentID, content)
 	if err != nil {
-		return fmt.Errorf("upsert embedding: %w", err)
+		return false, fmt.Errorf("upsert embedding: %w", err)
 	}
-	return nil
+	written, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("get embedding rows written: %w", err)
+	}
+	return written > 0, nil
 }
 
 // GetEmbedding fetches a stored embedding vector for a fragment+provider+model.

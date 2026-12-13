@@ -12,7 +12,6 @@ import (
 	"github.com/term-llm/term-llm/internal/app/serve/filechanges"
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/app/uploads"
-	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
 )
@@ -188,66 +187,12 @@ func parseUserMessageContent(content json.RawMessage) (core.Message, error) {
 					return core.Message{}, err
 				}
 				llmParts = append(llmParts, refPart)
-			case "input_image", "image_url":
-				if len(part["upload_id"]) != 0 {
-					return core.Message{}, fmt.Errorf("%w: use input_upload for references", uploads.ErrInvalidUpload)
-				}
-				imageURL := jsonImageURL(part["image_url"])
-				filename := jsonString(part["filename"])
-				if !strings.HasPrefix(imageURL, "data:") {
-					return core.Message{}, fmt.Errorf("attachment %q must use an inline data URL", filename)
-				}
-				mt, b64 := uploads.ParseDataURL(imageURL)
-				mt = uploads.NormalizeMediaType(filename, mt, nil)
-				if mt == "" || b64 == "" {
-					return core.Message{}, fmt.Errorf("attachment %q has an empty or malformed data URL", filename)
-				}
-				if uploads.IsLLMImageType(mt) {
-					if filename == "" {
-						filename = "image"
-					}
-
-					b64 = uploads.StripBase64Newlines(b64)
-					raw, err := uploads.DecodeFile(filename, b64)
-					if err != nil {
-						return core.Message{}, fmt.Errorf("decode attachment %q: %w", filename, err)
-					}
-					path, err := uploads.SaveBytes(filename, raw)
-					if err != nil {
-						return core.Message{}, fmt.Errorf("save attachment %q: %w", filename, err)
-					}
-
-					llmParts = append(llmParts, uploads.ImagePart(raw, mt, path))
-				} else {
-					filePart, err := parseUploadedFilePart(filename, mt, b64)
-					if err != nil {
-						return core.Message{}, err
-					}
-					llmParts = append(llmParts, filePart)
-				}
-			case "input_file":
-				if len(part["upload_id"]) != 0 {
-					return core.Message{}, fmt.Errorf("%w: use input_upload for references", uploads.ErrInvalidUpload)
-				}
-				fileData := jsonString(part["file_data"])
-				filename := jsonString(part["filename"])
-				if filename == "" {
-					filename = "upload"
-				}
-				displayFilename := llm.EmbeddedFileDisplayName(filename)
-				if !strings.HasPrefix(fileData, "data:") {
-					return core.Message{}, fmt.Errorf("attachment %q must use an inline data URL", displayFilename)
-				}
-				mt, b64 := uploads.ParseDataURL(fileData)
-				mt = uploads.NormalizeMediaType(displayFilename, mt, nil)
-				if mt == "" || b64 == "" {
-					return core.Message{}, fmt.Errorf("attachment %q has an empty or malformed data URL", displayFilename)
-				}
-				filePart, err := parseUploadedFilePart(displayFilename, mt, b64)
+			case "input_image", "image_url", "input_file":
+				attachment, err := uploads.ParseInlinePart(partType, part)
 				if err != nil {
 					return core.Message{}, err
 				}
-				llmParts = append(llmParts, filePart)
+				llmParts = append(llmParts, attachment)
 			}
 		}
 		if len(llmParts) > 0 {
@@ -264,19 +209,6 @@ func parseUserMessageContent(content json.RawMessage) (core.Message, error) {
 		}
 	}
 	return core.UserText(extractItemContent(content)), nil
-}
-
-func jsonImageURL(raw json.RawMessage) string {
-	if s := jsonString(raw); s != "" {
-		return s
-	}
-	var value struct {
-		URL string `json:"url"`
-	}
-	if err := json.Unmarshal(raw, &value); err == nil {
-		return strings.TrimSpace(value.URL)
-	}
-	return ""
 }
 
 var jsonString = wire.JSONStringValue
@@ -355,19 +287,6 @@ func sanitizeID(s string) string {
 
 func randomSuffix() string { return wire.RandomSuffix() }
 
-// parseUploadedFilePart stores any file independently of provider comprehension.
-// Providers decide whether FileData can travel natively; Text is the safe fallback.
 func parseUploadedFilePart(filename, mediaType, b64 string) (core.Part, error) {
-	filename = llm.EmbeddedFileDisplayName(filename)
-	b64 = uploads.StripBase64Newlines(b64)
-	raw, err := uploads.DecodeFile(filename, b64)
-	if err != nil {
-		return core.Part{}, fmt.Errorf("decode attachment %q: %w", filename, err)
-	}
-	mediaType = uploads.NormalizeMediaType(filename, mediaType, raw)
-	path, err := uploads.SaveBytes(filename, raw)
-	if err != nil {
-		return core.Part{}, fmt.Errorf("save attachment %q: %w", filename, err)
-	}
-	return uploads.FilePart(filename, mediaType, path, raw, b64), nil
+	return uploads.ParseUploadedFilePart(filename, mediaType, b64)
 }
