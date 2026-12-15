@@ -1,6 +1,7 @@
 package webagents
 
 import (
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -16,8 +17,9 @@ type Choices struct {
 }
 
 type ChoiceSnapshot struct {
-	Names           []string
-	ApprovalActions map[string]bool
+	Names            []string
+	ApprovalActions  map[string]bool
+	AllowProjectChat bool
 }
 
 func (c *Choices) Load() *ChoiceSnapshot { return c.current.Load() }
@@ -27,6 +29,8 @@ func (c *Choices) Initialize(names []string, cfg *config.Config, toolsFlag strin
 	c.current.Store(&ChoiceSnapshot{
 		Names:           append([]string{}, names...),
 		ApprovalActions: DraftApprovalActions(cfg, toolsFlag, toolsSet),
+		// Only an explicit --tools all opts into agentless project chats.
+		AllowProjectChat: toolsSet && strings.TrimSpace(toolsFlag) == "all",
 	})
 }
 

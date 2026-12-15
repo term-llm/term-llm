@@ -294,6 +294,7 @@ export function Settings() {
                       agentNames: store.runtime.agentNames.value,
                       common: agentPickerCommon(store.config.agentPickerCommon),
                       projectActive: Boolean(store.activeProjectId.value),
+                      allowProjectChat: store.config.allowProjectChat,
                     }).options.map((option) => (
                       <option value={option.value} key={option.value}>
                         {option.label}

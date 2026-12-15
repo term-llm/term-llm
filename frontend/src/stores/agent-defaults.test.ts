@@ -86,15 +86,25 @@ describe('new-chat agent resolution', () => {
     expect(store.agentAutomatic.value).toBe(false);
   });
 
-  it('preserves explicit Chat when a project is selected', () => {
-    const store = createStore();
+  it('preserves explicit Chat when selecting a project with --tools all', () => {
+    const store = createStore({ allowProjectChat: true });
     store.setAgentChoice({ kind: 'chat' });
     expect(store.effectiveAgent.value).toBe('');
     store.newChat(true, 'p1');
     expect(store.agentChat.value).toBe(true);
     expect(store.effectiveAgent.value).toBe('');
-    expect(store.resolvedAgentLabel.value).toBe('No agent');
+    expect(store.resolvedAgentLabel.value).toBe('Chat');
     expect(store.agentAutomatic.value).toBe(false);
+  });
+
+  it('replaces explicit Chat when a project is selected', () => {
+    const store = createStore();
+    store.setAgentChoice({ kind: 'chat' });
+    expect(store.effectiveAgent.value).toBe('');
+    store.newChat(true, 'p1');
+    expect(store.agentChat.value).toBe(false);
+    expect(store.effectiveAgent.value).toBe('developer');
+    expect(store.agentAutomatic.value).toBe(true);
   });
 
   it('labels Automatic with what it resolves to, not the explicit choice', () => {
@@ -117,16 +127,16 @@ describe('new-chat agent resolution', () => {
     expect(store.resolvedAgentLabel.value).toBe('pinned-agent');
   });
 
-  it('restores the explicit no agent choice in a project', () => {
+  it('resolves a restored project default even when Chat was persisted explicitly', () => {
     const first = createStore();
     first.setAgentChoice({ kind: 'chat' });
     const reloaded = createStore();
     expect(reloaded.agentChat.value).toBe(true);
     reloaded.activeProjectId.value = 'p1';
-    expect(reloaded.effectiveAgent.value).toBe('');
-    expect(reloaded.agentAutomatic.value).toBe(false);
+    expect(reloaded.effectiveAgent.value).toBe('developer');
+    expect(reloaded.agentAutomatic.value).toBe(true);
     expect(agentPreferenceValue(reloaded.selectedAgent.value, reloaded.agentAutomatic.value)).toBe(
-      'chat',
+      'auto',
     );
   });
 
@@ -183,12 +193,14 @@ describe('new-chat agent request values', () => {
   });
 
   it.each([
-    { kind: 'auto', agent: 'developer' },
-    { kind: 'chat', agent: '' },
+    { allowProjectChat: false, kind: 'auto', agent: 'developer' },
+    { allowProjectChat: false, kind: 'chat', agent: 'developer' },
+    { allowProjectChat: true, kind: 'auto', agent: 'developer' },
+    { allowProjectChat: true, kind: 'chat', agent: '' },
   ] as const)(
-    'sends agent $agent for a project first submit with choice $kind',
-    async ({ kind, agent }) => {
-      const store = createStore();
+    'sends the project agent for $kind (allowProjectChat: $allowProjectChat)',
+    async ({ allowProjectChat, kind, agent }) => {
+      const store = createStore({ allowProjectChat });
       store.sessions.value = [];
       store.activeSessionId.value = '';
       store.activeProjectId.value = 'p1';

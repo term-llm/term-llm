@@ -124,7 +124,7 @@ describe('new-chat agent picker', () => {
     expect(container.querySelectorAll('.chip-popover-separator')).toHaveLength(1);
   });
 
-  it('offers No agent alongside the project default and keeps the project selected', async () => {
+  it('switches to the project default when a project is selected and back to Chat', async () => {
     const store = draftStore();
     render(
       <StoreContext.Provider value={store}>
@@ -142,14 +142,8 @@ describe('new-chat agent picker', () => {
     expect(store.effectiveAgent.value).toBe('developer');
 
     await userEvent.click(screen.getByRole('button', { name: 'Choose agent for new chat' }));
-    await userEvent.click(screen.getByRole('option', { name: 'No agent' }));
-    expect(screen.getByRole('button', { name: 'Choose agent for new chat' })).toHaveTextContent(
-      'AgentNo agent',
-    );
-    expect(screen.getByRole('button', { name: 'Choose chat or project' })).toHaveTextContent(
-      'ProjectAlpha',
-    );
-    expect(store.effectiveAgent.value).toBe('');
+    expect(screen.queryByRole('option', { name: 'Chat' })).toBeNull();
+    await userEvent.keyboard('{Escape}');
 
     await userEvent.click(screen.getByRole('button', { name: 'Choose chat or project' }));
     await userEvent.click(screen.getByRole('option', { name: 'No project' }));
@@ -159,6 +153,23 @@ describe('new-chat agent picker', () => {
       ),
     );
     expect(store.selectedAgent.value).toBe('');
+  });
+
+  it('offers Chat without dropping the project when launched with --tools all', async () => {
+    const store = draftStore({ allowProjectChat: true });
+    store.newChat(true, 'p1');
+    render(
+      <StoreContext.Provider value={store}>
+        <Transcript />
+      </StoreContext.Provider>,
+    );
+    const agent = await screen.findByRole('button', { name: 'Choose agent for new chat' });
+    expect(agent).toHaveTextContent('Agentdeveloper');
+    await userEvent.click(agent);
+    await userEvent.click(screen.getByRole('option', { name: 'Chat' }));
+    expect(agent).toHaveTextContent('AgentChat');
+    expect(store.activeProjectId.value).toBe('p1');
+    expect(store.effectiveAgent.value).toBe('');
   });
 
   it('marks an auto-resolved agent explicit when it is chosen from the picker', async () => {

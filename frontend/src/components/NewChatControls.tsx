@@ -33,6 +33,7 @@ export function NewChatControls() {
         agentNames: store.runtime.agentNames.value,
         common: agentPickerCommon(store.config.agentPickerCommon),
         projectActive,
+        allowProjectChat: store.config.allowProjectChat,
       });
   if (menu && !menu.options.some((option) => option.value === agentValue))
     menu.options.unshift({ value: agentValue, label: 'Automatic' });

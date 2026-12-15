@@ -63,8 +63,7 @@ func (s *serveServer) agentAvailable(name string) bool {
 }
 
 func (s *serveServer) appendAgentGlobals(head string) string {
-	choices := s.currentAgentChoices()
-	return webagents.AppendGlobals(head, s.cfg.agentName, choices.Names, s.cfg.webAgents, choices.ApprovalActions)
+	return webagents.AppendGlobals(head, s.cfg.agentName, s.cfg.webAgents, s.currentAgentChoices())
 }
 
 func webDefaultAgentOverride(opts *Options, flags FlagState) *string {

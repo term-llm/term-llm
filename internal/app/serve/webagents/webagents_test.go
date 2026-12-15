@@ -67,9 +67,33 @@ func TestResolvePreservesExplicitEmptyCommonThroughGlobals(t *testing.T) {
 	if settings.PickerCommon == nil || len(settings.PickerCommon) != 0 {
 		t.Fatalf("explicit empty common = %#v, want a non-nil empty list", settings.PickerCommon)
 	}
-	snippet := AppendGlobals("", settings.ProjectDefaultAgent, nil, settings, nil)
+	snippet := AppendGlobals("", settings.ProjectDefaultAgent, settings, ChoiceSnapshot{})
 	if !strings.Contains(snippet, `TERM_LLM_AGENT_PICKER_COMMON=[]`) {
 		t.Fatalf("globals = %q, want an explicit empty list, not null", snippet)
+	}
+}
+
+func TestWebProjectChatRequiresExplicitToolsAll(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Tools.Enabled = []string{"all"} // A config default is not the CLI opt-in.
+	for _, tc := range []struct {
+		tools     string
+		set, want bool
+	}{
+		{"", false, false},
+		{"all", false, false},
+		{"", true, false},
+		{"read_file,shell", true, false},
+		{"*", true, false},
+		{"all", true, true},
+	} {
+		var choices Choices
+		choices.Initialize([]string{"developer"}, cfg, tc.tools, tc.set)
+		snippet := AppendGlobals("", "", Settings{}, *choices.Load())
+		got := strings.Contains(snippet, `TERM_LLM_ALLOW_PROJECT_CHAT=true`)
+		if got != tc.want {
+			t.Errorf("tools=%q set=%t: project Chat allowed=%t, want %t", tc.tools, tc.set, got, tc.want)
+		}
 	}
 }
 
@@ -165,7 +189,7 @@ func TestResolveWebDefaultAgentOverride(t *testing.T) {
 			} else if err != nil || got.DefaultAgent != tc.want {
 				t.Fatalf("settings = %+v error = %v", got, err)
 			}
-			if err == nil && !strings.Contains(AppendGlobals("", tc.pin, available, got, nil), `TERM_LLM_DEFAULT_AGENT="`+tc.want+`"`) {
+			if err == nil && !strings.Contains(AppendGlobals("", tc.pin, got, ChoiceSnapshot{Names: available}), `TERM_LLM_DEFAULT_AGENT="`+tc.want+`"`) {
 				t.Fatal("default missing from the HTML globals")
 			}
 		})

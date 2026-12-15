@@ -29,7 +29,7 @@ term-llm serve web
 
 Open the printed URL and authenticate. Use `--provider` to override your saved provider. **Ctrl+C** stops the server.
 
-Use `--default-agent reviewer` (also `--default_agent`) or `web.default_agent` to start non-project chats with `reviewer` instead of Chat. Projects use `web.project_default_agent`. Explicit picker choices override automatic defaults; `--agent` pins the server.
+Use `--default-agent reviewer` (also `--default_agent`) or `web.default_agent` to start non-project chats with `reviewer` instead of Chat. Projects use `web.project_default_agent`. The project agent picker also offers **Chat** (no agent) only when you start `term-llm serve web --tools all`. Explicit picker choices override automatic defaults; `--agent` pins the server.
 
 Select a project/worktree for code, review access requests, follow tracked edits and open `/shell`. Install or create widgets as needed.
 

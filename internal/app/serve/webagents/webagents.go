@@ -56,18 +56,19 @@ func Resolve(cfg *config.Config, pinnedAgent string, available []string, project
 
 // AppendGlobals injects the agent identity and draft capability map. The map is
 // omitted entirely when it could not be resolved so the UI stays conservative.
-func AppendGlobals(headSnippet, agentName string, agentNames []string, settings Settings, actions map[string]bool) string {
+func AppendGlobals(headSnippet, agentName string, settings Settings, choices ChoiceSnapshot) string {
 	inject := func(name string, value any) {
 		encoded, _ := json.Marshal(value)
 		headSnippet += `<script>window.` + name + `=` + string(encoded) + `;</script>`
 	}
 	inject("TERM_LLM_AGENT_NAME", agentName)
-	inject("TERM_LLM_AGENT_NAMES", agentNames)
+	inject("TERM_LLM_AGENT_NAMES", choices.Names)
 	inject("TERM_LLM_DEFAULT_AGENT", settings.DefaultAgent)
 	inject("TERM_LLM_PROJECT_DEFAULT_AGENT", settings.ProjectDefaultAgent)
+	inject("TERM_LLM_ALLOW_PROJECT_CHAT", choices.AllowProjectChat)
 	inject("TERM_LLM_AGENT_PICKER_COMMON", settings.PickerCommon)
-	if actions != nil {
-		inject("TERM_LLM_AGENT_APPROVAL_ACTIONS", actions)
+	if choices.ApprovalActions != nil {
+		inject("TERM_LLM_AGENT_APPROVAL_ACTIONS", choices.ApprovalActions)
 	}
 	return headSnippet
 }

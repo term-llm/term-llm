@@ -13,6 +13,7 @@ declare global {
     TERM_LLM_AGENT_NAMES?: string[];
     TERM_LLM_DEFAULT_AGENT?: string;
     TERM_LLM_PROJECT_DEFAULT_AGENT?: string;
+    TERM_LLM_ALLOW_PROJECT_CHAT?: boolean;
     TERM_LLM_AGENT_PICKER_COMMON?: string[];
     TERM_LLM_AGENT_APPROVAL_ACTIONS?: Record<string, boolean>;
     TERM_LLM_UI_TITLE?: string;
@@ -49,6 +50,8 @@ export interface AppConfig {
   defaultAgent?: string;
   /** Agent a new project conversation starts with when the choice is automatic. */
   projectDefaultAgent?: string;
+  /** The server was started with an explicit --tools all. */
+  allowProjectChat?: boolean;
   /** Ordered common-agent block; omitted uses stock defaults and [] disables the split. */
   agentPickerCommon?: string[];
   /**
@@ -116,6 +119,7 @@ export function readInjectedConfig(target: Window = window): AppConfig {
       : [],
     defaultAgent: String(target.TERM_LLM_DEFAULT_AGENT || ''),
     projectDefaultAgent: String(target.TERM_LLM_PROJECT_DEFAULT_AGENT || ''),
+    allowProjectChat: target.TERM_LLM_ALLOW_PROJECT_CHAT === true,
     agentPickerCommon: Array.isArray(target.TERM_LLM_AGENT_PICKER_COMMON)
       ? [...new Set(target.TERM_LLM_AGENT_PICKER_COMMON.map(String).filter(Boolean))]
       : undefined,

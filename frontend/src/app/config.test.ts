@@ -18,6 +18,7 @@ describe('bootstrap configuration and storage', () => {
       TERM_LLM_UI_PREFIX: '/chat/nodes/alpha',
       TERM_LLM_UI_VERSION: 'abc',
       TERM_LLM_AGENT_NAMES: ['a', 'a', 'b'],
+      TERM_LLM_ALLOW_PROJECT_CHAT: true,
       TERM_LLM_APPROVALS_ENABLED: false,
       TERM_LLM_APPROVAL_MODE: 'yolo',
       TERM_LLM_HUB: { nodeId: 'alpha', nodeBasePath: '/chat/nodes/alpha' },
@@ -26,6 +27,7 @@ describe('bootstrap configuration and storage', () => {
       prefix: '/chat/nodes/alpha',
       version: 'abc',
       agentNames: ['a', 'b'],
+      allowProjectChat: true,
       approvals: false,
       approvalMode: 'yolo',
     });

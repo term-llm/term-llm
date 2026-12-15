@@ -93,20 +93,20 @@ export class RuntimeStore {
       const fallback = (projectActive() ? config.projectDefaultAgent : config.defaultAgent) || '';
       return this.agentNames.value.includes(fallback) ? fallback : '';
     });
+    // A saved Chat preference must not bypass the current server's project policy.
+    const explicitChat = () =>
+      this.agentChat.value && (!projectActive() || config.allowProjectChat);
     this.effectiveAgent = computed(() => {
       // The server applies its pin regardless of the request's selection.
       if (this.pinnedAgent) return '';
       if (this.selectedAgent.value) return this.selectedAgent.value;
-      if (this.agentChat.value) return '';
+      if (explicitChat()) return '';
       return defaultAgent.value;
     });
-    this.agentAutomatic = computed(() => !this.selectedAgent.value && !this.agentChat.value);
+    this.agentAutomatic = computed(() => !this.selectedAgent.value && !explicitChat());
     this.automaticAgentLabel = computed(() => this.pinnedAgent || defaultAgent.value || 'Chat');
     this.resolvedAgentLabel = computed(
-      () =>
-        this.pinnedAgent ||
-        this.effectiveAgent.value ||
-        (projectActive() && this.agentChat.value ? 'No agent' : 'Chat'),
+      () => this.pinnedAgent || this.effectiveAgent.value || 'Chat',
     );
     this.draftApprovalActions = computed(() => {
       const actions = this.agentApprovalActions.value;
@@ -163,6 +163,13 @@ export class RuntimeStore {
       this.agentChat.value = false;
       storage.removeItem(keys.selectedAgentChat);
     }
+  }
+
+  /** Reset an unavailable Chat choice, keeping explicit named agents intact. */
+  syncDraftAgentForProject(projectId: string): void {
+    if (this.services.config.allowProjectChat) return;
+    if (projectId && !this.selectedAgent.peek() && this.agentChat.peek())
+      this.setAgentChoice({ kind: 'auto' });
   }
 
   /**
