@@ -11,6 +11,7 @@ const MODEL_LIST_PROFILES = new Set([
   'nearai',
   'sambanova',
   'obscurify',
+  'hopscotch',
   'zen',
   'opencode-go',
   'mistral',

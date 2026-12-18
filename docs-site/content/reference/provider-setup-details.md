@@ -31,6 +31,7 @@ Defaults and setup hints below come from the provider registry; credentials, pro
 | `nearai` | set `NEARAI_API_KEY` | `zai-org/GLM-5.1-FP8` | `Qwen/Qwen3.6-35B-A3B-FP8` |
 | `sambanova` | set `SAMBANOVA_API_KEY` | `gpt-oss-120b` | `Meta-Llama-3.3-70B-Instruct` |
 | `obscurify` | set `OBSCURIFY_API_KEY` | `z-ai/glm-5.3` | `deepseek/deepseek-v4-flash` |
+| `hopscotch` | set `HOPSCOTCH_API_KEY` | `z-ai/glm-5.3` | `z-ai/glm-5.3-flash` |
 | `zen` | set `ZEN_API_KEY` | `deepseek-v4-flash` | `deepseek-v4-flash` |
 | `opencode-go` | set `OPENCODE_API_KEY` | `glm-5.2` | `deepseek-v4-flash` |
 | `copilot` | run term-llm auth login copilot | `gpt-4.1` | `gpt-4.1` |
@@ -96,6 +97,9 @@ export SAMBANOVA_API_KEY=your-key
 
 # For Obscurify.ai
 export OBSCURIFY_API_KEY=your-key
+
+# For Hopscotch
+export HOPSCOTCH_API_KEY=your-key
 
 # For OpenRouter
 export OPENROUTER_API_KEY=your-key
@@ -315,6 +319,28 @@ term-llm models --provider obscurify
 
 `term-llm models --provider obscurify` reads the public `/v1/models` listing, which includes context windows and per-token prices.
 
+### Hopscotch
+
+[Hopscotch](https://docs.hopscotchlabs.ai/integrations/overview) is an OpenAI-compatible LLM router: 500+ models from many providers behind one API key. Create a key at https://platform.hopscotchlabs.ai/keys, then set `HOPSCOTCH_API_KEY` or put `api_key` under `providers.hopscotch`. Model ids are pinned as `provider/model` (for example `z-ai/glm-5.3` or `google-aistudio/gemini-4-neon`).
+
+```yaml
+# In ~/.config/term-llm/config.yaml
+default_provider: hopscotch
+
+providers:
+  hopscotch:
+    model: z-ai/glm-5.3
+    fast_model: z-ai/glm-5.3-flash
+```
+
+```bash
+term-llm ask --provider hopscotch "explain this stack trace"
+term-llm ask --provider hopscotch:google-aistudio/gemini-4-neon "summarize this repository"
+term-llm models --provider hopscotch
+```
+
+`term-llm models --provider hopscotch` reads the authenticated `/v1/models` listing.
+
 ### Option 8: Use OpenRouter
 
 For the default free router, follow [Option 1](#option-1-try-it-free-with-openrouter). To use another model, list the catalog with `term-llm models --provider openrouter` and select its ID with `--provider openrouter:MODEL_ID`. Other models may incur charges.
@@ -339,6 +365,7 @@ term-llm models --provider openrouter # List OpenRouter models
 term-llm models --provider nearai     # List NEAR AI Cloud models
 term-llm models --provider sambanova  # List SambaNova models
 term-llm models --provider obscurify  # List Obscurify.ai models
+term-llm models --provider hopscotch  # List Hopscotch models
 term-llm models --provider ollama     # List local Ollama models
 term-llm models --provider lmstudio   # List local LM Studio models
 term-llm models --json                # Output as JSON

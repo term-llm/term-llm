@@ -71,6 +71,7 @@ func TestEveryProbeIsRelativeAndMatchesProfilePolicy(t *testing.T) {
 		"nearai":            KindModels,
 		"sambanova":         KindModels,
 		"obscurify":         KindModels,
+		"hopscotch":         KindModels,
 		"zen":               KindModels,
 		"opencode-go":       KindModels,
 		"ollama":            KindModels,

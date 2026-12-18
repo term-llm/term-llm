@@ -33,6 +33,7 @@ const (
 	TypeNearAI       Type = "nearai"
 	TypeSambaNova    Type = "sambanova"
 	TypeObscurify    Type = "obscurify"
+	TypeHopscotch    Type = "hopscotch"
 	TypeBedrock      Type = "bedrock"
 	TypeOllama       Type = "ollama"
 )
@@ -339,6 +340,12 @@ var specs = []Spec{
 		Defaults:    []DefaultField{{"model", "z-ai/glm-5.3"}, {"fast_model", "deepseek/deepseek-v4-flash"}},
 		Description: "Obscurify.ai (privacy-focused, no-email accounts — OpenAI-compatible)",
 		Credential:  CredentialAPIKey, APIKeyEnv: "OBSCURIFY_API_KEY",
+	},
+	{
+		Name: "hopscotch", Type: TypeHopscotch, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingAPIKey, Wizard: WizardSpec{Order: 19, Label: "Hopscotch - HOPSCOTCH_API_KEY", Hint: "set HOPSCOTCH_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
+		Defaults:    []DefaultField{{"model", "z-ai/glm-5.3"}, {"fast_model", "z-ai/glm-5.3-flash"}},
+		Description: "Hopscotch (OpenAI-compatible LLM router with 500+ models at provider rate-card prices)",
+		Credential:  CredentialAPIKey, APIKeyEnv: "HOPSCOTCH_API_KEY",
 	},
 	{
 		Name: "zen", Type: TypeZen, HeaderPolicy: HeaderPolicyHTTP, ModelListing: ModelListingZen, Wizard: WizardSpec{Order: 15, Label: "Zen - ZEN_API_KEY", Hint: "set ZEN_API_KEY"}, ConfigDefault: true, ShowInConfig: true, ResetTemplate: true,
