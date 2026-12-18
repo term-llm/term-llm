@@ -109,6 +109,9 @@ export EXA_API_KEY=your-key
 # For Perplexity search (used by search.provider: perplexity)
 export PERPLEXITY_API_KEY=your-key
 
+# For Context.dev search (used by search.provider: context)
+export CONTEXT_DEV_API_KEY=your-key
+
 # For Parallel search (used by search.provider: parallel)
 export PARALLEL_API_KEY=your-key
 

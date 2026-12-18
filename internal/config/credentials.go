@@ -332,6 +332,11 @@ func (c SearchConfig) SpecStreamKey() CredentialRef {
 	return Cred(c.SpecStream.APIKey, "SPECSTREAM_API_KEY")
 }
 
+// ContextKey returns the Context.dev search credential.
+func (c SearchConfig) ContextKey() CredentialRef {
+	return Cred(c.Context.APIKey, "CONTEXT_DEV_API_KEY")
+}
+
 // TavilyKey returns the Tavily search credential.
 func (c SearchConfig) TavilyKey() CredentialRef {
 	return Cred(c.Tavily.APIKey, "TAVILY_API_KEY")

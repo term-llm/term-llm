@@ -276,6 +276,8 @@ The index below follows the canonical config schema. A dash means no default or 
 | `search.perplexity.api_key` | string | — | — |
 | `search.parallel.base_url` | string | — | — |
 | `search.parallel.api_key` | string | — | — |
+| `search.context.base_url` | string | — | — |
+| `search.context.api_key` | string | — | — |
 | `search.tavily.base_url` | string | — | — |
 | `search.tavily.api_key` | string | — | — |
 | `search.brave.base_url` | string | — | — |
@@ -1187,6 +1189,9 @@ search:
 
   specstream:
     api_key: ${SPECSTREAM_API_KEY}
+
+  context:
+    api_key: ${CONTEXT_DEV_API_KEY}
 
   tavily:
     api_key: ${TAVILY_API_KEY}
