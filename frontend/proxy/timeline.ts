@@ -454,7 +454,7 @@ export function timelineView(
     if (current && current !== peek.view) current.replaceWith(content);
     else plot.prepend(content);
   }
-  function draw() {
+  function draw(resizeOnly = false) {
     const ready = phase === 'ready';
     const currencies = ready ? data.currencies : [];
     const nextCurrency =
@@ -692,7 +692,8 @@ export function timelineView(
     spotlight(undefined);
     unhover();
     if (focused != null) focusBar(Number(focused));
-    pin(pinned);
+    // unhover already marked the new bars. Keep expanded rows and scroll on resize.
+    if (!resizeOnly) pin(pinned);
   }
 
   async function reload() {
@@ -771,7 +772,7 @@ export function timelineView(
     const resize = () => {
       if (width === plot.clientWidth) return;
       width = plot.clientWidth;
-      if (phase === 'ready') draw();
+      if (phase === 'ready') draw(true);
     };
     if (typeof ResizeObserver !== 'undefined') {
       const observer = new ResizeObserver(() => {

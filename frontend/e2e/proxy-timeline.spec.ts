@@ -472,6 +472,14 @@ test('A crowded interval previews its leaders and pins its top 20 with the rest 
   else await more.click();
   await expect(rows).toHaveCount(23);
   await expect(rows.last()).toContainText('Contributor 0');
+  if (!isMobile) {
+    const chart = page.locator('.timeline-plot > svg');
+    const before = await chart.getAttribute('viewBox');
+    await page.setViewportSize({ width: 800, height: 720 });
+    await expect(chart).not.toHaveAttribute('viewBox', before!);
+    await expect(bar).toHaveAttribute('aria-pressed', 'true');
+    await expect(rows).toHaveCount(23);
+  }
   await detail.getByRole('button', { name: 'Dismiss bucket details' }).click();
   await expect(detail).toBeHidden();
 });
