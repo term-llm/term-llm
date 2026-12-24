@@ -52,7 +52,7 @@ type Probe struct {
 func ForProfile(profile string) (Probe, bool) {
 	switch profile {
 	case "copilot", "grok", "openai", "xai", "venice", "nearai", "sambanova",
-		"obscurify", "zen", "opencode-go", "mistral", "gemini", "vllm", "openai-compatible":
+		"obscurify", "hopscotch", "zen", "opencode-go", "mistral", "gemini", "vllm", "openai-compatible":
 		return Probe{Method: http.MethodGet, Path: "models", Kind: KindModels, profile: profile}, true
 	case "openrouter":
 		return Probe{Method: http.MethodGet, Path: "key", Kind: KindKey, profile: profile}, true

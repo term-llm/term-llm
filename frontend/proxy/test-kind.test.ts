@@ -14,6 +14,7 @@ it.each([
   'nearai',
   'sambanova',
   'obscurify',
+  'hopscotch',
   'zen',
   'opencode-go',
   'mistral',

@@ -579,6 +579,10 @@ providers:
     model: z-ai/glm-5.3
     fast_model: deepseek/deepseek-v4-flash
 
+  hopscotch:
+    model: z-ai/glm-5.3
+    fast_model: z-ai/glm-5.3-flash
+
   claude-bin:
     model: opus
     env:
