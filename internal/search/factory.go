@@ -56,6 +56,16 @@ func newSearcher(cfg *config.Config) (Searcher, error) {
 		}
 		return NewParallelSearcher(apiKey, nil), nil
 
+	case "context":
+		apiKey, err := cfg.Search.ContextKey().Resolve()
+		if err != nil {
+			return nil, fmt.Errorf("context search credential could not be resolved")
+		}
+		if apiKey == "" {
+			return nil, fmt.Errorf("context search requires CONTEXT_DEV_API_KEY")
+		}
+		return NewContextSearcher(apiKey, nil), nil
+
 	case "tavily":
 		apiKey, err := cfg.Search.TavilyKey().Resolve()
 		if err != nil {
@@ -133,7 +143,7 @@ func newSearcher(cfg *config.Config) (Searcher, error) {
 		return NewDuckDuckGoLite(nil), nil
 
 	default:
-		return nil, fmt.Errorf("unknown search provider: %s (valid: exa, exa_mcp, perplexity, parallel, tavily, brave, google, youcom, keenable, sofya, specstream, duckduckgo)", provider)
+		return nil, fmt.Errorf("unknown search provider: %s (valid: exa, exa_mcp, perplexity, parallel, context, tavily, brave, google, youcom, keenable, sofya, specstream, duckduckgo)", provider)
 	}
 }
 
@@ -158,6 +168,10 @@ func Available(cfg *config.Config) error {
 	case "parallel":
 		if !cfg.Search.ParallelKey().Configured() {
 			return fmt.Errorf("parallel search requires PARALLEL_API_KEY")
+		}
+	case "context":
+		if !cfg.Search.ContextKey().Configured() {
+			return fmt.Errorf("context search requires CONTEXT_DEV_API_KEY")
 		}
 	case "tavily":
 		if !cfg.Search.TavilyKey().Configured() {
@@ -185,7 +199,7 @@ func Available(cfg *config.Config) error {
 	case "exa_mcp", "youcom", "keenable", "duckduckgo":
 		// No credentials required.
 	default:
-		return fmt.Errorf("unknown search provider: %s (valid: exa, exa_mcp, perplexity, parallel, tavily, brave, google, youcom, keenable, sofya, specstream, duckduckgo)", provider)
+		return fmt.Errorf("unknown search provider: %s (valid: exa, exa_mcp, perplexity, parallel, context, tavily, brave, google, youcom, keenable, sofya, specstream, duckduckgo)", provider)
 	}
 	return nil
 }
