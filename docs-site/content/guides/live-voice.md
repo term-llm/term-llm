@@ -9,20 +9,16 @@ next:
   url: /guides/search/
 ---
 
-Talk to the voice model in the [web workspace](/guides/web-ui-and-api/). It handles conversation and delegates work to your chat session, with the usual tools and approvals.
-
-Live voice is off by default. Enable it in `config.yaml` and sign in to the ChatGPT provider:
+[Web Live](/guides/web-ui-and-api/) delegates work to chat with normal tools and approvals. Sign in to ChatGPT and enable Live (off by default) in `config.yaml`:
 
 ```yaml
 live:
   enabled: true
 ```
 
-See [the `live.*` reference](/reference/configuration/#live-voice) for every live voice setting.
+Click **Live** and allow microphone access. During replies, **Live** appears beside **Stop**; spoken corrections steer without cancelling work. New chats use your selected project, provider, model and agent.
 
-Click **Live** in the empty composer and allow microphone access. During a reply, **Live** appears alongside **Stop**. Spoken corrections steer the running task without cancelling it. Starting Live in a new chat creates a session with your selected project, provider, model and agent.
-
-The default `chatgpt` provider uses the [shared OAuth store](/reference/configuration/#native-oauth-credential-directory), not a Codex executable.
+The default `chatgpt` provider uses [shared OAuth](/reference/configuration/#native-oauth-credential-directory), not Codex CLI. To force delegation, set [`live.chatgpt.handover_phrase`](/reference/configuration/#live-voice) to `hand it over`. Say it alone within two minutes of your request. The host routes the last unsent spoken turn with recent context, without attaching the command audio. Only a matching final user transcript triggers this fallback.
 
 ## Who owns what
 
@@ -36,11 +32,11 @@ Personal Web chats save attached clips privately in `transcript-audio` when the 
 
 Clients opt in with `audio_handover: true`. Live allows 1.5 seconds to begin uploading, then 3.5 seconds to finish and decode. Older clients send text immediately.
 
-**term-llm negotiates the call.** The `chatgpt` provider exchanges the browser's SDP offer with the ChatGPT backend, then joins the call's sideband WebSocket using the same account. The defaults are `gpt-live-1.2-codex` and the `cove` voice on the V3/frameless protocol.
+**ChatGPT calls.** term-llm exchanges the browser’s SDP offer with ChatGPT and joins the sideband WebSocket under the same account (defaults: `gpt-live-1.2-codex`, `cove`, V3/frameless).
 
-**term-llm owns the conversation.** On `delegation.created`, the controller sends the request and recent spoken context to the bound session. The host streams the answer back in `delegation.context.append` frames for the voice model to speak.
+On `delegation.created`, term-llm forwards the request and recent conversation to the bound session, streaming answers back via `delegation.context.append`. Host-triggered replies use `session.context.append` instead.
 
-While the run works, term-llm also sends progress notes rendered by fixed templates from the run's events, never by a model:
+Progress notes use templates, not models:
 
 - **`[STATUS]` snapshots** use the quiet lane, which the voice model reads without speaking it on arrival: the `commentary` channel on ChatGPT, or `session.thinking.append` on GPT-Live. They list the running tool and its short description (with credential-like tokens redacted), the last tool's outcome and duration, subagent counters, and totals. They are capped at 256 bytes and sent when the state changes, at most every 4 seconds, with a refresh every 15 seconds while a tool keeps running, so the voice model can answer "what's it doing?" accurately.
 - **`[PROGRESS]` notes** use the spoken lane: the `speakable` channel on ChatGPT, or `session.commentary.append` on GPT-Live. One is sent after 15 seconds without speech, then at most every 30 seconds. Another is sent immediately when the run waits for your approval or an answer.

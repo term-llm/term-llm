@@ -113,7 +113,12 @@ func (p *ChatGPTProvider) Start(ctx context.Context, offerSDP string, opts Sessi
 	if err != nil {
 		return nil, err
 	}
-	return &chatGPTSession{answerSDP: call.AnswerSDP, channel: channel, initialVoice: ConfigCapabilities(p.cfg).Voice}, nil
+	return &chatGPTSession{
+		handoverPhrase: p.cfg.ChatGPT.HandoverPhrase,
+		answerSDP:      call.AnswerSDP,
+		channel:        channel,
+		initialVoice:   ConfigCapabilities(p.cfg).Voice,
+	}, nil
 }
 
 // The built-in call/sideband roots are explicitly paired. For custom
@@ -186,9 +191,10 @@ func chatGPTAuthForEndpoint(_ context.Context, refresh bool, endpoint string) (A
 }
 
 type chatGPTSession struct {
-	initialVoice string
-	answerSDP    string
-	channel      *sideband
+	handoverPhrase string
+	initialVoice   string
+	answerSDP      string
+	channel        *sideband
 }
 
 func (s *chatGPTSession) AnswerSDP() string { return s.answerSDP }
@@ -196,8 +202,18 @@ func (s *chatGPTSession) AnswerSDP() string { return s.answerSDP }
 func (s *chatGPTSession) Events() <-chan Event { return s.channel.Events() }
 
 func (s *chatGPTSession) AppendDelegation(ctx context.Context, delegationID string, chunk DelegationChunk) error {
+	host := IsSpeechHandover(delegationID)
+	// Session-scoped context is also used for typed input. Label the answer
+	// before chunking to preserve the wire limit and distinguish it from speech.
+	if host && chunk.Channel == ChannelSpeakable && !chunk.Progress {
+		chunk.Text = "[BACKEND] " + chunk.Text
+	}
 	for _, part := range ChunkText(chunk.Text, MaxAppendBytes) {
-		if err := s.channel.Send(ctx, DelegationContextAppend(delegationID, chunk.Channel, part)); err != nil {
+		frame := DelegationContextAppend(delegationID, chunk.Channel, part)
+		if host {
+			frame = SessionContextAppend(chunk.Channel, part)
+		}
+		if err := s.channel.Send(ctx, frame); err != nil {
 			return err
 		}
 	}

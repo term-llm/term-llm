@@ -768,6 +768,7 @@ type LiveConfig struct {
 // LiveChatGPTConfig configures gpt-live over the ChatGPT backend. Credentials
 // come from the stored OAuth session, so there is no api_key here.
 type LiveChatGPTConfig struct {
+	HandoverPhrase  string            `mapstructure:"handover_phrase"`
 	Headers         map[string]string `mapstructure:"headers"`
 	Model           string            `mapstructure:"model"`
 	Voice           string            `mapstructure:"voice"`

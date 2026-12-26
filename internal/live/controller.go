@@ -176,7 +176,8 @@ type queuedDelegation = DelegationRequest
 // event loop has already claimed the delegation id and published its queued state,
 // so the worker only has to decide where the request goes.
 type routeJob struct {
-	event Event
+	event    Event
+	snapshot *queuedDelegation
 }
 
 // Controller owns the live conversation state: transcripts, the delegation
@@ -202,6 +203,7 @@ type Controller struct {
 	eventsDone chan struct{}
 
 	mu                 sync.Mutex
+	handover           *speechHandover
 	userPartial        string
 	assistantPartial   string
 	lastUserTurn       string
@@ -238,6 +240,7 @@ func NewController(opts ControllerOptions) *Controller {
 	}
 	return &Controller{
 		session:      opts.Session,
+		handover:     newSpeechHandover(opts.Session),
 		delegator:    opts.Delegator,
 		router:       opts.Router,
 		routeTimeout: routeTimeout,
@@ -290,7 +293,12 @@ func (c *Controller) AppendUserText(ctx context.Context, text string) error {
 	if prefixed == "" {
 		return nil
 	}
-	c.recordTurn(RoleUser, text)
+	c.mu.Lock()
+	if c.handover != nil {
+		c.handover.reset()
+	}
+	c.recordTurnLocked(RoleUser, text)
+	c.mu.Unlock()
 	return c.session.AppendText(ctx, prefixed)
 }
 
@@ -332,16 +340,7 @@ func (c *Controller) handleEvent(ctx context.Context, event Event) bool {
 	case EventAssistantTranscript:
 		c.observe(Update{Kind: UpdateTranscript, Role: RoleAssistant, Text: c.appendPartial(RoleAssistant, event.Text)})
 	case EventTurnDone:
-		role := event.Role
-		if role != RoleAssistant {
-			role = RoleUser
-		}
-		text := strings.TrimSpace(event.Text)
-		if text == "" {
-			text = c.partial(role)
-		}
-		c.recordTurn(role, text)
-		c.observe(Update{Kind: UpdateTranscript, Role: role, Text: text, Final: true})
+		c.finishSpeech(ctx, event)
 	case EventDelegationCreated:
 		c.handleDelegationCreated(ctx, event)
 	case EventInterrupted:
@@ -377,7 +376,7 @@ func (c *Controller) handleEvent(ctx context.Context, event Event) bool {
 // that distinction and leave a request stuck behind a long task indistinguishable
 // from one being worked on.
 func (c *Controller) handleDelegationCreated(ctx context.Context, event Event) {
-	if !c.claimDelegationID(event.DelegationID) {
+	if !c.claimDelegation(event) {
 		return
 	}
 	c.observe(Update{Kind: UpdateDelegation, DelegationID: event.DelegationID, State: DelegationQueued})
@@ -427,8 +426,18 @@ func (c *Controller) enqueueUnroutedDelegation(ctx context.Context, event Event)
 // submission order, which matters because a later request may depend on an earlier
 // one having acted ("switch back to that one").
 func (c *Controller) submitRoute(event Event) bool {
+	job := routeJob{event: event}
+	// Freeze opted-in speech at admission: a busy router must not let a later
+	// utterance consume this command's context or become part of its request.
+	if c.handover != nil {
+		request, ok := c.resolveDelegation(event)
+		if !ok {
+			return true
+		}
+		job.snapshot = &request
+	}
 	select {
-	case c.routeQueue <- routeJob{event: event}:
+	case c.routeQueue <- job:
 		return true
 	default:
 		return false
@@ -445,28 +454,32 @@ func (c *Controller) runRoutes(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case job := <-c.routeQueue:
-			c.routeDelegation(ctx, job.event)
+			c.routeDelegation(ctx, job)
 		}
 	}
 }
 
 // routeDelegation decides where one delegation goes, off the event loop.
 //
-// The input is resolved first, exactly as it was when the delegation queue did the
-// resolving: on the frameless protocol a delegation may carry no text at all, and
-// the host then takes the request from the user's own transcript. Resolution and
-// parking happen under one lock so a transcript delta that arrives while this is
-// running cannot be missed — see resolveDelegation.
+// Resolve the input unless speech handover already captured it at admission.
+// On the frameless protocol a delegation can carry no text at all. Resolution
+// and parking happen under one lock — see resolveDelegation.
 //
 // Routing fails open. A router error, or a router that never returns, sends the
 // ORIGINAL request to the session lane: the user asked for something, and a broken
 // triage step must not turn that into a refusal or a lost request. Only a request
 // that reached a router and came back Handled skips the session lane. An absent
 // router never reaches here at all — submitDelegation places those inline.
-func (c *Controller) routeDelegation(ctx context.Context, event Event) {
-	request, ok := c.resolveDelegation(event)
-	if !ok {
-		return
+func (c *Controller) routeDelegation(ctx context.Context, job routeJob) {
+	var request queuedDelegation
+	if job.snapshot != nil {
+		request = *job.snapshot
+	} else {
+		var ok bool
+		request, ok = c.resolveDelegation(job.event)
+		if !ok {
+			return
+		}
 	}
 	if c.router == nil {
 		// Unreachable by construction — submitDelegation places those inline — and
@@ -671,24 +684,6 @@ func (c *Controller) flushPendingDelegations(ctx context.Context) {
 		c.pendingDelegations = append(c.pendingDelegations, event)
 		c.mu.Unlock()
 	}
-}
-
-// claimDelegationID reserves a provider delegation id so a replayed event is
-// ignored. It reports false when the id was already claimed.
-func (c *Controller) claimDelegationID(delegationID string) bool {
-	if delegationID == "" {
-		return true
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, duplicate := c.delegationIDs[delegationID]; duplicate {
-		return false
-	}
-	if c.delegationIDs == nil {
-		c.delegationIDs = make(map[string]struct{})
-	}
-	c.delegationIDs[delegationID] = struct{}{}
-	return true
 }
 
 // runDelegations runs one delegated turn at a time for hosts that cannot steer,
@@ -896,10 +891,8 @@ func (c *Controller) partial(role string) string {
 	return strings.TrimSpace(c.userPartial)
 }
 
-func (c *Controller) recordTurn(role, text string) {
+func (c *Controller) recordTurnLocked(role, text string) {
 	trimmed := strings.TrimSpace(text)
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if role == RoleAssistant {
 		c.assistantPartial = ""
 	} else {

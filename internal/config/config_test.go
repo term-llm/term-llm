@@ -1629,14 +1629,14 @@ func TestLiveConfigOverridesAndValidation(t *testing.T) {
 
 	dir := filepath.Join(configDir, "term-llm")
 	must.NoErr(t, os.MkdirAll(dir, 0o755))
-	contents := "live:\n  enabled: true\n  idle_timeout: 45s\n  instructions: be brief\n  chatgpt:\n    model: gpt-live-next\n    voice: maple\n"
+	contents := "live:\n  enabled: true\n  idle_timeout: 45s\n  instructions: be brief\n  chatgpt:\n    handover_phrase: hand it over\n    model: gpt-live-next\n    voice: maple\n"
 	must.NoErr(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(contents), 0o600))
 	cfg, err := Load()
 	must.NoErr(t, err)
 	if !cfg.Live.Enabled || cfg.Live.Instructions != "be brief" {
 		t.Fatalf("live config = %#v", cfg.Live)
 	}
-	if cfg.Live.ChatGPT.Model != "gpt-live-next" || cfg.Live.ChatGPT.Voice != "maple" {
+	if cfg.Live.ChatGPT.HandoverPhrase != "hand it over" || cfg.Live.ChatGPT.Model != "gpt-live-next" || cfg.Live.ChatGPT.Voice != "maple" {
 		t.Fatalf("live chatgpt config = %#v", cfg.Live.ChatGPT)
 	}
 	if got := cfg.Live.ResolvedIdleTimeout(); got != 45*time.Second {

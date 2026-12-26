@@ -403,6 +403,7 @@ var keySpecs = []KeySpec{
 	def("live.gemini.voice", DefaultLiveGeminiVoice),
 	def("live.gemini.base_url", DefaultLiveGeminiBaseURL),
 	optional("live.chatgpt.headers", sensitive(), withPlaceholder(map[string]any{})),
+	optional("live.chatgpt.handover_phrase"),
 	def("live.chatgpt.model", DefaultLiveChatGPTModel),
 	def("live.chatgpt.voice", DefaultLiveChatGPTVoice),
 	def("live.chatgpt.call_base_url", DefaultLiveChatGPTCallBaseURL),

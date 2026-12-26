@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/app/serve/voicehandover"
+	"github.com/term-llm/term-llm/internal/live"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 )
@@ -48,6 +49,10 @@ func (d *serveLiveDelegator) maybeAttachLiveHandover(ctx context.Context, runtim
 		return msg
 	}
 	msg.VoiceInput = &core.VoiceInput{Source: "live"}
+	if live.IsSpeechHandover(delegationID) {
+		msg.VoiceInput.Reason = "unavailable"
+		return msg
+	}
 	provider := runtimeProviderKey(runtime)
 	if !llm.ProviderSupportsNativeAudioInput(ctx, d.server.cfgRef, provider, model, runtime.provider) {
 		msg.VoiceInput.Reason = "unsupported"
