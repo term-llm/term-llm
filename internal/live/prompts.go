@@ -191,7 +191,7 @@ func escapedTail(text string, limit int) string {
 	return escapedHead(text[start:], limit)
 }
 
-func resolvedInstructions(configured string, opts SessionOptions) string {
+func voiceInstructions(configured string, opts SessionOptions) string {
 	instructions := strings.TrimSpace(opts.Instructions)
 	if instructions == "" {
 		instructions = strings.TrimSpace(configured)
@@ -199,6 +199,11 @@ func resolvedInstructions(configured string, opts SessionOptions) string {
 	if instructions == "" {
 		instructions = DefaultInstructions
 	}
+	return instructions
+}
+
+func resolvedInstructions(configured string, opts SessionOptions) string {
+	instructions := voiceInstructions(configured, opts)
 	if context := strings.TrimSpace(opts.Context); context != "" {
 		instructions += "\n\n" + context
 	}

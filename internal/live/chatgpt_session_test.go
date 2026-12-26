@@ -107,3 +107,29 @@ func TestDefaultProviderUsesDirectChatGPT(t *testing.T) {
 		}
 	}
 }
+
+func TestChatGPTSeedsOnlyVoiceInstructionsWithoutHistory(t *testing.T) {
+	for _, tc := range []struct{ name, configured, override, want string }{
+		{"default", "", "", DefaultInstructions},
+		{"configured", "  delegate recommendations  ", "  ", "delegate recommendations"},
+		{"session", "configured prompt", "  speak briefly  ", "speak briefly"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const context = "host facts and a client-supplied device hint"
+			payload, err := SessionJSON(config.LiveConfig{Instructions: tc.configured}, SessionOptions{Instructions: tc.override, Context: context})
+			must.NoErr(t, err)
+			var session sessionPayload
+			must.NoErr(t, json.Unmarshal(payload, &session))
+			if session.Instructions != tc.want+"\n\n"+context {
+				t.Fatalf("instructions = %q", session.Instructions)
+			}
+			if len(session.InitialItems) != 1 {
+				t.Fatalf("got %d startup items, want only the voice prompt", len(session.InitialItems))
+			}
+			item := session.InitialItems[0]
+			if item.Type != "message" || item.Role != "developer" || len(item.Content) != 1 || item.Content[0].Type != "input_text" || item.Content[0].Text != tc.want {
+				t.Fatalf("unexpected startup item: %+v", item)
+			}
+		})
+	}
+}

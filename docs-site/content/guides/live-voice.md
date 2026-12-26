@@ -55,7 +55,7 @@ Delegated user bubbles show only the request, not the internal XML wrapper or in
 
 Concise voice-mode rules arrive as developer context when the effective mode changes instead of being repeated in every user message. The latest mode context survives compaction. After the call ends, the next ordinary turn supersedes the live rules; restoring a session after a server restart also resets stale live context. The execution agent can produce complete visual answers, code, and diffs, while the voice model summarizes those results for speech.
 
-At startup, the voice model receives the current provider, model, and voice; supported voices; the bound chat model, agent, project, and workspace; and a bounded tail of visible chat messages—at most 12 items and 8 KiB of text. Tool results and system or developer prompts are not copied. This host snapshot is appended even when you set custom `live.instructions`.
+Live appends provider, model, voice, controls and workspace facts to the default prompt or `live.instructions`. ChatGPT also receives the voice prompt alone as a developer message before recent chat history (up to 12 messages, 8 KiB). History excludes tool results and the chat agent’s system and developer prompts.
 
 The execution agent uses the normal response request's configured tools, search settings, turn limits, and engine allowlists. It receives no call-scoped control tools. If a delegated turn is asked to list or switch sessions, it says that it cannot, and you repeat the request to the voice model. This failure is deliberately explicit: quietly answering a control request with a chat turn would write the exchange into the session transcript as if it were workspace work.
 

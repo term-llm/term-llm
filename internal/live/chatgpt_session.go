@@ -61,12 +61,17 @@ func SessionJSON(cfg config.LiveConfig, opts SessionOptions) (json.RawMessage, e
 	if voice == "" {
 		voice = config.DefaultLiveChatGPTVoice
 	}
-	instructions := resolvedInstructions(cfg.Instructions, opts)
 	payload := sessionPayload{
 		Model:        model,
-		Instructions: instructions,
+		Instructions: resolvedInstructions(cfg.Instructions, opts),
 		Audio:        sessionAudio{Output: sessionAudioOutput{Voice: voice}},
 		Delegation:   sessionDelegation{Type: "client", AckFiller: true},
+		// ChatGPT Live can overlook session.instructions alone. Seed the voice
+		// prompt before history as well, but never promote opts.Context: it can
+		// contain client-supplied device hints and workspace metadata.
+		InitialItems: []sessionInitialItem{{
+			Type: "message", Role: "developer", Content: inputText(voiceInstructions(cfg.Instructions, opts)),
+		}},
 	}
 	for _, item := range opts.InitialItems {
 		text := strings.TrimSpace(item.Text)

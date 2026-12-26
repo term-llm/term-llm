@@ -117,14 +117,19 @@ func TestCreateCallSendsCodexRealtimeRequest(t *testing.T) {
 	if body.Session.Instructions != DefaultInstructions {
 		t.Fatal("default instructions were not sent")
 	}
-	if len(body.Session.InitialItems) != 2 {
+	wantItems := []struct{ role, kind, text string }{
+		{"developer", "input_text", DefaultInstructions},
+		{RoleUser, "input_text", "hi"},
+		{RoleAssistant, "output_text", "hello"},
+	}
+	if len(body.Session.InitialItems) != len(wantItems) {
 		t.Fatalf("initial items = %d", len(body.Session.InitialItems))
 	}
-	if body.Session.InitialItems[0].Content[0].Type != "input_text" {
-		t.Fatalf("user item content type = %q", body.Session.InitialItems[0].Content[0].Type)
-	}
-	if body.Session.InitialItems[1].Content[0].Type != "output_text" {
-		t.Fatalf("assistant item content type = %q", body.Session.InitialItems[1].Content[0].Type)
+	for i, want := range wantItems {
+		item := body.Session.InitialItems[i]
+		if item.Type != "message" || item.Role != want.role || len(item.Content) != 1 || item.Content[0].Type != want.kind || item.Content[0].Text != want.text {
+			t.Fatalf("initial item %d = %+v", i, item)
+		}
 	}
 
 	if result.CallID != "rtc_abc123" {
