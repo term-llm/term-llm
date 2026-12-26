@@ -1,6 +1,7 @@
 package ask
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -50,6 +51,7 @@ type ProgressiveBridge struct {
 	stopOnce       sync.Once
 	closeOnce      sync.Once
 
+	attemptText           ui.AttemptText
 	attemptInput          int
 	attemptOutput         int
 	attemptCached         int
@@ -116,12 +118,27 @@ func (b *ProgressiveBridge) HandleGuardianEvent(event tools.GuardianEvent) error
 	return b.send(ui.GuardianReviewEvent(event))
 }
 
+func (b *ProgressiveBridge) nextPass(persist func(context.Context, core.Message) error) func(context.Context, core.Message) error {
+	return func(ctx context.Context, msg core.Message) error {
+		if persist != nil {
+			if err := persist(ctx, msg); err != nil {
+				return err
+			}
+		}
+		b.eventMu.Lock()
+		b.attemptText = ui.AttemptText{}
+		b.eventMu.Unlock()
+		return nil
+	}
+}
+
 func (b *ProgressiveBridge) HandleEvent(event core.Event) error {
 	if b == nil {
 		return nil
 	}
 	b.eventMu.Lock()
 	defer b.eventMu.Unlock()
+	b.attemptText.Observe(event)
 	switch event.Type {
 	case core.EventError:
 		if event.Err != nil {
@@ -251,7 +268,7 @@ func (b *ProgressiveBridge) HandleEvent(event core.Event) error {
 	case core.EventAttemptDiscard:
 		b.stats.DiscardUsage(b.attemptInput, b.attemptOutput, b.attemptCached, b.attemptCacheWrite, b.attemptUsageCalls)
 		b.resetAttemptUsage()
-		return b.send(ui.AttemptDiscardEvent())
+		return b.send(b.attemptText.Discard())
 	case core.EventModelSwitch:
 		model := event.Model
 		if model == "" {

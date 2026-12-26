@@ -339,11 +339,16 @@ func writeAudioResult(cmd *cobra.Command, outputDir, providerName, text, model, 
 	if !audioJSON {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Saved to: %s\n", outputPath)
 	}
+	if len(result.Speakers) != 0 {
+		// Preserve the string field, but do not report a single voice for multi-speaker audio.
+		voice = ""
+	}
 	return emitAudioJSON(cmd, audioJSONResult{
 		Provider: providerName,
 		Text:     text,
 		Model:    model,
 		Voice:    voice,
+		Speakers: result.Speakers,
 		Format:   format,
 		Output: &audioJSONOutput{
 			Path:     outputPath,
@@ -383,10 +388,50 @@ func saveAudioOutput(outputDir, text, outputPath, format string, data []byte) (s
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("create output directory: %w", err)
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	info, err := os.Stat(path)
+	if err == nil && info.Mode().IsRegular() {
+		err = replaceAudioFile(path, data, info.Mode().Perm())
+	} else if err == nil || os.IsNotExist(err) {
+		err = os.WriteFile(path, data, 0o644)
+	}
+	if err != nil {
 		return "", fmt.Errorf("write audio: %w", err)
 	}
 	return path, nil
+}
+
+func replaceAudioFile(path string, data []byte, mode os.FileMode) error {
+	// Keep a symlink in place and check that the target is writable before replacing it.
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	if existing, err := os.OpenFile(path, os.O_WRONLY, 0); err != nil {
+		return err
+	} else if err := existing.Close(); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".term-llm-audio-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if _, err := file.Write(data); err != nil {
+		return err
+	}
+	if err := file.Chmod(mode); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	// Rename is the commit point. A post-rename directory sync can fail
+	// even when the caller has permission to replace the destination.
+	return os.Rename(file.Name(), path)
 }
 
 func expandOutputPath(path string) string {
@@ -409,12 +454,13 @@ func firstNonEmpty(values ...string) string {
 }
 
 type audioJSONResult struct {
-	Provider string           `json:"provider"`
-	Text     string           `json:"text"`
-	Model    string           `json:"model"`
-	Voice    string           `json:"voice"`
-	Format   string           `json:"format"`
-	Output   *audioJSONOutput `json:"output,omitempty"`
+	Provider string               `json:"provider"`
+	Text     string               `json:"text"`
+	Model    string               `json:"model"`
+	Voice    string               `json:"voice"`
+	Speakers []audio.SpeakerVoice `json:"speakers,omitempty"`
+	Format   string               `json:"format"`
+	Output   *audioJSONOutput     `json:"output,omitempty"`
 }
 
 type audioJSONOutput struct {

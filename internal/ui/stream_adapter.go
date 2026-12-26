@@ -36,6 +36,7 @@ type StreamAdapter struct {
 	seenToolStarts map[string]struct{}
 	seenToolEnds   map[string]struct{}
 
+	attemptText           AttemptText
 	attemptInput          int
 	attemptOutput         int
 	attemptCached         int
@@ -187,6 +188,7 @@ func (a *StreamAdapter) ProcessStream(ctx context.Context, stream core.Stream) {
 			return
 		}
 
+		a.attemptText.Observe(event)
 		switch event.Type {
 		case core.EventError:
 			if event.Err != nil {
@@ -288,7 +290,7 @@ func (a *StreamAdapter) ProcessStream(ctx context.Context, stream core.Stream) {
 				stats.DiscardUsage(a.attemptInput, a.attemptOutput, a.attemptCached, a.attemptCacheWrite, a.attemptUsageCalls)
 			})
 			a.resetAttemptUsage()
-			if !emit(AttemptDiscardEvent()) {
+			if !emit(a.attemptText.Discard()) {
 				return
 			}
 

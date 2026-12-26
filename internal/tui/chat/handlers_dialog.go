@@ -132,7 +132,11 @@ func (m *Model) handleModelPickerDialogKey(msg tea.KeyPressMsg) (tea.Model, tea.
 		selected := m.dialog.Selected()
 		if selected != nil {
 			m.dialog.Close()
-			return m.switchModel(selected.ID)
+			// /model already cleared its command before opening the picker;
+			// Ctrl+L can leave an unsent draft in the composer.
+			return m.switchModelWithOptions(selected.ID, switchModelOptions{
+				preserveComposer: true,
+			})
 		}
 		return m, nil
 	case key.Matches(msg, key.NewBinding(key.WithKeys("esc", "ctrl+c"))):

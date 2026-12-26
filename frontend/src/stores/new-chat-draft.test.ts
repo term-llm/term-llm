@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../domain/types';
-import { readDrafts, saveDraft } from '../platform/storage';
+import { draftKey, readDrafts, saveDraft } from '../platform/storage';
 import { AppStore } from './app-store';
 import { testConfig, testSession } from './store-test-fixtures';
 
@@ -454,4 +454,30 @@ describe('new chat draft', () => {
     store.newChat();
     expect(store.prompt.value).toBe('maybe not');
   });
+});
+
+it('refreshes the sidebar without restoring the active composer on unrelated draft writes', () => {
+  const store = setup();
+  store.draftActive.value = false;
+  store.activeSessionId.value = 's1';
+  const controller = new AbortController();
+  store.tabSyncCoordinator.installStorageListener(controller.signal);
+  const base = store.keys.draftMessages;
+  function peerWrite(sessionId: string, content: string) {
+    saveDraft(store.storage, base, { sessionId, content, updated: Date.now() });
+    window.dispatchEvent(new StorageEvent('storage', { key: draftKey(base, sessionId) }));
+  }
+  try {
+    store.prompt.value = 'not persisted yet';
+    peerWrite('draft:other', 'sidebar text');
+    expect(store.prompt.value).toBe('not persisted yet');
+    expect(store.composer.unsentNewChats.value[0]?.content).toBe('sidebar text');
+    store.prompt.value = '';
+    peerWrite('s1', 'in this session');
+    expect(store.prompt.value).toBe('in this session');
+    peerWrite('s1', '');
+    expect(store.prompt.value).toBe('');
+  } finally {
+    controller.abort();
+  }
 });

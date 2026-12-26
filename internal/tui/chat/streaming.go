@@ -11,7 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/muesli/reflow/wordwrap"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/term-llm/term-llm/internal/agents"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -612,7 +612,7 @@ func (m *Model) sendUserTurn(content string, persistent *core.PersistentTurn) (t
 	if wrapWidth < 20 {
 		wrapWidth = 20
 	}
-	wrappedContent := wordwrap.String(content, wrapWidth)
+	wrappedContent := ansi.Wordwrap(content, wrapWidth, "")
 
 	// Add prompt to first line, indent continuation lines
 	lines := strings.Split(wrappedContent, "\n")
@@ -1207,6 +1207,18 @@ func (m *Model) attachMainRun(sessionID string) tea.Cmd {
 		detach()
 		m.mainRunManager.Visit(sessionID, snapshot.RunID)
 		if m.streaming {
+			// A fast producer can finish between dropping a slow subscriber
+			// and its reconnect. Drain the retained tail through the ordinary
+			// renderer before Done; a durable reload cannot print inline text.
+			if snapshot.RunID == m.mainRunID && !snapshotRequired && len(replay) > 0 {
+				last := replay[len(replay)-1].Event.Type
+				if last == ui.StreamEventDone || last == ui.StreamEventError {
+					m.mainRunSubscription++
+					m.mainRunReplay = replay
+					m.mainRunLive, m.mainRunCoalescer = nil, nil
+					return m.listenForMainRunEvents()
+				}
+			}
 			m.loadAttachedScrollback(false)
 			generation := m.streamGeneration
 			runID := snapshot.RunID

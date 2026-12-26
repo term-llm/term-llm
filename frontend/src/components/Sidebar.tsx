@@ -1401,7 +1401,15 @@ export function Sidebar() {
                 autoComplete="off"
                 aria-label="Search chats"
                 value={store.sidebarSearch.value}
-                onInput={(event) => void store.search(event.currentTarget.value)}
+                onInput={(event) => {
+                  void store.search(event.currentTarget.value);
+                  if (event.inputType === 'insertFromPaste')
+                    store.sessionStore.flushPendingSearch();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229)
+                    store.sessionStore.flushPendingSearch();
+                }}
               />
             </div>
             <div class="sidebar-actions">

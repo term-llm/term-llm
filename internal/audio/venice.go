@@ -100,10 +100,16 @@ type Request struct {
 	DebugRaw                       bool
 }
 
+type SpeakerVoice struct {
+	Speaker string `json:"speaker"`
+	Voice   string `json:"voice"`
+}
+
 type Result struct {
 	Data     []byte
 	MimeType string
 	Format   string
+	Speakers []SpeakerVoice
 }
 
 type VeniceProvider struct {

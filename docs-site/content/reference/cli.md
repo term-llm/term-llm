@@ -141,7 +141,7 @@ Ask a question and stream the answer
 | `--session-origin` | string | Origin label recorded on new sessions (default tui) |
 | `--shell-allow` | stringArray | Shell command patterns to allow (repeatable, glob syntax) |
 | `--skills` | string | Skills: names to preload, 'name,+' to preload with discovery, 'all'/'*' for discovery, or 'none' to disable |
-| `--stop-when` | string | Progressive stop condition: done or timeout (defaults to done in progressive mode) |
+| `--stop-when` | string | Progressive stop condition: done or timeout (defaults to timeout with a positive --timeout, done otherwise) |
 | `--strict-mcp-config` | bool | Only use MCP servers from --mcp-config, ignoring global mcp.json |
 | `--system-message, -m` | string | System message/instructions for the LLM (overrides config) |
 | `--text, -t` | bool | Output plain text instead of rendered markdown |

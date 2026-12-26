@@ -200,6 +200,9 @@ func (e *askStreamingExecution) run() (askExecutionResult, error) {
 		if interrupted(jsonStreamErr) {
 			return finishInterrupted()
 		}
+		if e.store != nil && e.session != nil {
+			_ = e.store.UpdateStatus(context.Background(), e.session.ID, session.StatusError)
+		}
 		if err := EmitFinal(e.jsonEmit, result.stats, result.jsonTotalTokens); err != nil {
 			return result, fmt.Errorf("emit final: %w", err)
 		}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
+	"github.com/term-llm/term-llm/internal/ui"
 )
 
 func TestRunOnCompleteCapture_CapturesStdout(t *testing.T) {
@@ -69,5 +70,20 @@ func TestRunOnCompleteCapture_ReturnsWhenBackgroundChildKeepsPipeOpen(t *testing
 	}
 	if elapsed >= time.Second {
 		t.Fatalf("RunOnCompleteCapture took %v, want wait-delay recovery well under 1s", elapsed)
+	}
+}
+
+func TestCaptureKeepsEarlierTextOnRetry(t *testing.T) {
+	events := make(chan ui.StreamEvent, 4)
+	events <- ui.TextEvent("kept\n")
+	events <- ui.TextEvent("bad…")
+	events <- ui.StreamEvent{Type: ui.StreamEventAttemptDiscard, DiscardTextDeltas: 1, DiscardTextBytes: len("bad…")}
+	events <- ui.TextEvent("good")
+	close(events)
+	var collector TextCollector
+	for range collector.WrapEvents(events) {
+	}
+	if got := collector.Text(); got != "kept\ngood" {
+		t.Fatalf("hook input = %q", got)
 	}
 }

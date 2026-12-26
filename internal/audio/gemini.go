@@ -86,9 +86,10 @@ func (p *GeminiProvider) Generate(ctx context.Context, req Request) (*Result, er
 		prompt = strings.TrimSpace(req.Prompt) + "\n\n### TRANSCRIPT\n" + prompt
 	}
 
+	speakers := geminiSpeakerVoices(req, voice)
 	generationConfig := map[string]any{
 		"responseModalities": []string{"AUDIO"},
-		"speechConfig":       geminiSpeechConfig(req, voice),
+		"speechConfig":       geminiSpeechConfig(voice, speakers),
 	}
 	if req.Temperature != nil {
 		generationConfig["temperature"] = *req.Temperature
@@ -110,38 +111,42 @@ func (p *GeminiProvider) Generate(ctx context.Context, req Request) (*Result, er
 		return nil, err
 	}
 	if format == "wav" {
-		return &Result{Data: wrapPCMAsWAV(pcm), MimeType: "audio/wav", Format: format}, nil
+		return &Result{Data: wrapPCMAsWAV(pcm), MimeType: "audio/wav", Format: format, Speakers: speakers}, nil
 	}
-	return &Result{Data: pcm, MimeType: normalizeMime(mimeType), Format: format}, nil
+	return &Result{Data: pcm, MimeType: normalizeMime(mimeType), Format: format, Speakers: speakers}, nil
 }
 
-func geminiSpeechConfig(req Request, voice string) map[string]any {
-	if strings.TrimSpace(req.Speaker1) != "" || strings.TrimSpace(req.Speaker2) != "" {
-		speakers := []map[string]any{}
-		if strings.TrimSpace(req.Speaker1) != "" {
-			speakers = append(speakers, geminiSpeakerVoiceConfig(req.Speaker1, firstTrimmed(req.Voice1, voice)))
-		}
-		if strings.TrimSpace(req.Speaker2) != "" {
-			speakers = append(speakers, geminiSpeakerVoiceConfig(req.Speaker2, firstTrimmed(req.Voice2, voice)))
+func geminiSpeakerVoices(req Request, voice string) []SpeakerVoice {
+	var speakers []SpeakerVoice
+	if speaker := strings.TrimSpace(req.Speaker1); speaker != "" {
+		speakers = append(speakers, SpeakerVoice{Speaker: speaker, Voice: firstTrimmed(req.Voice1, voice)})
+	}
+	if speaker := strings.TrimSpace(req.Speaker2); speaker != "" {
+		speakers = append(speakers, SpeakerVoice{Speaker: speaker, Voice: firstTrimmed(req.Voice2, voice)})
+	}
+	return speakers
+}
+
+func geminiSpeechConfig(voice string, speakers []SpeakerVoice) map[string]any {
+	if len(speakers) != 0 {
+		configs := make([]map[string]any, 0, len(speakers))
+		for _, speaker := range speakers {
+			configs = append(configs, map[string]any{
+				"speaker": speaker.Speaker,
+				"voiceConfig": map[string]any{
+					"prebuiltVoiceConfig": map[string]string{"voiceName": speaker.Voice},
+				},
+			})
 		}
 		return map[string]any{
 			"multiSpeakerVoiceConfig": map[string]any{
-				"speakerVoiceConfigs": speakers,
+				"speakerVoiceConfigs": configs,
 			},
 		}
 	}
 	return map[string]any{
 		"voiceConfig": map[string]any{
 			"prebuiltVoiceConfig": map[string]string{"voiceName": voice},
-		},
-	}
-}
-
-func geminiSpeakerVoiceConfig(speaker, voice string) map[string]any {
-	return map[string]any{
-		"speaker": strings.TrimSpace(speaker),
-		"voiceConfig": map[string]any{
-			"prebuiltVoiceConfig": map[string]string{"voiceName": strings.TrimSpace(voice)},
 		},
 	}
 }

@@ -165,6 +165,12 @@ func (s *serveServer) executeResponseRun(runCtx context.Context, releaseReload, 
 				}
 				return
 			}
+			// Unlike Stop, shutdown needs a visible marker after restart.
+			select {
+			case <-s.shutdownCh:
+				err = errResponseInterrupted
+			default:
+			}
 		}
 		errType, errMessage := responseRunErrorType(err), err.Error()
 		if runTimedOut || errType == "timeout_error" {
@@ -283,13 +289,15 @@ func (s *serveServer) bindResponseRunCallbacks(runCtx context.Context, runtime *
 }
 
 // responseRunErrorType classifies a failed response run for its client.
+var errResponseInterrupted = errors.New("Server shut down before the reply finished. Check completed work before retrying.")
+
 func responseRunErrorType(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout_error"
 	case errors.Is(err, errServeSessionBusy):
 		return "conflict_error"
-	case errors.Is(err, errServeSessionPersistence):
+	case errors.Is(err, errServeSessionPersistence), errors.Is(err, errResponseInterrupted):
 		return "server_error"
 	}
 	var tooLarge *core.HistoryTooLargeError

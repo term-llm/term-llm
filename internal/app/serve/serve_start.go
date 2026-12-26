@@ -252,7 +252,7 @@ func runServeWith(parentCtx context.Context, deps serveDeps, opts *Options, args
 		return s.shellEndpoints.Manager(s.shellSessionExists)
 	}}
 	runtimeOptions := serveAgentRuntimeOptions{
-		flags: *opts, toolsSet: deps.Flags.Tools, systemMessageSet: deps.Flags.System, debugRaw: deps.DebugRaw,
+		flags: *opts, toolsSet: deps.Flags.Tools, maxTurnsSet: deps.Flags.MaxTurns, systemMessageSet: deps.Flags.System, debugRaw: deps.DebugRaw,
 		cfg: cfg, store: store, sessionStore: deps.SessionStore, memoryPaths: deps.MemoryPaths, approval: resolvedApproval, approvalErrWriter: approvalErrWriter,
 		toolMap: toolMap, mediaPublisher: mediaPublisher, collaborationController: collaborationController,
 		hasWeb: hasWeb,

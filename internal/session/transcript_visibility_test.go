@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -23,10 +24,7 @@ func TestTranscriptReadsIncludePathNotesButNotOtherDeveloperRows(t *testing.T) {
 	want := []int64{user.ID, answer.ID, note.ID}
 	whole := []TranscriptRange{{StartSeq: user.Sequence, StartID: user.ID, EndSeq: note.Sequence, EndID: note.ID}}
 
-	for name, indexer := range map[string]interface {
-		GetTranscriptSnapshot(context.Context, string) (TranscriptSnapshot, error)
-		GetMessagesByTranscriptRanges(context.Context, string, []TranscriptRange) (int64, []Message, error)
-	}{"sqlite": store, "fallback": NewFallbackTranscriptIndexer(store)} {
+	for name, indexer := range map[string]TranscriptIndexer{"sqlite": store, "logged": NewLoggingStore(store, nil), "fallback": NewFallbackTranscriptIndexer(store)} {
 		snapshot, err := indexer.GetTranscriptSnapshot(ctx, sess.ID)
 		if err != nil {
 			t.Fatalf("%s GetTranscriptSnapshot: %v", name, err)
@@ -44,6 +42,20 @@ func TestTranscriptReadsIncludePathNotesButNotOtherDeveloperRows(t *testing.T) {
 		_, bodies, err := indexer.GetMessagesByTranscriptRanges(ctx, sess.ID, whole)
 		if err != nil {
 			t.Fatalf("%s GetMessagesByTranscriptRanges: %v", name, err)
+		}
+		projected, selected, err := ReadTranscriptProjection(ctx, indexer, sess.ID, func(TranscriptSnapshot) []TranscriptRange {
+			return append(whole, whole...)
+		})
+		must.NoErr(t, err)
+		if !reflect.DeepEqual(projected, snapshot) || !reflect.DeepEqual(selected, bodies) {
+			t.Fatalf("%s projection differs from separate index and body reads: %+v, %+v", name, projected, selected)
+		}
+		_, selected, err = ReadTranscriptProjection(ctx, indexer, sess.ID, func(TranscriptSnapshot) []TranscriptRange {
+			return []TranscriptRange{{StartSeq: answer.Sequence, StartID: answer.ID, EndSeq: answer.Sequence, EndID: answer.ID}}
+		})
+		must.NoErr(t, err)
+		if !reflect.DeepEqual(selected, bodies[1:2]) {
+			t.Fatalf("%s single-row projection = %+v", name, selected)
 		}
 		var bodyIDs []int64
 		for _, body := range bodies {

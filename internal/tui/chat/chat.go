@@ -907,6 +907,15 @@ func (m *Model) loadOlderScrollbackPrefix(ctx context.Context) tea.Cmd {
 		return nil
 	}
 	m.applyLoadedScrollback(loadedMsgs, compactionIdx)
+	// The caller is about to scroll. Apply that movement to the expanded
+	// history, not the short post-compaction viewport with its old offsets.
+	fromBottom := max(0, m.viewport.TotalLineCount()-m.viewport.Height()-m.viewport.YOffset())
+	m.viewAltScreenEnsureHistory()
+	content, lines, stream, incremental := m.viewAltScreenBuildContent()
+	content, lines = m.viewAltScreenSetContent(content, lines, incremental)
+	m.viewAltScreenCacheContent(incremental, content, lines, stream)
+	m.viewport.SetYOffset(max(0, m.viewport.TotalLineCount()-m.viewport.Height()-fromBottom))
+	m.viewCache.lastYOffset = -1
 	return m.loadPersistedSubagentsCmd()
 }
 

@@ -130,7 +130,7 @@ func init() {
 	askCmd.Flags().BoolVar(&askPersistent, "persistent", false, "Reason on this Astra 6.3 prompt for up to 24h within local limits")
 	askCmd.Flags().BoolVar(&askProgressive, "progressive", false, "Enable progressive execution with persisted best-so-far progress")
 	askCmd.Flags().DurationVar(&askTimeout, "timeout", 0, "Set a hard deadline for the run; outside --progressive, reaching it is an error (progressive uses it as the finalization budget)")
-	askCmd.Flags().StringVar(&askStopWhen, "stop-when", "", "Progressive stop condition: done or timeout (defaults to done in progressive mode)")
+	askCmd.Flags().StringVar(&askStopWhen, "stop-when", "", "Progressive stop condition: done or timeout (defaults to timeout with a positive --timeout, done otherwise)")
 	askCmd.Flags().StringVar(&askContinueWith, "continue-with", "", "Custom continuation prompt for progressive timeout mode")
 	askCmd.Flags().BoolVar(&askFast, "fast", false, "Use the configured fast provider/model instead of the default")
 	askCmd.Flags().StringVar(&askInlineMaxBytes, "inline-max-bytes", "", "Embed stdin/-f text up to this size inline instead of staging it for tools (e.g. 512K, 2M; overrides ask.stdin_inline_max_bytes)")

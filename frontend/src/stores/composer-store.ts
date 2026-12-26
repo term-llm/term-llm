@@ -283,7 +283,7 @@ export class ComposerStore {
       incoming.content !== this.prompt.peek()
     ) {
       this.services.toast(
-        'This draft changed in another tab. Reload the conversation to choose that version.',
+        'This draft changed in another tab. Copy your text before reloading. Reloading replaces it with the other version.',
         'error',
       );
       return;

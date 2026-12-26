@@ -209,3 +209,24 @@ func TestRunnerResolveSettingsCarriesMemoryPaths(t *testing.T) {
 		t.Fatalf("MemoryPaths = %#v, want %#v", settings.MemoryPaths, paths)
 	}
 }
+
+func TestServeWebExplicitMaxTurnsOverridesConfig(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := &config.Config{DefaultProvider: "debug", Providers: map[string]config.ProviderConfig{"debug": {Model: "fast", FastModel: "fast"}}}
+	cfg.Ask.MaxTurns = 50
+	for _, tc := range []struct {
+		flag int
+		set  bool
+		want int
+	}{{200, false, 50}, {3, true, 3}, {100, true, 100}} {
+		flags := serveRuntimeFixtureOptions()
+		flags.MaxTurns = tc.flag
+		opts := serveAgentRuntimeOptions{flags: flags, maxTurnsSet: tc.set, cfg: cfg}
+		rt, err := newServeAgentRuntime(t.Context(), serveRuntimeRequest{RuntimeDir: t.TempDir(), Provider: "debug", Model: "fast"}, opts)
+		must.NoErr(t, err)
+		rt.Close()
+		if rt.maxTurns != tc.want {
+			t.Errorf("max-turns=%d explicit=%t: runtime limit %d, want %d", tc.flag, tc.set, rt.maxTurns, tc.want)
+		}
+	}
+}

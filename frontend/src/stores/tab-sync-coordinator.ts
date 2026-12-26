@@ -1,4 +1,5 @@
 import type { ReadonlySignal } from '@preact/signals';
+import { draftKey } from '../platform/storage';
 import { parseTabEvent, TabSync, type TabEventType } from '../platform/tab-sync';
 import type { AppStoreServices } from './app-store-services';
 
@@ -8,6 +9,7 @@ export interface TabSyncHost {
   currentResponseId: (sessionId: string) => string;
   currentRevision: (sessionId: string) => number | undefined;
   draftStorageId: () => string;
+  refreshUnsentNewChats: () => void;
   reconcileDraftStorage: (sessionId: string) => void;
   reloadReviewQueue: () => void;
   reconcilePeerChange: () => Promise<void>;
@@ -37,8 +39,12 @@ export class TabSyncCoordinator {
         const { keys } = this.services;
         if (event.key === keys.pendingIntents || event.key?.startsWith(`${keys.pendingIntents}:`))
           this.host.onPendingIntentStorage();
-        if (event.key?.startsWith(`${keys.draftMessages}:`))
-          this.host.reconcileDraftStorage(this.host.draftStorageId());
+        if (event.key?.startsWith(`${keys.draftMessages}:`)) {
+          const active = this.host.draftStorageId();
+          if (event.key === draftKey(keys.draftMessages, active))
+            this.host.reconcileDraftStorage(active);
+          else this.host.refreshUnsentNewChats();
+        }
         if (event.key?.startsWith(`${keys.diffCommentQueue}:`)) this.host.reloadReviewQueue();
         if (event.key === keys.webMCPSessions || event.key === keys.webMCPDefault)
           this.host.onWebMCPSettingsStorage();

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -275,4 +276,63 @@ func newTestChatModel(altScreen bool) *Model {
 		"",
 		false, // yolo
 	)
+}
+
+func BenchmarkPasteAndSendMinifiedJSON(b *testing.B) {
+	payload := `[` + strings.Repeat(`{"x":0},`, 4095) + `123456]`
+	b.SetBytes(int64(len(payload)))
+	for b.Loop() {
+		m := newTestChatModel(true)
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		m.View()
+		m.Update(tea.PasteMsg{Content: payload})
+		m.View()
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m.View()
+		if len(m.messages) != 1 || m.messages[0].TextContent != payload {
+			b.Fatal("minified payload changed")
+		}
+	}
+}
+
+func TestLargeDraftWrapCapacity(t *testing.T) {
+	m := newTestChatModel(true)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	small := m.textarea.MaxHeight
+	var lines []string
+	for i := range 400 {
+		lines = append(lines, fmt.Sprintf("row %d: inspect this", i))
+	}
+	draft := strings.Join(lines, "\n")
+	m.Update(tea.PasteMsg{Content: draft})
+	m.Update(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})
+	m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if m.textarea.Value() != draft+"x" || m.textarea.Height() != 10 || m.textarea.MaxHeight <= len(lines) {
+		t.Fatalf("expanded draft: rows %d height %d capacity %d", m.textarea.LineCount(), m.textarea.Height(), m.textarea.MaxHeight)
+	}
+	m.setTextareaValue("short")
+	if m.textarea.MaxHeight != small || m.textarea.Height() != 1 {
+		t.Fatal("large draft settings leaked to a new draft")
+	}
+	lines[1] = strings.Repeat("z", 32768)
+	if composerWrapCapacity(lines) != small {
+		t.Fatal("large lines must keep the small cache")
+	}
+}
+
+func BenchmarkEditExpandedDraft(b *testing.B) {
+	m := newTestChatModel(true)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	var rows []string
+	for i := range 400 {
+		rows = append(rows, fmt.Sprintf("row %04d: %s", i, strings.Repeat("x", 70)))
+	}
+	m.setTextareaValue(strings.Join(rows, "\n"))
+	m.View()
+	for b.Loop() {
+		m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+		m.View()
+		m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+		m.View()
+	}
 }

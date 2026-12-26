@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -130,6 +131,19 @@ func runImage(cmd *cobra.Command, args []string) error {
 	options := captureImageOptions(cmd)
 	if err := options.Validate(len(args) > 0); err != nil {
 		return err
+	}
+	// Explicit output uses os.WriteFile directly; preflight it before paid work.
+	if imageOutput != "" && imageOutput != "-" {
+		dir, err := os.Stat(filepath.Dir(imageOutput))
+		if err != nil {
+			return fmt.Errorf("check image output: %w", err)
+		}
+		if !dir.IsDir() {
+			return fmt.Errorf("check image output: parent is not a directory: %q", filepath.Dir(imageOutput))
+		}
+		if info, err := os.Stat(imageOutput); err == nil && info.IsDir() {
+			return fmt.Errorf("output path is a directory: %q", imageOutput)
+		}
 	}
 	var prompt string
 	if len(args) > 0 {

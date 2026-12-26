@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/providerhttp"
@@ -149,6 +150,69 @@ func TestRetrieveOnlyNeverQueuesAndRecoverErrors(t *testing.T) {
 		})
 	}
 }
+
+type recoveryVideos map[string]string
+
+func (v recoveryVideos) RetrieveTo(_ context.Context, job media.QueuedJob, w io.Writer, _ bool) (*media.Retrieval, error) {
+	data, ok := v[job.QueueID]
+	if !ok {
+		return nil, fmt.Errorf("unexpected queue ID %q", job.QueueID)
+	}
+	_, err := io.WriteString(w, data)
+	return &media.Retrieval{Done: true, MimeType: "video/mp4"}, err
+}
+
+func TestRetrieveExistingDistinctAutomaticOutputs(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		ids := []string{"queue-alpha", "queue-beta"}
+		p := recoveryVideos{ids[0]: "first video", ids[1]: "second video"}
+		var paths []string
+		for _, id := range ids {
+			o := Options{Request: media.Request{Model: "model"}, QueueID: id, OutputDir: dir}
+			r, err := RetrieveExisting(context.Background(), p, o)
+			must.NoErr(t, err)
+			if r.Status != "completed" || r.Output == nil {
+				t.Fatalf("queue ID %q: expected completed output, got %+v", id, r)
+			}
+			paths = append(paths, r.Output.Path)
+		}
+		if paths[0] == paths[1] {
+			t.Errorf("both completed jobs reported %q", paths[0])
+		}
+		for i, path := range paths {
+			if len(filepath.Base(path)) > len("20060102-150405-video.mp4") {
+				t.Errorf("recovery basename grew beyond original path budget: %q", path)
+			}
+			if strings.Contains(filepath.Base(path), ids[i]) {
+				t.Errorf("automatic output filename contains raw queue ID: %q", path)
+			}
+			data, err := os.ReadFile(path)
+			must.NoErr(t, err)
+			if got, want := string(data), p[ids[i]]; got != want {
+				t.Errorf("output at %q contains %q, want %q", path, got, want)
+			}
+		}
+	})
+}
+
+func TestRetrieveExistingReplacesExplicitOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chosen.mp4")
+	must.NoErr(t, os.WriteFile(path, []byte("old video"), 0600))
+	o := Options{Request: media.Request{Model: "model"}, QueueID: "queue-alpha", Output: path}
+	p := recoveryVideos{o.QueueID: "replacement video"}
+	r, err := RetrieveExisting(context.Background(), p, o)
+	must.NoErr(t, err)
+	if r.Status != "completed" || r.Output == nil || r.Output.Path != path {
+		t.Fatalf("expected completed output at %q, got %+v", path, r)
+	}
+	data, err := os.ReadFile(path)
+	must.NoErr(t, err)
+	if got, want := string(data), p[o.QueueID]; got != want {
+		t.Errorf("explicit output contains %q, want %q", got, want)
+	}
+}
+
 func TestPreflightBeforeSpend(t *testing.T) {
 	o := options(t)
 	o.Output = t.TempDir()

@@ -813,11 +813,17 @@ export class SessionStore {
     await this.search(this.sidebarSearch.peek());
   }
 
+  flushPendingSearch(): void {
+    if (!this.searchDebounceResolve) return;
+    clearTimeout(this.searchTimer);
+    this.searchDebounceResolve();
+    this.searchDebounceResolve = null;
+  }
+
   async search(query: string): Promise<void> {
     this.sidebarSearch.value = query;
     this.searchAbort?.abort();
-    clearTimeout(this.searchTimer);
-    this.searchDebounceResolve?.();
+    this.flushPendingSearch();
     const abort = new AbortController();
     this.searchAbort = abort;
     const sort = this.searchSort.peek();
@@ -1390,7 +1396,6 @@ export class SessionStore {
     this.hubAgentAbort?.abort();
     window.clearTimeout(this.hubAgentRefreshTimer);
     this.searchAbort?.abort();
-    window.clearTimeout(this.searchTimer);
-    this.searchDebounceResolve?.();
+    this.flushPendingSearch();
   }
 }

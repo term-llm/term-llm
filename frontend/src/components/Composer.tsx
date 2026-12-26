@@ -1,6 +1,6 @@
 import { cycleThinking, detailsShortcutLabel } from '../domain/thinking';
 import { useThinkingShortcut } from '../hooks/use-thinking-shortcut';
-import { computed, signal, type ReadonlySignal } from '@preact/signals';
+import { computed, signal, useSignal, type ReadonlySignal } from '@preact/signals';
 import type { ComponentType, RefObject } from 'preact';
 import { rushActive } from '../domain/steering';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -377,6 +377,7 @@ function ConversationComposer() {
   const camera = useRef<HTMLInputElement>(null);
   const attach = useRef<HTMLButtonElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const pendingLiveOwners = useSignal(new Set<string>());
   const [selectedSteering, setSelectedSteering] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const voice = useMemo(
@@ -428,6 +429,7 @@ function ConversationComposer() {
     },
     [store],
   );
+  // Resize once before paint for both keyboard input and programmatic drafts.
   useLayoutEffect(() => resizePrompt(textarea.current), [store.prompt.value]);
   useEffect(() => {
     const focusOnType = (event: KeyboardEvent) => {
@@ -487,6 +489,7 @@ function ConversationComposer() {
     if (draftActive) void store.loadSkills().catch(() => undefined);
   }, [store, draftActive, projectId, worktreeDir]);
   const composerOwner = store.composerOwnerKey();
+  const liveTextPending = pendingLiveOwners.value.has(composerOwner);
   const emoji = useEmojiCompletion(store.prompt.value, composerOwner);
   const interceptedEnter = useRef(false);
   const syncSelection = (input: HTMLTextAreaElement) => {
@@ -939,19 +942,21 @@ function ConversationComposer() {
       void store.invokeSkill(skill.name, skill.args);
       return;
     }
-    // Typed text while Live is active and standard steering is available must
-    // use store.steer (no liveStore.sendText) to avoid duplicate model
-    // delegation. Idle Live text still goes to voice.
+    if (pendingLiveOwners.peek().has(composerOwner)) return;
+    requestTranscriptScrollToTail();
     if (liveTextMode && !store.canSteer.peek()) {
-      requestTranscriptScrollToTail();
+      pendingLiveOwners.value = new Set(pendingLiveOwners.peek()).add(composerOwner);
       void store.liveStore.sendText(value).then((sent) => {
+        const remaining = new Set(pendingLiveOwners.peek());
+        remaining.delete(composerOwner);
+        pendingLiveOwners.value = remaining;
+        if (store.composerOwnerKey() !== composerOwner) return;
         if (store.prompt.peek().trim() !== value) return;
         if (sent) store.prompt.value = '';
-        else void store.send({ fromComposer: true });
+        else if (!store.attachments.peek().length) void store.send({ fromComposer: true });
       });
       return;
     }
-    requestTranscriptScrollToTail();
     if (store.canSteer.peek()) void store.steer(value);
     else void store.send({ fromComposer: true });
   };
@@ -1030,8 +1035,8 @@ function ConversationComposer() {
     !canSteer &&
     Boolean(store.prompt.value.trim()) &&
     store.attachments.value.length === 0;
-  const sendPending = store.sendPending.value;
-  const sendBlocked = store.sendBlocked.value;
+  const sendPending = store.sendPending.value || liveTextPending;
+  const sendBlocked = store.sendBlocked.value || liveTextPending;
   const thinkingCommandReady = /^\/(thinking|reasoning)(?:\s|$)/i.test(store.prompt.value.trim());
   // Subscribe to the status predicate, not every streamed projection update.
   const unconfirmedSend = useMemo(
@@ -1400,7 +1405,6 @@ function ConversationComposer() {
               syncSelection(event.currentTarget);
               store.prompt.value = event.currentTarget.value;
               setDismissed('');
-              resizePrompt(event.currentTarget);
               setHighlight(null);
             }}
             onKeyUp={(event) => syncSelection(event.currentTarget)}
@@ -1571,7 +1575,7 @@ function ConversationComposer() {
                       (liveButton
                         ? !liveActive && (voiceBusy || bindingBlocked)
                         : liveTextMode
-                          ? false
+                          ? liveTextPending
                           : (sendBlocked && !loading) ||
                             voiceBusy ||
                             bindingBlocked ||

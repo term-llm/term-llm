@@ -9,6 +9,7 @@ import (
 
 	"github.com/term-llm/term-llm/internal/jobs"
 	"github.com/term-llm/term-llm/internal/llm/core"
+	corestream "github.com/term-llm/term-llm/internal/llm/core/stream"
 	"github.com/term-llm/term-llm/internal/llm/engine"
 	"github.com/term-llm/term-llm/internal/llm/mockprovider"
 	"github.com/term-llm/term-llm/internal/testutil/must"
@@ -149,6 +150,61 @@ func TestRunProgressiveSessionFinalizesOnNaturalCompletion(t *testing.T) {
 	if len(provider.Requests) != 3 {
 		t.Fatalf("provider saw %d requests, want %d", len(provider.Requests), 3)
 	}
+}
+
+func TestProgressiveDiscardedAttemptText(t *testing.T) {
+	t.Run("failed finalization preserves working fallback", func(t *testing.T) {
+		provider := &progressiveRetryProvider{MockProvider: mockprovider.NewMockProvider("mock").
+			AddTextResponse("working answer").AddError(errors.New("finalization unavailable"))}
+		result, err := RunSession(t.Context(), engine.NewEngine(provider, nil), core.Request{
+			Messages: []core.Message{core.UserText("Investigate X")},
+		}, RunOptions{})
+		must.NoErr(t, err)
+		if got := result.FallbackText; got != "working answer" {
+			t.Errorf("fallback text = %q, want working answer", got)
+		}
+	})
+
+	t.Run("retried turn preserves earlier text", func(t *testing.T) {
+		tool := toolpkg.NewUpdateProgressTool()
+		provider := &progressiveRetryProvider{MockProvider: mockprovider.NewMockProvider("mock").
+			AddTurn(mockprovider.MockTurn{
+				Text: "working answer",
+				ToolCalls: []core.ToolCall{{
+					ID: "update-1", Name: tool.Spec().Name, Arguments: json.RawMessage(`{"state":{"draft":true}}`),
+				}},
+			}).AddTextResponse(" and verified")}
+		eng := engine.NewEngine(provider, nil)
+		eng.RegisterTool(tool)
+		result, err := runProgressivePass(t.Context(), eng, core.Request{
+			Messages: []core.Message{core.UserText("Investigate X")},
+			Tools:    []core.ToolSpec{tool.Spec()},
+			MaxTurns: 3,
+		}, RunOptions{}, NewTracker())
+		must.NoErr(t, err)
+		if got := result.lastText; got != "working answer and verified" {
+			t.Errorf("pass text = %q, want working answer and verified", got)
+		}
+	})
+}
+
+// Disconnect on the second request, after the first turn has produced valid text.
+type progressiveRetryProvider struct {
+	*mockprovider.MockProvider
+	calls int
+}
+
+func (p *progressiveRetryProvider) Stream(ctx context.Context, req core.Request) (core.Stream, error) {
+	p.calls++
+	if p.calls != 2 {
+		return p.MockProvider.Stream(ctx, req)
+	}
+	return corestream.New(ctx, func(_ context.Context, send corestream.Sender) error {
+		if err := send.Send(core.Event{Type: core.EventTextDelta, Text: "provisional text"}); err != nil {
+			return err
+		}
+		return &corestream.StreamIncompleteError{Transport: "test stream", Terminal: "done"}
+	}), nil
 }
 
 func TestRunProgressiveSessionTimeoutDoesNotStartDetachedFinalizationAfterDeadline(t *testing.T) {

@@ -95,7 +95,7 @@ func WriteCommitEditMsg(message string) error {
 // TextCollector wraps an event channel and collects all text events.
 type TextCollector struct {
 	mu   sync.Mutex
-	text strings.Builder
+	text bytes.Buffer
 	done chan struct{}
 }
 
@@ -114,7 +114,7 @@ func (tc *TextCollector) WrapEvents(events <-chan ui.StreamEvent) <-chan ui.Stre
 				tc.mu.Unlock()
 			case ui.StreamEventAttemptDiscard:
 				tc.mu.Lock()
-				tc.text.Reset()
+				tc.text.Truncate(max(0, tc.text.Len()-ev.DiscardTextBytes))
 				tc.mu.Unlock()
 			}
 			wrapped <- ev

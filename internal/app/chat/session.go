@@ -146,16 +146,11 @@ func (r *chatInvocation) buildChatSessionRuntime(ctx context.Context, launch cha
 	if err != nil {
 		return nil, err
 	}
-	if sess != nil {
-		if err := store.SetCurrent(context.Background(), sess.ID); err != nil {
-			return nil, fmt.Errorf("select resumed session: %w", err)
-		}
-		// Normalize persisted directory metadata before resolving any prompt,
-		// project instructions, or skills. A missing worktree falls back to the
-		// root/process directory through the same path used for tool binding.
-		if err := appserve.RestoreWorktreeBinding(context.Background(), store, sess, nil); err != nil {
-			fmt.Fprintf(warnings, "warning: failed to restore session directory: %v\n", err)
-		}
+	// Normalize persisted directory metadata before resolving any prompt,
+	// project instructions, or skills. A missing worktree falls back to the
+	// root/process directory through the same path used for tool binding.
+	if err := appserve.RestoreWorktreeBinding(context.Background(), store, sess, nil); err != nil {
+		fmt.Fprintf(warnings, "warning: failed to restore session directory: %v\n", err)
 	}
 	runtimeDir := runtime.EffectiveSessionDirectory(sess)
 
@@ -308,10 +303,13 @@ func (r *chatInvocation) buildChatSessionRuntime(ctx context.Context, launch cha
 	if err != nil {
 		return nil, err
 	}
-	// Error-path safety net. The normal exit path closes Guardian explicitly
-	// before the debug logger so provider cleanup can still emit diagnostics.
+	// A failed build must close the child runner and Guardian before the
+	// debug logger so provider cleanup can still emit diagnostics.
 	// The closure reads approvalMgr so the toolMgr reassignment below is seen.
 	failureCleanup = append(failureCleanup, func() {
+		if spawnRunner != nil {
+			appserve.ShutdownSpawnAgentRunner(spawnRunner)
+		}
 		if approvalMgr != nil {
 			approvalMgr.Close()
 		}
@@ -439,6 +437,13 @@ func (r *chatInvocation) buildChatSessionRuntime(ctx context.Context, launch cha
 	cfg.Chat.Instructions, settings.Tools, err = commitChatPromptWindow(ctx, store, sess, promptPrep, cfg.Chat.Instructions, settings.Tools)
 	if err != nil {
 		return nil, err
+	}
+
+	// Only select the resumed session once runtime setup can no longer reject it.
+	if sess != nil {
+		if err := store.SetCurrent(context.Background(), sess.ID); err != nil {
+			return nil, fmt.Errorf("select resumed session: %w", err)
+		}
 	}
 
 	// Resolve force external search setting

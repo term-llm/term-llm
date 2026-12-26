@@ -52,6 +52,8 @@ func (m *Model) maybeAttachImageFromClipboard() bool {
 		Data:      imgData,
 	})
 	m.selectedImage = -1
+	// Adding an attachment edits the recalled prompt even if its text is unchanged.
+	m.resetPromptHistory()
 	return true
 }
 

@@ -412,3 +412,41 @@ func TestSessionMessageEntriesExposeOnlyMarkedDeveloperPathNotes(t *testing.T) {
 		t.Fatalf("path note part = %#v", part)
 	}
 }
+
+func TestDurableContinuationReplaysOnlyOriginalSubmission(t *testing.T) {
+	ctx := t.Context()
+	store := sessiontest.New(t)
+	const sid = "retry-continuation"
+	must.NoErr(t, store.Create(ctx, &session.Session{ID: sid, Provider: "mock", Model: "mock", Status: session.StatusActive}))
+	must.NoErr(t, store.AddMessage(ctx, sid, session.NewMessage(sid, core.AssistantText("Ready"), -1)))
+	provider := mockprovider.NewMockProvider("mock").AddTextResponse("Delivered")
+	manager := newServeSessionManager(time.Minute, 10, func(context.Context) (*serveRuntime, error) {
+		return &serveRuntime{provider: provider, engine: engine.NewEngine(provider, nil), store: store, defaultModel: "mock"}, nil
+	})
+	defer manager.Close()
+	srv := &serveServer{sessionMgr: manager, store: store}
+	defer srv.ensureResponseRuns().Close()
+	cursor := srv.latestDurableResponseIDForSession(ctx, sid)
+	send := func(input, key string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"stream":true,"input":%q,"previous_response_id":%q}`, input, cursor)
+		req := webtest.JSON(http.MethodPost, "/v1/responses", body)
+		req.Header.Set("session_id", sid)
+		req.Header.Set("Idempotency-Key", key)
+		return webtest.Serve(srv.handleResponses, req)
+	}
+	first := send("Continue", "first")
+	webtest.Status(t, first, http.StatusOK)
+	if latest := srv.latestDurableResponseIDForSession(ctx, sid); latest == cursor || latest == "" {
+		t.Fatalf("original submission did not advance cursor: %s", latest)
+	}
+	retry := send("Continue", "first")
+	webtest.Status(t, retry, http.StatusOK)
+	if id := retry.Header().Get("x-response-id"); id == "" || id != first.Header().Get("x-response-id") || !strings.Contains(retry.Body.String(), "response.completed") {
+		t.Fatalf("did not replay original response: %s", retry.Body)
+	}
+	webtest.Status(t, send("Different", "first"), http.StatusConflict)
+	webtest.Status(t, send("Continue", "new"), http.StatusConflict)
+	if n := len(provider.RecordedRequests()); n != 1 {
+		t.Fatalf("provider ran %d times", n)
+	}
+}

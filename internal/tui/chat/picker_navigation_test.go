@@ -28,6 +28,40 @@ func TestSlashEnterActivatesVisibleEleventhRow(t *testing.T) {
 	}
 }
 
+func TestModelPickerKeysPreserveComposerAttachments(t *testing.T) {
+	openPicker := func(m *Model) {
+		m.dialog.ShowModelPicker("mock:first", []ProviderInfo{{Name: "mock", Models: []string{"first", "second"}}}, nil)
+	}
+	t.Run("filter editing", func(t *testing.T) {
+		m := newTestChatModel(false)
+		m.images = []ImageAttachment{{MediaType: "image/png", Data: []byte("attached image")}}
+		openPicker(m)
+
+		_, _ = m.Update(tea.PasteMsg{Content: "first"})
+		_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+		_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+
+		if got := m.dialog.Query(); got != "firs" || len(m.images) != 1 || m.selectedImage != -1 {
+			t.Fatalf("after picker Backspace: query = %q, images = %d, selected image = %d; want firs, 1, -1", got, len(m.images), m.selectedImage)
+		}
+	})
+	t.Run("clipboard shortcut", func(t *testing.T) {
+		m := newTestChatModel(false)
+		m.setTextareaValue("draft")
+		openPicker(m)
+
+		original := readClipboardImage
+		readClipboardImage = func() ([]byte, error) { return []byte("\x89PNG\r\n\x1a\n"), nil }
+		t.Cleanup(func() { readClipboardImage = original })
+
+		_, _ = m.Update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
+		_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+		if got := m.textarea.Value(); got != "draft" || len(m.images) != 0 || m.dialog.IsOpen() {
+			t.Fatalf("after picker dismissal: draft = %q, images = %d, picker open = %t; want draft, 0, false", got, len(m.images), m.dialog.IsOpen())
+		}
+	})
+}
+
 func TestModelPickerCtrlNavigation(t *testing.T) {
 	m := newTestChatModel(false)
 	m.dialog.ShowModelPicker("mock:first", []ProviderInfo{{Name: "mock", Models: []string{"first", "second"}}}, nil)

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/base64"
 	"testing"
 
@@ -55,6 +56,35 @@ func TestHandleKeyMsg_PastedImageAttachesToComposer(t *testing.T) {
 	}
 	if got := m.textarea.Value(); got != "before" {
 		t.Fatalf("textarea changed after image paste: got %q", got)
+	}
+}
+
+func TestPromptHistoryDownPreservesPastedImage(t *testing.T) {
+	m := newTestChatModel(false)
+	const prompt = "previous prompt"
+	m.messages = []session.Message{{Role: core.RoleUser, TextContent: prompt}}
+
+	data, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7ZQz8AAAAASUVORK5CYII=")
+	must.NoErr(t, err, "failed to decode png fixture")
+	orig := readClipboardImage
+	readClipboardImage = func() ([]byte, error) { return data, nil }
+	t.Cleanup(func() { readClipboardImage = orig })
+
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	if got := m.textarea.Value(); got != prompt {
+		t.Fatalf("after Up: composer = %q, want %q", got, prompt)
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
+	if len(m.images) != 1 {
+		t.Fatalf("after Ctrl+V: got %d images, want 1", len(m.images))
+	}
+
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if got := m.textarea.Value(); got != prompt || len(m.images) != 1 {
+		t.Fatalf("after Down: composer = %q with %d images, want %q with 1 image", got, len(m.images), prompt)
+	}
+	if !bytes.Equal(m.images[0].Data, data) {
+		t.Fatal("after Down: attachment does not match pasted image")
 	}
 }
 

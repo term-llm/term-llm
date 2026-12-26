@@ -11,6 +11,7 @@ import (
 	"time"
 
 	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
+	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
@@ -232,7 +233,7 @@ func (s *serveServer) resolveDurableBranch(ctx context.Context, previousResponse
 	if s.store == nil {
 		return durablePreviousResponseResolution{}, http.StatusConflict, "conversation branching is unavailable"
 	}
-	if err := validateDurableContinuationInput(inputMessages, allowIdentifiedUserBatch); err != nil {
+	if err := wire.ValidateDurableContinuationInput(inputMessages, allowIdentifiedUserBatch); err != nil {
 		return durablePreviousResponseResolution{}, http.StatusBadRequest, err.Error()
 	}
 
@@ -360,7 +361,7 @@ func (s *serveServer) resolveDurablePreviousResponseID(ctx context.Context, prev
 	if s.store == nil {
 		return durablePreviousResponseResolution{}, http.StatusBadRequest, fmt.Sprintf("previous_response_id %q not found (session history is unavailable)", previousResponseID)
 	}
-	if err := validateDurableContinuationInput(inputMessages, allowIdentifiedUserBatch); err != nil {
+	if err := wire.ValidateDurableContinuationInput(inputMessages, allowIdentifiedUserBatch); err != nil {
 		return durablePreviousResponseResolution{}, http.StatusBadRequest, err.Error()
 	}
 
@@ -377,51 +378,29 @@ func (s *serveServer) resolveDurablePreviousResponseID(ctx context.Context, prev
 	if headerSessionID != "" && headerSessionID != msg.SessionID {
 		return durablePreviousResponseResolution{}, http.StatusConflict, fmt.Sprintf("session_id %q conflicts with previous_response_id session %q", headerSessionID, msg.SessionID)
 	}
-	latestMsgID, err := latestVisibleMessageID(ctx, s.store, msg.SessionID)
-	if err != nil {
-		return durablePreviousResponseResolution{}, http.StatusBadRequest, fmt.Sprintf("previous_response_id %q not found", previousResponseID)
+	return durablePreviousResponseResolution{sessionID: msg.SessionID, latestID: durableResponseIDForMessageID(msg.ID)}, 0, ""
+}
+
+// Check freshness only after checking for an exact replay. The original
+// request itself advances the durable cursor, even before its first token.
+func (s *serveServer) checkDurableCursor(ctx context.Context, sessionID, previousResponseID string) (int, string) {
+	msgID, ok := parseDurableResponseMessageID(previousResponseID)
+	if !ok {
+		// Only message-backed continuations use the durable transcript cursor.
+		return 0, ""
 	}
-	if latestMsgID == 0 || latestMsgID != msg.ID {
+	latestMsgID, err := latestVisibleMessageID(ctx, s.store, sessionID)
+	if err != nil {
+		return http.StatusBadRequest, fmt.Sprintf("previous_response_id %q not found", previousResponseID)
+	}
+	if latestMsgID == 0 || latestMsgID != msgID {
 		latestID := durableResponseIDForMessageID(latestMsgID)
 		if latestID == "" {
 			latestID = "unknown"
 		}
-		return durablePreviousResponseResolution{}, http.StatusConflict, fmt.Sprintf("previous_response_id %q is stale; latest is %q", previousResponseID, latestID)
+		return http.StatusConflict, fmt.Sprintf("previous_response_id %q is stale; latest is %q", previousResponseID, latestID)
 	}
-	return durablePreviousResponseResolution{sessionID: msg.SessionID, latestID: durableResponseIDForMessageID(msg.ID)}, 0, ""
-}
-
-func validateDurableContinuationInput(inputMessages []core.Message, allowIdentifiedUserBatch bool) error {
-	if len(inputMessages) == 1 && inputMessages[0].Role == core.RoleUser {
-		return nil
-	}
-	if allowIdentifiedUserBatch && len(inputMessages) > 1 {
-		seen := make(map[string]struct{}, len(inputMessages))
-		for i := range inputMessages {
-			id := strings.TrimSpace(inputMessages[i].ClientMessageID)
-			if inputMessages[i].Role != core.RoleUser || id == "" {
-				return fmt.Errorf("identified user batch requires only user messages with client_message_id")
-			}
-			if _, duplicate := seen[id]; duplicate {
-				return fmt.Errorf("identified user batch contains duplicate client_message_id %q", id)
-			}
-			seen[id] = struct{}{}
-		}
-		return nil
-	}
-	if len(inputMessages) > 0 {
-		allTools := true
-		for _, msg := range inputMessages {
-			if msg.Role != core.RoleTool {
-				allTools = false
-				break
-			}
-		}
-		if allTools {
-			return nil
-		}
-	}
-	return fmt.Errorf("message-backed previous_response_id requires exactly one new user message or one or more tool results")
+	return 0, ""
 }
 
 func getMessageByID(ctx context.Context, store session.Store, msgID int64) (session.Message, error) {

@@ -30,7 +30,8 @@ func ParseFileSpec(spec string) (FileSpec, error) {
 
 	fs := FileSpec{Path: matches[1]}
 
-	if strings.Contains(spec, ":") && len(matches) > 1 {
+	// A matched suffix is excluded from Path, even when both bounds are empty.
+	if fs.Path != spec {
 		fs.HasRegion = true
 		if matches[2] != "" {
 			start, err := strconv.Atoi(matches[2])

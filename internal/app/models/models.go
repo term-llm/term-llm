@@ -163,15 +163,18 @@ func (o *Options) runStale(cfg *config.Config, providerName string, providerType
 func (o *Options) writeModels(cfg *config.Config, providerName string, providerType config.ProviderType, models []core.ModelInfo) error {
 	models = llm.ProviderModelsForDiscovery(cfg, providerName, models)
 
-	if len(models) == 0 {
-		fmt.Println("No models found.")
-		return nil
-	}
-
 	if o.JSON {
+		if models == nil {
+			models = []core.ModelInfo{}
+		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(models)
+	}
+
+	if len(models) == 0 {
+		fmt.Println("No models found.")
+		return nil
 	}
 
 	return printModelList(providerName, providerType, models)

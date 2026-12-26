@@ -67,6 +67,9 @@ func (e *askProgressiveExecution) run() (askExecutionResult, error) {
 		}()
 	}
 	request := e.request
+	// A timed-out pass may emit no Done event. The continuation or finalizer
+	// starts a separate stream whose turn indices can restart at zero.
+	request.OnSyntheticUserMessage = bridge.nextPass(request.OnSyntheticUserMessage)
 	request.Progressive = &run.ProgressiveOptions{Timeout: e.options.Timeout, StopWhen: string(e.options.StopWhen), ContinueWith: e.options.ContinueWith}
 	runProgressive := func() askProgressiveRunResult {
 		bridge.Stats().RequestStart()

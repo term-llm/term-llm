@@ -361,12 +361,7 @@ term-llm video "astronaut on mars" --quote-only
 
 ### JSON event stream (`ask --json`)
 
-`term-llm ask --json` emits a newline-delimited JSON (JSONL) event stream on
-stdout, one event per line, for scripting and automation. It implies `--text`
-(no rich terminal rendering) and is incompatible with `--debug-raw`. Human
-progress and warnings stay on stderr.
-
-Every event shares an envelope:
+`term-llm ask --json` streams one JSON object per stdout line. It implies `--text`, excludes `--debug-raw`, and sends progress and warnings to stderr. Each event includes `type`, `seq` and `ts`:
 
 ```json
 {"type": "text.delta", "seq": 3, "ts": "2026-04-19T10:30:00.123456789Z", "text": "Hello"}
@@ -382,6 +377,7 @@ Event types, in typical order:
 | `tool.completed` | `call_id`, `name`, `info`, `success` |
 | `usage`, `cache_keepalive` | `input_tokens`, `output_tokens`, `cached_input_tokens`, `cache_write_tokens` |
 | `phase` | `phase` |
+| `attempt.discard` | Remove the last `text_deltas` text chunks. `retry` alone retracts nothing. |
 | `retry` | `attempt`, `max`, `wait_seconds` |
 | `image` | `path` |
 | `diff` | `path`, `old`, `new`, `line` |
@@ -390,7 +386,4 @@ Event types, in typical order:
 | `stats` | `duration_ms`, `llm_ms`, `tool_ms`, token counts, `tool_calls`, `llm_calls` |
 | `done` | `tokens` |
 
-Once streaming begins, the last two events are `stats` then `done`, including
-on context cancellation or streaming errors. Startup or validation failures can
-exit without emitting any JSON events, so consumers must also check the process
-exit status and stderr. `seq` starts at 0 and strictly increments.
+Streams end with `stats` then `done`, even on cancellation or error. Check exit status and stderr: startup or validation can fail before any events. `seq` increases strictly from 0.

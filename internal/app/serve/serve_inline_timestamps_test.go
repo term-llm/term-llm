@@ -27,9 +27,12 @@ func TestTranscriptReloadPreservesToolDurationsWithoutExposingResults(t *testing
 		core.UserText("again"),
 		{Role: core.RoleAssistant, ResponseID: "second", Parts: []core.Part{
 			{Type: core.PartToolCall, ToolCall: &core.ToolCall{ID: "call", Name: "shell"}},
+			{Type: core.PartToolCall, ToolCall: &core.ToolCall{ID: "wait", Name: "shell"}},
+			{Type: core.PartToolCall, ToolCall: &core.ToolCall{ID: "instant", Name: "shell"}},
 		}},
 		{Role: core.RoleTool, ResponseID: "second", Parts: []core.Part{
 			{Type: core.PartToolResult, ToolResult: &core.ToolResult{ID: "call", Name: "shell", DurationMs: 4700}},
+			{Type: core.PartToolResult, ToolResult: &core.ToolResult{ID: "instant", Name: "shell"}},
 		}},
 	} {
 		must.NoErr(t, store.AddMessage(ctx, sess.ID, session.NewMessage(sess.ID, msg, -1)))
@@ -39,10 +42,13 @@ func TestTranscriptReloadPreservesToolDurationsWithoutExposingResults(t *testing
 		t.Fatalf("load saved transcript: %v", err)
 	}
 	messages := saved.Bodies.Messages
-	if len(messages) != 6 || len(messages[1].Parts) != 2 || len(messages[4].Parts) != 1 {
+	if len(messages) != 6 || len(messages[1].Parts) != 2 || len(messages[4].Parts) != 3 {
 		t.Fatalf("saved transcript = %#v", messages)
 	}
 	first, second := messages[1].Parts, messages[4].Parts
+	if second[1].ToolStatus != "unconfirmed" || second[1].ToolError || second[2].ToolStatus != "" {
+		t.Fatalf("missing result must not inherit another response's failure or match a zero-time receipt: %+v", second)
+	}
 	if first[0].DurationMs != 3010 || first[1].DurationMs != 12250 || !first[1].ToolError || second[0].DurationMs != 4700 {
 		t.Fatalf("saved tool calls = %+v, %+v", first, second)
 	}

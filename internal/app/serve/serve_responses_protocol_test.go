@@ -3784,3 +3784,40 @@ func TestServeSessionMetadataMutationDoesNotBlockOtherSessionAdmission(t *testin
 		t.Fatal("session B admission waited for session A metadata mutation")
 	}
 }
+
+func TestResponseRunShutdownRecordsInterruptionUnlessStopped(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stop=%t", stop), func(t *testing.T) {
+			const sid = "interrupt-during-reply"
+			store := sessiontest.New(t)
+			must.NoErr(t, store.Create(t.Context(), &session.Session{ID: sid, Provider: "staged", Model: "mock-model", Mode: session.ModeChat, CompactionSeq: -1}))
+			provider := newStagedProvider("Starting", "Finished")
+			rt := &serveRuntime{provider: provider, providerKey: provider.Name(), engine: engine.NewEngine(provider, nil), store: store, defaultModel: "mock-model"}
+			srv := &serveServer{shutdownCh: make(chan struct{}), responseRuns: newServeResponseRunManager()}
+			defer srv.responseRuns.Close()
+			run, err := srv.startResponseRun(rt, true, false, []core.Message{core.UserText("review")}, core.Request{SessionID: sid}, sid, startResponseRunOptions{uiSession: true})
+			must.NoErr(t, err)
+			select {
+			case <-provider.firstSent:
+			case <-time.After(3 * time.Second):
+				t.Fatal("provider did not start")
+			}
+			if stop && !run.cancelRun() {
+				t.Fatal("could not stop run")
+			}
+			close(srv.shutdownCh)
+			srv.responseRuns.Close()
+			rows, err := store.GetMessages(t.Context(), sid, 0, 0)
+			must.NoErr(t, err)
+			notices := 0
+			for _, row := range rows {
+				if marker, ok := llm.ParseRunErrorMarker(row.ToLLMMessage()); ok && marker.ErrorType == "server_error" && strings.Contains(marker.Message, "Server shut down") {
+					notices++
+				}
+			}
+			if (stop && notices != 0) || (!stop && notices != 1) {
+				t.Fatalf("shutdown notices=%d (stop=%v)", notices, stop)
+			}
+		})
+	}
+}

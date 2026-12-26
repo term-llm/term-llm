@@ -48,8 +48,8 @@ func (m *Model) handleCompletionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bo
 		// arguments is completed first so they can be added.
 		selected := m.completions.Selected()
 		if selected != nil {
-			// Capture typed input before clearing. Worktree commands clear their own
-			// composer only after validation succeeds so failed commands remain editable.
+			// Capture typed input before clearing. Worktree and undo/redo commands
+			// manage their own composer so failed commands remain editable.
 			input := m.textarea.Value()
 			if completesBeforeRunning(*selected, input) {
 				m.setTextareaValue("/" + selected.Name + " ")
@@ -57,7 +57,8 @@ func (m *Model) handleCompletionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bo
 				return m, nil, true
 			}
 			m.completions.Hide()
-			clearBeforeExecute := selected.Kind != SlashEntrySkill && !strings.HasPrefix(selected.Name, "worktree")
+			clearBeforeExecute := selected.Kind != SlashEntrySkill && !strings.HasPrefix(selected.Name, "worktree") &&
+				selected.Name != "undo" && selected.Name != "redo"
 			if clearBeforeExecute {
 				m.setTextareaValue("")
 			}

@@ -23,7 +23,7 @@ function showSearch() {
     </StoreContext.Provider>,
   );
   const input = screen.getByRole('searchbox', { name: 'Search chats' });
-  return { get, type: (value: string) => fireEvent.input(input, { target: { value } }) };
+  return { get, input, type: (value: string) => fireEvent.input(input, { target: { value } }) };
 }
 
 async function advance(ms: number) {
@@ -52,6 +52,23 @@ describe('sidebar search field', () => {
     expect(url.searchParams.get('include_snippet')).toBe('0');
     await advance(200);
     expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('flushes only the pending search on Enter or paste, not IME confirmation', async () => {
+    const { get, type, input } = showSearch();
+    type('needle');
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    await advance(5);
+    expect(get).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await advance(0);
+    expect(get).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.input(input, { target: { value: 'another query' }, inputType: 'insertFromPaste' });
+    await advance(0);
+    expect(get).toHaveBeenCalledTimes(2);
+    await advance(250);
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it('cancels a pending request when the field is cleared', async () => {

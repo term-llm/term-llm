@@ -130,7 +130,7 @@ export interface ToolCall {
   name: string;
   arguments?: string;
   argumentsFinalized?: boolean;
-  status: 'running' | 'done' | 'cancelled' | 'error';
+  status: 'running' | 'done' | 'cancelled' | 'error' | 'unconfirmed';
   resultStatus?: 'success' | 'error';
   result?: string;
   /** Human-readable answer returned by an ask_user call. */

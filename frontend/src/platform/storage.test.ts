@@ -148,7 +148,7 @@ describe('record-oriented drafts', () => {
         rev: 0,
       }),
     ).toThrow(
-      'Draft conflict: another tab saved a newer revision. Reload before choosing which version to keep.',
+      'Draft conflict: another tab saved a newer revision. Copy your text before reloading. Reloading replaces it with the other version.',
     );
     expect(JSON.parse(localStorage.getItem(draftKey('drafts', 's1')) || '{}').content).toBe('one');
   });

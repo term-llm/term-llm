@@ -17,6 +17,11 @@ func TestParseFileSpec(t *testing.T) {
 		wantErr    bool
 	}{
 		{name: "no region", input: "main.go", wantPath: "main.go"},
+		{name: "colon in path", input: "report-09:30.log", wantPath: "report-09:30.log"},
+		{name: "range on colon path", input: "report-09:30.log:2-3", wantPath: "report-09:30.log", wantStart: 2, wantEnd: 3, wantRegion: true},
+		{name: "unbounded range", input: "main.go:-", wantPath: "main.go", wantRegion: true},
+		{name: "start overflow", input: "main.go:99999999999999999999-", wantErr: true},
+		{name: "end overflow", input: "main.go:-99999999999999999999", wantErr: true},
 		{name: "range", input: "main.go:11-22", wantPath: "main.go", wantStart: 11, wantEnd: 22, wantRegion: true},
 		{name: "start only", input: "main.go:11-", wantPath: "main.go", wantStart: 11, wantEnd: 0, wantRegion: true},
 		{name: "end only", input: "main.go:-22", wantPath: "main.go", wantStart: 0, wantEnd: 22, wantRegion: true},

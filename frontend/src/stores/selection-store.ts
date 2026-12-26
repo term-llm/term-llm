@@ -533,23 +533,30 @@ export class SelectionStore {
         this.setUnverified(id, false);
         return 'missing';
       }
-      this.historyError.value = '';
       const selectedSource = recordValue(selected.selected_session) || {};
       const sideload = recordValue(selected.selected_transcript) || {};
-      const bodies = recordValue(sideload.bodies) || {};
-      const serverMessages = listFrom(bodies, 'messages', 'items');
+      const bodies = recordValue(sideload.bodies);
+      // A metadata-only response cannot verify or replace a restored transcript.
+      if (
+        !bodies &&
+        (this.unverifiedSessions.peek().has(id) ||
+          this.sessionsStore.activeSession.peek()?.messages.length)
+      )
+        return 'failed';
+      this.historyError.value = '';
+      const serverMessages = listFrom(bodies || {}, 'messages', 'items');
       const lastResponseId = String(state.lastResponseId || state.last_response_id || '').trim();
       const stateActiveResponseId = String(state.active_response_id || '').trim();
       const stateReportsActive = Boolean(state.active_run || stateActiveResponseId);
       const selectedRevision = Number(
-        bodies.rev ?? selectedSource.transcript_rev ?? selectedSource.rev,
+        bodies?.rev ?? selectedSource.transcript_rev ?? selectedSource.rev,
       );
       const incoming = {
         ...this.sessionsStore.sessionFrom({
           id,
           ...selectedSource,
           // The selected transcript revision owns the message bodies being installed.
-          transcript_rev: bodies.rev ?? selectedSource.transcript_rev ?? selectedSource.rev,
+          transcript_rev: bodies?.rev ?? selectedSource.transcript_rev ?? selectedSource.rev,
           messages: serverMessages,
         }),
         olderTranscriptAnchors: olderTranscriptAnchors(sideload),

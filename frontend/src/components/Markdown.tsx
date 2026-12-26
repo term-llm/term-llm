@@ -426,8 +426,7 @@ class AssistantStreamRenderer {
     this.decorate(active.pre, source.slice(active.block.sourceStart, inspection.closeEnd));
     this.committedLength = inspection.closeEnd;
     this.activeCode = null;
-    this.renderIncremental(source, finalized);
-    return true;
+    return false;
   }
 
   private enterUnsafe(source: string): void {
@@ -464,17 +463,19 @@ class AssistantStreamRenderer {
       return;
     }
 
-    const block = findNextFencedCodeBlock(source, this.committedLength) || analysis.activeBlock;
-    if (block?.indent) {
-      this.enterUnsafe(source);
-      return;
-    }
-    if (block && block.sourceStart >= this.committedLength) {
+    // A buffered answer may close hundreds of fences in one update. Scope
+    // full-source analysis to the update, not each fence we consume.
+    while (true) {
+      const block = findNextFencedCodeBlock(source, this.committedLength) || analysis.activeBlock;
+      if (block?.indent) {
+        this.enterUnsafe(source);
+        return;
+      }
+      if (!block || block.sourceStart < this.committedLength) break;
       this.appendCommittedMarkdown(source.slice(this.committedLength, block.sourceStart));
       this.committedLength = block.sourceStart;
       this.beginCode(block);
-      this.updateActiveCode(source, finalized);
-      return;
+      if (this.updateActiveCode(source, finalized)) return;
     }
 
     if (analysis.boundary > this.committedLength) {

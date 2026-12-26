@@ -158,27 +158,31 @@ func runEmbed(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Handle similarity mode
-	if embedSimilarity {
-		return outputSimilarity(result, texts)
-	}
+	return writeEmbedOutput(result, texts, embedSimilarity, embedFormat, embedOutput)
+}
 
-	// Format and output
-	output, err := formatEmbedOutput(result, embedFormat)
+func writeEmbedOutput(result *embedding.EmbeddingResult, texts []string, similarity bool, format, path string) error {
+	var err error
+	var output string
+	if similarity {
+		output, err = formatSimilarityOutput(result, texts)
+	} else {
+		output, err = formatEmbedOutput(result, format)
+	}
 	if err != nil {
 		return err
 	}
 
-	if embedOutput != "" {
-		if err := os.WriteFile(embedOutput, []byte(output), 0644); err != nil {
+	if path != "" {
+		if err := os.WriteFile(path, []byte(output), 0644); err != nil {
 			return fmt.Errorf("failed to write output file: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "Written to: %s\n", embedOutput)
+		fmt.Fprintf(os.Stderr, "Written to: %s\n", path)
 		return nil
 	}
 
-	fmt.Print(output)
-	return nil
+	_, err = fmt.Print(output)
+	return err
 }
 
 func formatEmbedOutput(result *embedding.EmbeddingResult, format string) (string, error) {
@@ -221,9 +225,9 @@ func formatEmbedOutput(result *embedding.EmbeddingResult, format string) (string
 	}
 }
 
-func outputSimilarity(result *embedding.EmbeddingResult, texts []string) error {
+func formatSimilarityOutput(result *embedding.EmbeddingResult, texts []string) (string, error) {
 	if len(result.Embeddings) < 2 {
-		return fmt.Errorf("similarity mode requires at least 2 inputs (got %d)", len(result.Embeddings))
+		return "", fmt.Errorf("similarity mode requires at least 2 inputs (got %d)", len(result.Embeddings))
 	}
 
 	if len(result.Embeddings) == 2 {
@@ -235,8 +239,7 @@ func outputSimilarity(result *embedding.EmbeddingResult, texts []string) error {
 		fmt.Fprintf(os.Stderr, "Model: %s (%dd)\n", result.Model, result.Dimensions)
 		fmt.Fprintf(os.Stderr, "  A: %s\n", truncateText(texts[0], 60))
 		fmt.Fprintf(os.Stderr, "  B: %s\n", truncateText(texts[1], 60))
-		fmt.Printf("%.6f\n", sim)
-		return nil
+		return fmt.Sprintf("%.6f\n", sim), nil
 	}
 
 	// Multiple inputs: compare all against the first (query)
@@ -269,11 +272,11 @@ func outputSimilarity(result *embedding.EmbeddingResult, texts []string) error {
 		return results[i].Similarity > results[j].Similarity
 	})
 
+	var output strings.Builder
 	for rank, r := range results {
-		fmt.Printf("%d. %.6f  %s\n", rank+1, r.Similarity, truncateText(r.Text, 60))
+		fmt.Fprintf(&output, "%d. %.6f  %s\n", rank+1, r.Similarity, truncateText(r.Text, 60))
 	}
-
-	return nil
+	return output.String(), nil
 }
 
 func truncateText(s string, maxLen int) string {

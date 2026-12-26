@@ -520,6 +520,16 @@ func (s *serveServer) prepareResolvedResponseAdmission(w http.ResponseWriter, r 
 			return serveWorkspaceBinding{}, func() {}, true
 		}
 	}
+	if rr.previousDurable && !rr.req.Branch {
+		if status, message := s.checkDurableCursor(ctx, sessionID, rr.previousResponseID); status != 0 {
+			kind := "invalid_request_error"
+			if status == http.StatusConflict {
+				kind = "conflict_error"
+			}
+			writeOpenAIError(w, status, kind, message)
+			return serveWorkspaceBinding{}, func() {}, true
+		}
+	}
 	// Read-only idempotent replays above do not prepare or execute a runtime.
 	if err := s.checkLinkedSessionMCP(ctx, sessionID); err != nil {
 		writeOpenAIError(w, http.StatusForbidden, "permission_error", err.Error())

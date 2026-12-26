@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -235,6 +236,26 @@ func TestPrepareAskInputKeepsSmallFilesLegacyCompatible(t *testing.T) {
 	}, "")
 	if len(got.Message.Parts) != 1 || got.Message.Parts[0].Type != core.PartText || got.Message.Parts[0].Text != want {
 		t.Fatalf("message = %#v, want exact legacy prompt %q", got.Message, want)
+	}
+}
+
+func TestPrepareAskInputKeepsColonInWholeFileLabel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("colons are not allowed in Windows filenames")
+	}
+	path := filepath.Join(t.TempDir(), "report-09:30.log")
+	const content = "one\ntwo\n"
+	must.NoErr(t, os.WriteFile(path, []byte(content), 0o600))
+
+	got, err := PrepareInput("question", []string{path}, nil, false, testAskConfig())
+	must.NoErr(t, err, "PrepareInput")
+	want := prompt.AskUserPrompt("question", []inputpkg.FileContent{{Path: path, Content: content}}, "")
+	if len(got.Message.Parts) != 1 {
+		t.Fatalf("got %d parts, want one inline text part", len(got.Message.Parts))
+	}
+	part := got.Message.Parts[0]
+	if part.Type != core.PartText || part.Text != want {
+		t.Fatalf("got %v part with text %q, want text part with %q", part.Type, part.Text, want)
 	}
 }
 

@@ -505,6 +505,22 @@ func TestSQLiteStoreTranscriptSnapshotIsCoherentDuringConcurrentWrites(t *testin
 		if snapshot.Rev != int64(len(snapshot.Items)) {
 			t.Fatalf("incoherent snapshot: rev=%d rows=%d", snapshot.Rev, len(snapshot.Items))
 		}
+		projected, rows, err := ReadTranscriptProjection(ctx, store, sess.ID, func(s TranscriptSnapshot) []TranscriptRange {
+			if len(s.Items) == 0 {
+				return nil
+			}
+			first, last := s.Items[0], s.Items[len(s.Items)-1]
+			return []TranscriptRange{{StartSeq: first.Seq, StartID: first.ID, EndSeq: last.Seq, EndID: last.ID}}
+		})
+		must.NoErr(t, err)
+		if projected.Rev != int64(len(rows)) || len(projected.Items) != len(rows) {
+			t.Fatalf("projection rev=%d items=%d bodies=%d", projected.Rev, len(projected.Items), len(rows))
+		}
+		for n, row := range rows {
+			if row.ID != projected.Items[n].ID || len(row.Parts) != 1 || row.Parts[0].Text != fmt.Sprintf("row-%d", n) {
+				t.Fatalf("projection row %d: %+v", n, row)
+			}
+		}
 	}
 	wg.Wait()
 	select {

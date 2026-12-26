@@ -29,6 +29,7 @@ import { convertServerMessages } from '../domain/transcript';
 import { markdownDocumentBlocks } from '../domain/markdown-document';
 import { readJSON, STORAGE_BASE_KEYS } from '../platform/storage';
 import * as clipboard from '../platform/clipboard';
+import * as markdownStreaming from '../domain/markdown-streaming';
 import * as imageClipboard from '../platform/clipboard-image';
 import type { MentionSearchResponse } from '../domain/completions';
 
@@ -6622,13 +6623,15 @@ describe('Preact-owned chat surfaces', () => {
       </StoreContext.Provider>,
     );
     const input = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    const measure = vi.fn(() => (input.value ? 260 : 36));
     Object.defineProperty(input, 'scrollHeight', {
       configurable: true,
-      get: () => (input.value ? 260 : 36),
+      get: measure,
     });
 
     fireEvent.input(input, { target: { value: 'one\ntwo\nthree\nfour\nfive' } });
     expect(input.style.height).toBe('200px');
+    expect(measure).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => expect(input.style.height).toBe('auto'));
@@ -11372,6 +11375,33 @@ describe('Preact-owned chat surfaces', () => {
       expect(container.firstChild?.firstChild).toBe(node);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('consumes a burst of closed fences and keeps the final open fence live', () => {
+    const scans = vi.spyOn(markdownStreaming, 'analyzeStreamingMarkdown');
+    try {
+      const blocks = Array.from(
+        { length: 48 },
+        (_, i) => `Example ${i}\n\n~~~text\nvalue ${i}\n~~~\n\n`,
+      ).join('');
+      const source = blocks + '~~~text\nlast';
+      const { container, rerender } = render(<Markdown value={source} streaming />);
+      const codes = container.querySelectorAll('pre code');
+      expect(codes).toHaveLength(49);
+      expect(scans).toHaveBeenCalledTimes(1);
+      expect(container.querySelectorAll('.code-copy-btn')).toHaveLength(48);
+      rerender(<Markdown value={source + '\n~~~\n\nAll done.'} />);
+      expect(container.querySelectorAll('.code-copy-btn')).toHaveLength(49);
+      const after = container.querySelectorAll('pre code');
+      expect(after).toHaveLength(49);
+      after.forEach((node, i) => {
+        expect(node).toBe(codes[i]);
+        expect(node.textContent).toBe((i === 48 ? 'last' : `value ${i}`) + '\n');
+      });
+      expect(container.textContent).toContain('All done.');
+    } finally {
+      scans.mockRestore();
     }
   });
 

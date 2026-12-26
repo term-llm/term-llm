@@ -3,6 +3,7 @@ package serve
 import (
 	"testing"
 
+	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -25,7 +26,7 @@ func TestValidateDurableContinuationInput(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := validateDurableContinuationInput(tt.messages, false)
+			err := wire.ValidateDurableContinuationInput(tt.messages, false)
 			if tt.wantErr && err == nil {
 				t.Fatal("expected error")
 			}
@@ -41,8 +42,8 @@ func TestValidateDurableContinuationInput_AllowsExplicitIdentifiedUserBatch(t *t
 		{Role: core.RoleUser, ClientMessageID: "msg-first"},
 		{Role: core.RoleUser, ClientMessageID: "msg-second"},
 	}
-	must.NoErr(t, validateDurableContinuationInput(messages, true), "identified batch rejected")
-	if err := validateDurableContinuationInput(messages, false); err == nil {
+	must.NoErr(t, wire.ValidateDurableContinuationInput(messages, true), "identified batch rejected")
+	if err := wire.ValidateDurableContinuationInput(messages, false); err == nil {
 		t.Fatal("unflagged multiple-user continuation must remain rejected")
 	}
 }

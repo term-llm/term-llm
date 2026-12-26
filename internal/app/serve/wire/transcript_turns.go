@@ -30,9 +30,9 @@ func LatestTranscriptTurns(items []session.TranscriptIndexItem, limit int) []int
 	return anchors
 }
 
-// ExpandTranscriptTurnRanges covers every turn holding a requested row. Of each
-// run of hidden compaction copies it keeps only the first, which tells clients
-// the copies were marked: they show none of them, and a run can be megabytes.
+// ExpandTranscriptTurnRanges covers every turn holding a requested row. It
+// keeps only one marker per hidden compaction run. At the transcript tip this
+// must be the last non-developer copy, which can be the durable undo/redo head.
 func ExpandTranscriptTurnRanges(items []session.TranscriptIndexItem, requested []int64) []session.TranscriptRange {
 	requestedSet := make(map[int64]struct{}, len(requested))
 	for _, id := range requested {
@@ -49,19 +49,42 @@ func ExpandTranscriptTurnRanges(items []session.TranscriptIndexItem, requested [
 			_, ok := requestedSet[item.ID]
 			return ok
 		})
-		for ordinal := start; selected && ordinal < end; ordinal++ {
-			item := items[ordinal]
-			if ordinal > start && hiddenCompactionCopy(item) && hiddenCompactionCopy(items[ordinal-1]) {
-				continue
+		for ordinal := start; selected && ordinal < end; {
+			marker := ordinal
+			ordinal++
+			if hiddenCompactionCopy(items[marker]) {
+				latest := marker
+				for ordinal < end && hiddenCompactionCopy(items[ordinal]) {
+					if items[ordinal].Role != "developer" {
+						latest = ordinal
+					}
+					ordinal++
+				}
+				if ordinal == len(items) {
+					marker = latest
+				}
 			}
-			if len(ranges) == 0 || covered != ordinal-1 {
+			item := items[marker]
+			if len(ranges) == 0 || covered != marker-1 {
 				ranges = append(ranges, session.TranscriptRange{StartSeq: item.Seq, StartID: item.ID})
 			}
 			last := &ranges[len(ranges)-1]
 			last.EndSeq, last.EndID = item.Seq, item.ID
-			covered = ordinal
+			covered = marker
 		}
 		start = end
 	}
 	return ranges
+}
+
+// TrimCompactionCopies keeps only the marker for a hidden duplicate in a
+// freshly loaded projection. Preserve provider-only rows for visibility filtering.
+func TrimCompactionCopies(messages []session.Message) {
+	for i := range messages {
+		m := &messages[i]
+		if m.CompactionTail && m.Role != "developer" && !m.IsHiddenHarnessPrompt() {
+			m.Parts = nil
+			m.TextContent = ""
+		}
+	}
 }

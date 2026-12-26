@@ -326,7 +326,8 @@ func newProgressTrackerFromMessages(messages []core.Message) *Tracker {
 
 func runProgressivePass(ctx context.Context, engine *engine.Engine, req core.Request, opts RunOptions, tracker *Tracker) (progressivePassResult, error) {
 	var produced []core.Message
-	var text strings.Builder
+	var text []byte
+	var textTurn, turnTextStart int
 	var hadNonProgressTool bool
 	startSeq := tracker.latestSequence()
 
@@ -365,15 +366,23 @@ func runProgressivePass(ctx context.Context, engine *engine.Engine, req core.Req
 		if recvErr != nil {
 			return progressivePassResult{
 				produced:           produced,
-				lastText:           text.String(),
+				lastText:           string(text),
 				newCommitCount:     tracker.latestSequence() - startSeq,
 				hadNonProgressTool: hadNonProgressTool,
 			}, recvErr
 		}
 
+		// A retry reuses its provider turn. An untagged discard retracts only
+		// that turn's deltas, not text from earlier turns in this pass.
+		if ev.ProviderTurnIndexSet && ev.ProviderTurnIndex > textTurn {
+			textTurn = ev.ProviderTurnIndex
+			turnTextStart = len(text)
+		}
 		switch ev.Type {
 		case core.EventTextDelta:
-			text.WriteString(ev.Text)
+			text = append(text, ev.Text...)
+		case core.EventAttemptDiscard:
+			text = text[:turnTextStart]
 		case core.EventToolCall:
 			call := ev.Tool
 			if call != nil {
@@ -408,7 +417,7 @@ func runProgressivePass(ctx context.Context, engine *engine.Engine, req core.Req
 
 	return progressivePassResult{
 		produced:           produced,
-		lastText:           text.String(),
+		lastText:           string(text),
 		newCommitCount:     tracker.latestSequence() - startSeq,
 		hadNonProgressTool: hadNonProgressTool,
 	}, nil

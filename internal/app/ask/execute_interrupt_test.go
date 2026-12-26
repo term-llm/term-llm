@@ -154,3 +154,21 @@ func TestExecutionRendererInterruptionDoesNotHideJoinedProviderFailure(t *testin
 		t.Fatal("result.interrupted = true, want provider failure to remain authoritative")
 	}
 }
+
+type failedJSONRunner struct{}
+
+func (failedJSONRunner) Run(context.Context, run.Request, run.EventSink) (run.Result, error) {
+	return run.Result{}, errors.New("provider failed")
+}
+func TestJSONStreamErrorPersistsFailure(t *testing.T) {
+	exec, _ := newInterruptionExecution(nil, nil)
+	store := &askMemoryMessageStore{}
+	exec.store, exec.session = store, &session.Session{ID: "resumed"}
+	exec.runner = failedJSONRunner{}
+	exec.flags.JSON = true
+	exec.jsonEmit = NewJSONEmitter(io.Discard)
+	_, err := exec.run()
+	if !IsTerminalFlushed(err) || store.status != session.StatusError {
+		t.Fatalf("error=%v, status=%q; want flushed error and persisted failure", err, store.status)
+	}
+}

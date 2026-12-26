@@ -423,7 +423,6 @@ func (m *Model) cycleEffort() (tea.Model, tea.Cmd) {
 		}
 	}
 
-	draft := m.captureComposerSnapshot()
 	if m.streaming {
 		resolved := m.resolveEffortSwitch(provider, model, []string{next})
 		if !resolved.ok {
@@ -433,10 +432,10 @@ func (m *Model) cycleEffort() (tea.Model, tea.Cmd) {
 			return m.showSystemMessage(err.Error())
 		}
 		_, cmd := m.showFooterMuted(fmt.Sprintf("Effort %s queued; will apply at the next model turn.", resolved.label))
-		m.restoreComposerSnapshot(draft)
 		return m, cmd
 	}
 
+	draft := m.captureComposerSnapshot()
 	result, cmd := m.switchEffort(provider, model, []string{next}, true)
 	if rm, ok := result.(*Model); ok {
 		rm.restoreComposerSnapshot(draft)

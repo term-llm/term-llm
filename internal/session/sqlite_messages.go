@@ -733,6 +733,10 @@ func (s *SQLiteStore) CompactMessagesWithCacheRoutingID(ctx context.Context, ses
 }
 
 func (s *SQLiteStore) messageSelectCols() string {
+	return s.messageColumns("parts")
+}
+
+func (s *SQLiteStore) messageColumns(partsExpr string) string {
 	compactionTailCol := "FALSE AS compaction_tail"
 	if s.hasMessageCompactionTail {
 		compactionTailCol = "COALESCE(compaction_tail, FALSE) AS compaction_tail"
@@ -745,7 +749,7 @@ func (s *SQLiteStore) messageSelectCols() string {
 	if s.hasMessageStreamIdentity {
 		streamIdentityCols = "COALESCE(response_id, '') AS response_id, COALESCE(assistant_segment_ordinal, -1) AS assistant_segment_ordinal, COALESCE(segment_start_sequence, 0) AS segment_start_sequence, COALESCE(segment_end_sequence, 0) AS segment_end_sequence"
 	}
-	return `id, session_id, role, parts, text_content, duration_ms, turn_index, created_at, sequence, ` + compactionTailCol + `, ` + s.authorIDColumn() + `, ` + clientMessageIDCol + `, ` + streamIdentityCols
+	return `id, session_id, role, ` + partsExpr + `, text_content, duration_ms, turn_index, created_at, sequence, ` + compactionTailCol + `, ` + s.authorIDColumn() + `, ` + clientMessageIDCol + `, ` + streamIdentityCols
 }
 
 // TranscriptVersioned reports whether this database has durable transcript
@@ -1271,12 +1275,41 @@ func (s *SQLiteStore) GetResponseRunStartState(ctx context.Context, sessionID st
 // GetTranscriptSnapshot returns the complete transcript envelope from one
 // SQLite read transaction.
 func (s *SQLiteStore) GetTranscriptSnapshot(ctx context.Context, sessionID string) (TranscriptSnapshot, error) {
+	snapshot, _, err := s.transcriptProjection(ctx, sessionID, nil)
+	return snapshot, err
+}
+
+// Indexing already decodes every visible row. For a projection, read only
+// the selected metadata in the same transaction and reuse those parts.
+func (s *SQLiteStore) transcriptProjection(ctx context.Context, sessionID string, selectRanges func(TranscriptSnapshot) []TranscriptRange) (TranscriptSnapshot, []Message, error) {
 	tx, err := s.transcriptReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return TranscriptSnapshot{}, fmt.Errorf("begin transcript index read: %w", err)
+		return TranscriptSnapshot{}, nil, fmt.Errorf("begin transcript index read: %w", err)
 	}
 	defer tx.Rollback()
 
+	snapshot, parts, err := s.readTranscriptIndex(ctx, tx, sessionID)
+	if err != nil {
+		return TranscriptSnapshot{}, nil, err
+	}
+	var messages []Message
+	if selectRanges != nil {
+		visible := make(map[int64][]core.Part, len(parts))
+		for i, item := range snapshot.Items {
+			visible[item.ID] = parts[i]
+		}
+		messages, err = s.readTranscriptRanges(ctx, tx, sessionID, selectRanges(snapshot), visible)
+		if err != nil {
+			return TranscriptSnapshot{}, nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return TranscriptSnapshot{}, nil, fmt.Errorf("commit transcript index read: %w", err)
+	}
+	return snapshot, messages, nil
+}
+
+func (s *SQLiteStore) readTranscriptIndex(ctx context.Context, tx *sql.Tx, sessionID string) (TranscriptSnapshot, [][]core.Part, error) {
 	revExpr := "0"
 	if s.hasTranscriptRev {
 		revExpr = "transcript_rev"
@@ -1291,9 +1324,9 @@ func (s *SQLiteStore) GetTranscriptSnapshot(ctx context.Context, sessionID strin
 	}
 	snapshot := TranscriptSnapshot{CompactionSeq: -1}
 	if err := tx.QueryRowContext(ctx, "SELECT "+revExpr+", "+compactionSeqExpr+", "+compactionCountExpr+" FROM sessions WHERE id = ?", sessionID).Scan(&snapshot.Rev, &snapshot.CompactionSeq, &snapshot.CompactionCount); errors.Is(err, sql.ErrNoRows) {
-		return TranscriptSnapshot{}, ErrNotFound
+		return TranscriptSnapshot{}, nil, ErrNotFound
 	} else if err != nil {
-		return TranscriptSnapshot{}, fmt.Errorf("read transcript revision: %w", err)
+		return TranscriptSnapshot{}, nil, fmt.Errorf("read transcript revision: %w", err)
 	}
 	compactionTailCol := "FALSE"
 	if s.hasMessageCompactionTail {
@@ -1313,7 +1346,7 @@ func (s *SQLiteStore) GetTranscriptSnapshot(ctx context.Context, sessionID strin
 		WHERE session_id = ? AND role <> 'system'
 		ORDER BY sequence ASC, id ASC`, sessionID)
 	if err != nil {
-		return TranscriptSnapshot{}, fmt.Errorf("query transcript index: %w", err)
+		return TranscriptSnapshot{}, nil, fmt.Errorf("query transcript index: %w", err)
 	}
 	defer rows.Close()
 	snapshot.Items = make([]TranscriptIndexItem, 0)
@@ -1324,14 +1357,14 @@ func (s *SQLiteStore) GetTranscriptSnapshot(ctx context.Context, sessionID strin
 		var partsJSON string
 		var compactionTail bool
 		if err := rows.Scan(&item.ID, &item.Seq, &item.Role, &partsJSON, &compactionTail, &item.ClientMessageID, &item.ResponseID, &item.AssistantSegmentOrdinal); err != nil {
-			return TranscriptSnapshot{}, fmt.Errorf("scan transcript index: %w", err)
+			return TranscriptSnapshot{}, nil, fmt.Errorf("scan transcript index: %w", err)
 		}
 		if compactionTail {
 			item.Flags |= TranscriptFlagCompactionTail
 		}
 		var parts []core.Part
 		if err := json.Unmarshal([]byte(partsJSON), &parts); err != nil {
-			return TranscriptSnapshot{}, fmt.Errorf("decode transcript index parts: %w", err)
+			return TranscriptSnapshot{}, nil, fmt.Errorf("decode transcript index parts: %w", err)
 		}
 		candidate := Message{Role: core.Role(item.Role), Parts: parts, ClientMessageID: item.ClientMessageID}
 		if candidate.hiddenFromTranscript() {
@@ -1346,20 +1379,17 @@ func (s *SQLiteStore) GetTranscriptSnapshot(ctx context.Context, sessionID strin
 		partsByItem = append(partsByItem, parts)
 	}
 	if err := rows.Err(); err != nil {
-		return TranscriptSnapshot{}, fmt.Errorf("iterate transcript index: %w", err)
+		return TranscriptSnapshot{}, nil, fmt.Errorf("iterate transcript index: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return TranscriptSnapshot{}, fmt.Errorf("close transcript index: %w", err)
+		return TranscriptSnapshot{}, nil, fmt.Errorf("close transcript index: %w", err)
 	}
 	for i := range snapshot.Items {
 		if !transcriptRowHasDisplayBody(core.Role(snapshot.Items[i].Role), partsByItem[i], planToolCalls) {
 			snapshot.Items[i].Flags |= TranscriptFlagEmptyBody
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return TranscriptSnapshot{}, fmt.Errorf("commit transcript index read: %w", err)
-	}
-	return snapshot, nil
+	return snapshot, partsByItem, nil
 }
 
 // GetTranscriptIndex returns every durable non-internal row and the revision
@@ -1395,8 +1425,19 @@ func (s *SQLiteStore) GetMessagesByTranscriptRanges(ctx context.Context, session
 		return 0, nil, fmt.Errorf("read transcript revision: %w", err)
 	}
 
+	messages, err := s.readTranscriptRanges(ctx, tx, sessionID, ranges, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, nil, fmt.Errorf("commit transcript bodies read: %w", err)
+	}
+	return rev, messages, nil
+}
+
+func (s *SQLiteStore) readTranscriptRanges(ctx context.Context, tx *sql.Tx, sessionID string, ranges []TranscriptRange, visible map[int64][]core.Part) ([]Message, error) {
 	if len(ranges) > TranscriptMaterializationMaxRanges {
-		return 0, nil, fmt.Errorf("transcript bodies query exceeds %d ranges", TranscriptMaterializationMaxRanges)
+		return nil, fmt.Errorf("transcript bodies query exceeds %d ranges", TranscriptMaterializationMaxRanges)
 	}
 	clauses := make([]string, 0, len(ranges))
 	args := make([]any, 0, 1+len(ranges)*4)
@@ -1417,32 +1458,48 @@ func (s *SQLiteStore) GetMessagesByTranscriptRanges(ctx context.Context, session
 		args = append(args, transcriptRange.StartSeq, transcriptRange.StartID, transcriptRange.EndSeq, transcriptRange.EndID)
 	}
 
-	messages := make([]Message, 0)
-	if len(clauses) > 0 {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT `+s.messageSelectCols()+`
+	if len(clauses) == 0 {
+		return []Message{}, nil
+	}
+	partsExpr := "parts"
+	if visible != nil {
+		// Keep scanMessage's column order but skip the JSON payload. An empty
+		// string skips decoding; only IDs in the visible index are restored.
+		partsExpr = "''"
+	}
+	rows, err := tx.QueryContext(ctx, `
+			SELECT `+s.messageColumns(partsExpr)+`
 			FROM messages
 			WHERE session_id = ?
 				AND role <> 'system'
 				AND (`+strings.Join(clauses, " OR ")+`)
 			ORDER BY sequence ASC, id ASC`, args...)
-		if err != nil {
-			return 0, nil, fmt.Errorf("query transcript bodies: %w", err)
-		}
-		messages, err = scanMessageRows(rows)
-		closeErr := rows.Close()
-		if err != nil {
-			return 0, nil, err
-		}
-		if closeErr != nil {
-			return 0, nil, fmt.Errorf("close transcript bodies: %w", closeErr)
-		}
-		messages = filterVisibleTranscriptMessages(messages)
+	if err != nil {
+		return nil, fmt.Errorf("query transcript bodies: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, nil, fmt.Errorf("commit transcript bodies read: %w", err)
+	messages, err := scanMessageRows(rows)
+	closeErr := rows.Close()
+	if err != nil {
+		return nil, err
 	}
-	return rev, messages, nil
+	if closeErr != nil {
+		return nil, fmt.Errorf("close transcript bodies: %w", closeErr)
+	}
+	if visible == nil {
+		return filterVisibleTranscriptMessages(messages), nil
+	}
+	return restoreTranscriptParts(messages, visible), nil
+}
+
+func restoreTranscriptParts(messages []Message, visible map[int64][]core.Part) []Message {
+	selected := messages[:0]
+	for _, msg := range messages {
+		if parts, ok := visible[msg.ID]; ok {
+			msg.Parts = parts
+			selected = append(selected, msg)
+		}
+	}
+	return selected
 }
 
 // MaxMessageSequences returns the greatest persisted message sequence for each

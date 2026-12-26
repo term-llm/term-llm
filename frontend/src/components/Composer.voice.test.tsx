@@ -182,6 +182,83 @@ describe('deferred dictation', () => {
     store.dispose();
   });
 
+  it('submits a pending Live text draft only once', async () => {
+    const { store, view } = setup();
+    const pending = deferred<{ ok: true }>();
+    const liveText = vi.fn(() => pending.promise);
+    store.endpoints.liveText = liveText;
+    const send = vi.spyOn(store, 'send').mockResolvedValue(undefined);
+    await act(() => {
+      store.liveStore.liveId.value = 'live-one';
+      store.liveStore.phase.value = 'listening';
+    });
+    const input = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.input(input, { target: { value: 'hello live' } });
+    const button = screen.getByRole('button', { name: 'Send text to live voice' });
+    expect(button).toBeEnabled();
+
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(liveText).toHaveBeenCalledExactlyOnceWith('live-one', 'hello live');
+    expect(button).toBeDisabled();
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    expect(liveText).toHaveBeenCalledOnce();
+    expect(input).toHaveValue('hello live');
+
+    await act(() => pending.resolve({ ok: true }));
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(send).not.toHaveBeenCalled();
+    await act(() => view.unmount());
+    store.dispose();
+  });
+
+  it('leaves a file added during a rejected Live send for explicit submission', async () => {
+    const { store, view } = setup();
+    const pending = deferred<{ ok: true }>();
+    store.endpoints.liveText = () => pending.promise;
+    const send = vi.spyOn(store, 'send').mockResolvedValue(undefined);
+    await act(() => {
+      store.liveStore.liveId.value = 'live-one';
+      store.liveStore.phase.value = 'listening';
+      store.prompt.value = 'hello live';
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send text to live voice' }));
+    await act(() => {
+      store.attachments.value = [
+        { id: 'later', name: 'later.txt', type: 'text/plain', size: 4, status: 'ready' },
+      ];
+    });
+    await act(() => pending.reject(new Error('Live rejected the text')));
+    expect(send).not.toHaveBeenCalled();
+    expect(store.prompt.value).toBe('hello live');
+    expect(store.attachments.value[0]?.name).toBe('later.txt');
+    await act(() => view.unmount());
+    store.dispose();
+  });
+
+  it('does not block or clear another conversation while Live text is pending', async () => {
+    const { store, view } = setup();
+    const pending = deferred<{ ok: true }>();
+    store.endpoints.liveText = () => pending.promise;
+    await act(() => {
+      store.liveStore.liveId.value = 'live-one';
+      store.liveStore.phase.value = 'listening';
+      store.prompt.value = 'same draft';
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send text to live voice' }));
+    await act(() => {
+      store.activeSessionId.value = 's2';
+      store.prompt.value = 'same draft';
+    });
+    expect(screen.getByRole('button', { name: 'Send text to live voice' })).toBeEnabled();
+    await act(() => pending.resolve({ ok: true }));
+    expect(store.prompt.value).toBe('same draft');
+    await act(() => view.unmount());
+    store.dispose();
+  });
+
   it('keeps the live-call stop control available when dictation is busy', async () => {
     pauseVoiceLoading();
     const { store, view, mic } = setup();

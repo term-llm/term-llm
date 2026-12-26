@@ -1669,6 +1669,23 @@ func TestStreamingUnknownSlashStillQueuesSteering(t *testing.T) {
 	}
 }
 
+func TestPasteCollapse_ExpansionShowsCursorOnFirstFrame(t *testing.T) {
+	m := newTestChatModel(true)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	paste := strings.Repeat("first row\n", 299) + "last row marker"
+	m.Update(tea.PasteMsg{Content: paste})
+	m.Update(tea.KeyPressMsg{Code: 'Z', Text: "Z"})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	m.Update(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})
+	if !strings.Contains(ui.StripANSI(m.View().Content), "last row markerZ") {
+		t.Fatal("expanded draft does not show the insertion point")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'X', Text: "X"})
+	if m.textarea.Value() != paste+"XZ" || !strings.Contains(ui.StripANSI(m.View().Content), "last row markerXZ") {
+		t.Fatal("edit at the paste boundary was lost or out of view")
+	}
+}
+
 func TestPasteCollapse_CtrlEExpandsPlaceholderAtCursor(t *testing.T) {
 	stubClipboard(t)
 	m := newTestChatModel(false)

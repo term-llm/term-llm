@@ -32,14 +32,13 @@ func Run(ctx context.Context, args []string, opts Options, deps Dependencies) er
 	if err != nil {
 		return err
 	}
-	// Extract @agent from args if present
-	atAgent, filteredArgs := appruntime.ExtractAgentFromArgs(args)
-	if atAgent != "" && opts.Agent == "" {
-		opts.Agent = atAgent
+	// Only parse the positional shortcut when no agent was selected explicitly.
+	if opts.Agent == "" {
+		opts.Agent, args = appruntime.ExtractAgentFromArgs(args)
 	}
 
 	stdinReader, hasStdin := deps.Stdin, deps.HasStdin
-	question := strings.Join(filteredArgs, " ")
+	question := strings.Join(args, " ")
 	progressiveOpts := progressive.AskOptions{
 		Enabled:      opts.Progressive,
 		Timeout:      opts.Timeout,

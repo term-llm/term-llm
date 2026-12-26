@@ -213,7 +213,8 @@ func (m *Model) cmdCompress(args ...string) (tea.Model, tea.Cmd) {
 }
 
 type switchModelOptions struct {
-	deferMarker bool
+	deferMarker      bool
+	preserveComposer bool
 }
 
 // switchModel switches to a new provider:model
@@ -318,7 +319,9 @@ func (m *Model) switchModelWithOptions(providerModel string, opts switchModelOpt
 
 	// Record model usage for MRU ordering in the picker
 	m.recordCurrentModelUse()
-	m.setTextareaValue("")
+	if !opts.preserveComposer {
+		m.setTextareaValue("")
+	}
 
 	if m.sess != nil && len(m.messages) > 0 {
 		marker := core.ModelSwapMarker{
@@ -363,21 +366,15 @@ func (m *Model) applyPendingStreamModelSwitch() tea.Cmd {
 	// engine before restorePendingSteeringDraft has a chance to recover them.
 	queuedSteering := m.listPendingSteering()
 
-	// switchModelWithOptions clears the composer because most model switches are
-	// explicit slash commands. A queued in-stream effort switch is applied
-	// asynchronously, so preserve any draft the user typed while waiting for the
-	// current response to finish.
-	draft := m.captureComposerSnapshot()
 	if m.config == nil {
 		m.config = &config.Config{}
 	}
-	_, cmd := m.switchModelWithOptions(pending.provider+":"+pending.model, switchModelOptions{deferMarker: true})
+	_, cmd := m.switchModelWithOptions(pending.provider+":"+pending.model, switchModelOptions{deferMarker: true, preserveComposer: true})
 	if m.engine != nil && m.providerKey == pending.provider && m.modelName == pending.model {
 		for _, entry := range queuedSteering {
 			m.engine.QueueSteering(entry)
 		}
 	}
-	m.restoreComposerSnapshot(draft)
 	return cmd
 }
 

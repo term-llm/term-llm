@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -251,6 +252,41 @@ func TestRunModelsQueriesConfiguredOllamaEndpoint(t *testing.T) {
 	}
 	if slices.Contains(got, "qwen2.5-coder:7b") {
 		t.Fatalf("listed models unexpectedly contain static fallback: %v", got)
+	}
+}
+
+func TestWriteModelsEmptyCatalog(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		json   bool
+		models []core.ModelInfo
+		want   string
+	}{
+		{name: "json", json: true, models: []core.ModelInfo{}, want: "[]"},
+		{name: "json nil slice", json: true, want: "[]"},
+		{name: "text", want: "No models found."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			readOut, writeOut, err := os.Pipe()
+			must.NoErr(t, err)
+			defer readOut.Close()
+
+			oldStdout := os.Stdout
+			os.Stdout = writeOut
+			t.Cleanup(func() {
+				os.Stdout = oldStdout
+				_ = writeOut.Close()
+			})
+			opts := Options{JSON: tt.json}
+			must.NoErr(t, opts.writeModels(&config.Config{}, "ollama", config.ProviderTypeOllama, tt.models))
+			must.NoErr(t, writeOut.Close())
+
+			out, err := io.ReadAll(readOut)
+			must.NoErr(t, err)
+			if got := strings.TrimSpace(string(out)); got != tt.want {
+				t.Fatalf("stdout = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

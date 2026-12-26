@@ -399,7 +399,7 @@ func (m *Model) viewAltScreen() string {
 		contentStr, contentLines = m.viewAltScreenSetContent(contentStr, contentLines, usedIncrementalAppend)
 	}
 
-	// Scroll to bottom after response completes (regardless of previous scroll position)
+	// Honor explicit follow requests even on frames without a content change.
 	if m.scrollToBottom {
 		m.viewport.GotoBottom()
 		m.scrollToBottom = false
@@ -1099,6 +1099,28 @@ func (m *Model) renderError() string {
 	return ui.ErrorCircle() + " " + m.styles.Error.Render("Error: "+errMsg)
 }
 
+// Bubbles v2.2.2 also uses MaxHeight as the line-wrap LRU capacity.
+// Scanning more distinct lines than fit evicts the next row on every pass.
+// Grow in buckets to avoid flushing the cache on every newline, but don't
+// retain thousands of versions of a single long edited line.
+const composerHeightLimit = 99 // textarea.New's visible height limit
+
+func composerWrapCapacity(lines []string) int {
+	capacity := composerHeightLimit
+	for capacity <= len(lines) {
+		capacity *= 2
+	}
+	if capacity > composerHeightLimit {
+		const maxCachedBytes = 2 << 20 // source bytes; wrapped runes cost more
+		for _, line := range lines {
+			if len(line) > maxCachedBytes/capacity {
+				return composerHeightLimit
+			}
+		}
+	}
+	return capacity
+}
+
 // updateTextareaHeight adjusts textarea height based on content lines including wrapping
 func (m *Model) updateTextareaHeight() {
 	content := m.textarea.Value()
@@ -1113,10 +1135,16 @@ func (m *Model) updateTextareaHeight() {
 		effectiveWidth = 1
 	}
 
-	// Count visual lines (accounting for word wrap)
+	maxHeight := max(5, min(m.height/3, composerHeightLimit))
+	// Count visual lines only until the composer is full.
 	visualLines := 0
 	lines := strings.Split(content, "\n")
+	m.textarea.MaxHeight = composerWrapCapacity(lines)
 	for _, line := range lines {
+		if len(lines) >= maxHeight || visualLines >= maxHeight {
+			visualLines = maxHeight
+			break
+		}
 		lineLen := lipgloss.Width(line)
 		if lineLen == 0 {
 			visualLines++
@@ -1125,26 +1153,22 @@ func (m *Model) updateTextareaHeight() {
 		}
 	}
 
-	if visualLines < 1 {
-		visualLines = 1
-	}
-
-	// Limit height to about 1/3 of the screen or at least 5 lines
-	maxHeight := m.height / 3
-	if maxHeight < 5 {
-		maxHeight = 5
-	}
-	if visualLines > maxHeight {
-		visualLines = maxHeight
-	}
-
-	m.textarea.SetHeight(visualLines)
+	m.textarea.SetHeight(max(1, min(visualLines, maxHeight)))
 }
 
 // setTextareaValue sets the textarea value and updates its height for proper wrapping
 func (m *Model) setTextareaValue(s string) {
 	m.emojiPopup.Hide()
-	m.textarea.SetValue(s)
+	if m.textarea.Focused() && strings.Contains(s, "\n") {
+		// Bubbles applies MaxHeight to the wrap cache and refreshes the
+		// viewport's content only during Update. SetValue alone positions
+		// the caret against the old (often one-line) viewport.
+		m.textarea.Reset()
+		m.textarea.MaxHeight = composerWrapCapacity(strings.Split(s, "\n"))
+		m.textarea, _ = m.textarea.Update(tea.PasteMsg{Content: s})
+	} else {
+		m.textarea.SetValue(s)
+	}
 	m.directShellEligible = false
 	m.updateTextareaHeight()
 }
@@ -1166,7 +1190,9 @@ func (m *Model) reflowTextarea() {
 		effectiveWidth = 20
 	}
 
-	wrapped := wordwrap.String(content, effectiveWidth)
+	// Track word width incrementally. Rescanning the entire word for every
+	// rune stalls the event loop on minified JSON and other long tokens.
+	wrapped := ansi.Wordwrap(content, effectiveWidth, "")
 	if wrapped != content {
 		m.textarea.SetValue(wrapped)
 	}

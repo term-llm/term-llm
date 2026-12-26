@@ -252,7 +252,7 @@ func RenderUserTextBlock(content string, width int, theme *ui.Theme) string {
 	userMsgBg := theme.UserMsgBg
 	promptStyle := lipgloss.NewStyle().Foreground(theme.Primary).Bold(true).Background(userMsgBg)
 	userMsgStyle := lipgloss.NewStyle().Background(userMsgBg)
-	wrappedContent := wordwrap.String(content, max(1, width-2))
+	wrappedContent := ansi.Wordwrap(content, max(1, width-2), "")
 	lines := strings.Split(wrappedContent, "\n")
 	var b strings.Builder
 	for i, line := range lines {

@@ -3,12 +3,17 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 
+	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
@@ -56,5 +61,64 @@ func TestEmitAudioJSON(t *testing.T) {
 	must.NoErr(t, json.Unmarshal(out.Bytes(), &got), "unmarshal")
 	if got["provider"] != "venice" || got["voice"] != "af_sky" {
 		t.Fatalf("unexpected json: %#v", got)
+	}
+}
+
+func TestGeminiAudioJSONReportsSpeakerVoices(t *testing.T) {
+	resetMediaFlags(t, audioCmd)
+	must.NoErr(t, audioCmd.ParseFlags([]string{
+		"--speaker1", " Joe ", "--voice1", " Kore ", "--speaker2", "Jane", "--voice2", "Puck",
+		"--voice", "Aoede", "--json",
+	}), "parse audio flags")
+	var out bytes.Buffer
+	audioCmd.SetOut(&out)
+
+	type speakerVoice struct {
+		Speaker string `json:"speaker"`
+		Voice   string `json:"voice"`
+	}
+	var sent []speakerVoice
+	oldTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+	http.DefaultTransport = mediaDeadlineTransport(func(r *http.Request) (*http.Response, error) {
+		var body struct {
+			GenerationConfig struct {
+				SpeechConfig struct {
+					MultiSpeakerVoiceConfig struct {
+						SpeakerVoiceConfigs []struct {
+							Speaker     string
+							VoiceConfig struct {
+								PrebuiltVoiceConfig struct{ VoiceName string }
+							}
+						}
+					}
+				}
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		for _, speaker := range body.GenerationConfig.SpeechConfig.MultiSpeakerVoiceConfig.SpeakerVoiceConfigs {
+			sent = append(sent, speakerVoice{speaker.Speaker, speaker.VoiceConfig.PrebuiltVoiceConfig.VoiceName})
+		}
+		const pcm = `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/l16","data":"AQIDBA=="}}]}}]}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(pcm))}, nil
+	})
+	cfg := &config.Config{Audio: config.AudioConfig{
+		OutputDir: t.TempDir(),
+		Gemini:    config.AudioGeminiConfig{BaseURL: "https://audio.fixture.invalid", APIKey: "fixture", Format: "pcm"},
+	}}
+	must.NoErr(t, runGeminiAudio(audioCmd, cfg, "Joe: Hi. Jane: Hello.", nil, nil), "run Gemini audio")
+	if want := []speakerVoice{{"Joe", "Kore"}, {"Jane", "Puck"}}; !slices.Equal(sent, want) {
+		t.Fatalf("sent speakers = %v, want %v", sent, want)
+	}
+
+	var got struct {
+		Voice    *string        `json:"voice"`
+		Speakers []speakerVoice `json:"speakers"`
+	}
+	must.NoErr(t, json.Unmarshal(out.Bytes(), &got), "decode audio receipt")
+	if got.Voice == nil || *got.Voice != "" || !slices.Equal(got.Speakers, sent) {
+		t.Fatalf("receipt should keep an empty voice and report the sent speakers %v; got %s", sent, out.String())
 	}
 }

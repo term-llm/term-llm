@@ -199,3 +199,37 @@ func ResponsesUsagePayload(usage core.Usage) map[string]any {
 		},
 	}
 }
+
+// ValidateDurableContinuationInput checks the shape of a continuation before resolving its cursor.
+func ValidateDurableContinuationInput(inputMessages []core.Message, allowIdentifiedUserBatch bool) error {
+	if len(inputMessages) == 1 && inputMessages[0].Role == core.RoleUser {
+		return nil
+	}
+	if allowIdentifiedUserBatch && len(inputMessages) > 1 {
+		seen := make(map[string]struct{}, len(inputMessages))
+		for i := range inputMessages {
+			id := strings.TrimSpace(inputMessages[i].ClientMessageID)
+			if inputMessages[i].Role != core.RoleUser || id == "" {
+				return fmt.Errorf("identified user batch requires only user messages with client_message_id")
+			}
+			if _, duplicate := seen[id]; duplicate {
+				return fmt.Errorf("identified user batch contains duplicate client_message_id %q", id)
+			}
+			seen[id] = struct{}{}
+		}
+		return nil
+	}
+	if len(inputMessages) > 0 {
+		allTools := true
+		for _, msg := range inputMessages {
+			if msg.Role != core.RoleTool {
+				allTools = false
+				break
+			}
+		}
+		if allTools {
+			return nil
+		}
+	}
+	return fmt.Errorf("message-backed previous_response_id requires exactly one new user message or one or more tool results")
+}

@@ -51,6 +51,7 @@ func resolveServeAgentMetadata(cfg *config.Config, agent *agents.Agent, hasWeb b
 type serveAgentRuntimeOptions struct {
 	flags                   Options
 	toolsSet                bool
+	maxTurnsSet             bool
 	systemMessageSet        bool
 	debugRaw                bool
 	cfg                     *config.Config
@@ -99,7 +100,14 @@ func newServeAgentRuntime(ctx context.Context, request serveRuntimeRequest, opts
 	runner := &cmdRunner{baseCfg: opts.cfg, defaults: serveRuntimeRunnerDefaults(opts, request, approvalMode)}
 	runner.defaults.CheckMCPSelection = linkedMCPPreparationCheck(ctx)
 	runtimePlatform := runnerFirstNonEmpty(request.Platform, runpkg.PlatformWeb)
+	// Only an explicit flag overrides agent and config limits. The runner
+	// treats any positive request value as an override, including Cobra defaults.
+	var maxTurns int
+	if opts.maxTurnsSet {
+		maxTurns = flags.MaxTurns
+	}
 	env, err := runner.prepare(ctx, runpkg.Request{
+		MaxTurns: maxTurns, MaxTurnsSet: opts.maxTurnsSet,
 		// Live session switching rejects child sessions in resolveLiveSwitchTarget;
 		// this factory therefore only prepares top-level runtimes. Subagents use
 		// the child runner path, which supplies Depth and RemainingDepth.

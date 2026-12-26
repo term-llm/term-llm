@@ -691,6 +691,7 @@ export class AppStore {
       currentRevision: (sessionId) =>
         this.sessions.peek().find((session) => session.id === sessionId)?.transcriptRev,
       draftStorageId: () => this.draftStorageID(),
+      refreshUnsentNewChats: () => this.composer.refreshUnsentNewChats(),
       reconcileDraftStorage: (sessionId) => this.reconcileDraftStorage(sessionId),
       reloadReviewQueue: () => this.reviewStore.reloadCommentQueue(),
       reconcilePeerChange: () => this.reconcilePeerSessionChange(),

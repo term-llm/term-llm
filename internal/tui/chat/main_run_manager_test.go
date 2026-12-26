@@ -763,3 +763,36 @@ func TestMainRunManagerVisitIsRunAware(t *testing.T) {
 		t.Fatal("current completion visit did not clear attention")
 	}
 }
+
+func TestSubscriberReconnectDrainsCompletedTail(t *testing.T) {
+	m := newTestChatModel(false)
+	manager := NewMainRunManager(t.Context())
+	defer manager.Close(time.Second)
+	m.SetMainRunManager(manager)
+	snapshot, err := manager.Start(m.SessionID(), MainRunExecution{Execute: func(_ context.Context, emit func(ui.StreamEvent)) error {
+		emit(ui.TextEvent("already printed"))
+		emit(ui.TextEvent("final answer"))
+		emit(ui.DoneEvent(17))
+		return nil
+	}})
+	must.NoErr(t, err)
+	<-snapshot.Done
+	m.streaming, m.mainRunID, m.mainRunLastSeq = true, snapshot.RunID, 1
+	_, listen := m.Update(mainRunSubscriberClosedMsg{sessionID: m.SessionID(), runID: snapshot.RunID, subscription: m.mainRunSubscription})
+	if listen == nil {
+		t.Fatal("missing replay listener")
+	}
+	first := listen().(streamEventMsg)
+	if first.event.Text != "final answer" || first.mainRunSeq != 2 {
+		t.Fatalf("expected only unseen text, got %#v", first)
+	}
+	m.Update(first)
+	if len(m.mainRunReplay) != 1 || m.mainRunReplay[0].Event.Type != ui.StreamEventDone {
+		t.Fatal("missing terminal event after replay")
+	}
+	last := m.listenForMainRunEvents()().(streamEventMsg)
+	m.Update(last)
+	if m.streaming || !m.inlineCompletionPending || m.mainRunLastSeq != 3 || len(m.mainRunReplay) != 0 {
+		t.Fatal("replayed answer did not reach scrollback barrier")
+	}
+}

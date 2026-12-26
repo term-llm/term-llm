@@ -51,8 +51,6 @@ func prepareAskResume(ctx context.Context, opts Options, stderr io.Writer, cfg *
 	// ask applied its provider overrides to cfg before resuming; build the
 	// prompt for that provider/model rather than the agent's preference.
 	promptProvider, promptModel := appruntime.ActiveLLMFlags(cfg)
-	_ = store.SetCurrent(ctx, sess.ID)
-	_ = store.UpdateStatus(ctx, sess.ID, session.StatusActive)
 	settings.Search = appruntime.ResumedSessionSearch(settings.Search, sess.Search, opts.Changed.Search, opts.NoSearch)
 	if !opts.Changed.MCP {
 		settings.MCP = sess.MCP

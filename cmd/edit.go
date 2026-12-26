@@ -460,9 +460,6 @@ func runStreamEdit(ctx context.Context, cfg *config.Config, provider core.Provid
 		}
 	}
 
-	// Create executor
-	executor := edit.NewStreamEditExecutor(provider, model, execConfig)
-
 	// Determine diff format: flag > config > auto-detect by model
 	diffFormat := editDiffFormat
 	if diffFormat == "" {
@@ -493,6 +490,8 @@ func runStreamEdit(ctx context.Context, cfg *config.Config, provider core.Provid
 		core.SystemText(systemPrompt),
 		core.UserText(userPrompt),
 	}
+
+	executor := edit.NewStreamEditExecutor(provider, model, execConfig)
 
 	// Execute with spinner (with progress updates)
 	debugMode := editDebug

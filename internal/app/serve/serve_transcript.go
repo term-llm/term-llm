@@ -151,44 +151,21 @@ func parseTranscriptBodyAnchors(raw string) ([]int64, error) {
 	return wire.ParseTranscriptBodyAnchors(raw, transcriptBodiesMaxQueryBytes, transcriptBodiesMaxAnchors)
 }
 
-var errTranscriptProjectionChanged = errors.New("transcript changed while loading bodies")
-
-func readCoherentTranscriptProjection(
-	ctx context.Context,
-	indexer session.TranscriptIndexer,
-	sessionID string,
-	selectRanges func(session.TranscriptSnapshot) []session.TranscriptRange,
-) (session.TranscriptSnapshot, []session.Message, error) {
-	for attempt := 0; attempt < 3; attempt++ {
-		snapshot, err := indexer.GetTranscriptSnapshot(ctx, sessionID)
-		if err != nil {
-			return session.TranscriptSnapshot{}, nil, fmt.Errorf("get transcript snapshot: %w", err)
-		}
-		rev, messages, err := indexer.GetMessagesByTranscriptRanges(ctx, sessionID, selectRanges(snapshot))
-		if err != nil {
-			return session.TranscriptSnapshot{}, nil, fmt.Errorf("get transcript bodies: %w", err)
-		}
-		if rev == snapshot.Rev {
-			return snapshot, messages, nil
-		}
-	}
-	return session.TranscriptSnapshot{}, nil, errTranscriptProjectionChanged
-}
-
 func (s *serveServer) selectedTranscriptStartupSideload(ctx context.Context, sessionID string) (*transcriptStartupSideload, error) {
 	indexer, ok := s.transcriptIndexerForWeb()
 	if !ok {
 		return nil, nil
 	}
-	snapshot, messages, err := readCoherentTranscriptProjection(ctx, indexer, sessionID, func(snapshot session.TranscriptSnapshot) []session.TranscriptRange {
+	snapshot, messages, err := session.ReadTranscriptProjection(ctx, indexer, sessionID, func(snapshot session.TranscriptSnapshot) []session.TranscriptRange {
 		return wire.ExpandTranscriptTurnRanges(snapshot.Items, wire.LatestTranscriptTurns(snapshot.Items, transcriptStartupViewportTurns))
 	})
-	if errors.Is(err, session.ErrNotFound) || errors.Is(err, errTranscriptProjectionChanged) {
+	if errors.Is(err, session.ErrNotFound) || errors.Is(err, session.ErrTranscriptProjectionChanged) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load startup transcript projection: %w", err)
 	}
+	wire.TrimCompactionCopies(messages)
 	index := s.transcriptResponseFromSnapshot(sessionID, snapshot)
 	_, etag, err := transcriptJSON(index)
 	if err != nil {
@@ -225,14 +202,14 @@ func (s *serveServer) handleSessionTranscriptBodies(w http.ResponseWriter, r *ht
 		return
 	}
 
-	snapshot, messages, err := readCoherentTranscriptProjection(r.Context(), indexer, sessionID, func(snapshot session.TranscriptSnapshot) []session.TranscriptRange {
+	snapshot, messages, err := session.ReadTranscriptProjection(r.Context(), indexer, sessionID, func(snapshot session.TranscriptSnapshot) []session.TranscriptRange {
 		return wire.ExpandTranscriptTurnRanges(snapshot.Items, requested)
 	})
 	if errors.Is(err, session.ErrNotFound) {
 		writeOpenAIError(w, http.StatusNotFound, "not_found_error", "session not found")
 		return
 	}
-	if errors.Is(err, errTranscriptProjectionChanged) {
+	if errors.Is(err, session.ErrTranscriptProjectionChanged) {
 		writeOpenAIError(w, http.StatusConflict, "conflict_error", "transcript changed while loading bodies; refresh the index")
 		return
 	}
@@ -240,6 +217,7 @@ func (s *serveServer) handleSessionTranscriptBodies(w http.ResponseWriter, r *ht
 		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "failed to get transcript bodies")
 		return
 	}
+	wire.TrimCompactionCopies(messages)
 	writeTranscriptJSON(w, r, snapshot.Rev, transcriptBodiesResponse{
 		Rev:      snapshot.Rev,
 		Messages: s.sessionMessageEntries(messages),

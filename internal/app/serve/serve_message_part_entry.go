@@ -47,20 +47,27 @@ type sessionMessagePartEntry struct {
 	ParentToolCallID    string                          `json:"parent_tool_call_id,omitempty"` // enclosing code_mode call ID for child tool entries
 }
 
-// Tool IDs may repeat across responses. Project measured time onto the call
+// Tool IDs may repeat across responses. Project receipt metadata onto the call
 // because successful results without display content are omitted from history.
 type toolInvocationKey struct{ responseID, callID string }
+type toolReceipt struct {
+	failed   bool
+	duration int64
+	reviews  []core.GuardianReview
+}
 
 func appendSessionMessageToolCallPart(entry *sessionMessageEntry, p core.Part, index sessionMessageProjectionIndex) {
 	if p.ToolCall != nil {
 		pe := sessionMessagePartEntry{
-			Type:            "tool_call",
-			CreatedAt:       p.CreatedAt,
-			ToolName:        p.ToolCall.Name,
-			ToolCallID:      p.ToolCall.ID,
-			ToolError:       index.failedToolCalls[p.ToolCall.ID],
-			DurationMs:      index.toolDurations[toolInvocationKey{entry.ResponseID, p.ToolCall.ID}],
-			GuardianReviews: append([]core.GuardianReview(nil), index.guardianReviewsByCall[p.ToolCall.ID]...),
+			Type:       "tool_call",
+			CreatedAt:  p.CreatedAt,
+			ToolName:   p.ToolCall.Name,
+			ToolCallID: p.ToolCall.ID,
+		}
+		if receipt, ok := index.toolResults[toolInvocationKey{entry.ResponseID, pe.ToolCallID}]; ok {
+			pe.ToolError, pe.DurationMs, pe.GuardianReviews = receipt.failed, receipt.duration, receipt.reviews
+		} else if entry.ResponseID != "" && pe.ToolCallID != "" {
+			pe.ToolStatus = "unconfirmed"
 		}
 		if len(p.ToolCall.Arguments) > 0 {
 			pe.ToolArgs = string(p.ToolCall.Arguments)

@@ -1,3 +1,4 @@
+import { convertServerMessages } from '../domain/transcript';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StoreContext } from '../app/context';
@@ -53,6 +54,51 @@ function mount(store: AppStore) {
 }
 
 describe('infinite transcript scroll', () => {
+  it('preserves intervening scroll while prepended Markdown settles in batches', async () => {
+    let resize!: () => void;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          if (target.id === 'messages')
+            resize = () => this.callback([], this as unknown as ResizeObserver);
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    const store = setup();
+    const { container } = mount(store);
+    const viewport = container.querySelector<HTMLElement>('#chatScroll')!;
+    const row = container.querySelector<HTMLElement>('[data-message-id="current"]')!;
+    const pending = document.createElement('div');
+    pending.className = 'markdown-body';
+    pending.setAttribute('aria-busy', 'true');
+    viewport.prepend(pending);
+    viewport.scrollTop = 100;
+    let growth = 0;
+    vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => {
+      const top =
+        (store.activeSession.value!.messages.length > 1 ? 450 : 150) + growth - viewport.scrollTop;
+      return { top, bottom: top + 100 } as DOMRect;
+    });
+    fireEvent.wheel(viewport, { deltaY: -100 });
+    await screen.findByText('First question');
+    expect(viewport.scrollTop).toBe(400);
+    viewport.scrollTop -= 120;
+    growth += 800;
+    resize();
+    expect(viewport.scrollTop).toBe(1080);
+    growth += 400;
+    pending.removeAttribute('aria-busy');
+    resize();
+    expect(viewport.scrollTop).toBe(1480);
+    growth += 10;
+    resize();
+    expect(viewport.scrollTop).toBe(1480);
+  });
+
   it('loads older server bodies on intersection without requiring a click', async () => {
     let callback!: IntersectionObserverCallback;
     const disconnect = vi.fn();
@@ -150,4 +196,34 @@ describe('infinite transcript scroll', () => {
     expect(store.endpoints.transcriptBodies).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Load earlier messages' })).not.toBeInTheDocument();
   });
+});
+
+it('does not claim completion for a saved call without a confirmed result', () => {
+  const store = setup([]);
+  const messages = convertServerMessages([
+    {
+      id: 1,
+      role: 'assistant',
+      response_id: 'r1',
+      parts: [
+        { type: 'tool_call', tool_name: 'shell', tool_call_id: 'first' },
+        {
+          type: 'tool_call',
+          tool_name: 'shell',
+          tool_call_id: 'pending',
+          tool_status: 'unconfirmed',
+        },
+      ],
+    },
+  ]);
+  store.sessions.value = [testSession({ messages })];
+  const { container } = mount(store);
+  const group = screen.getByRole('button', { name: /2 tool calls.*Unconfirmed/i });
+  fireEvent.click(group);
+  expect(container.querySelector('[data-tool-id="first"] .tool-status')?.textContent).toContain(
+    'Complete',
+  );
+  expect(container.querySelector('[data-tool-id="pending"] .tool-status')?.textContent).toContain(
+    'Unconfirmed',
+  );
 });

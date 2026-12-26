@@ -108,6 +108,59 @@ func TestServeUndoRedoShrinksRestoresAndResetsRuntime(t *testing.T) {
 	}
 }
 
+func TestServeRedoUsesRefreshedHeadAfterCompaction(t *testing.T) {
+	srv, store, _, _, sessionID := newServeUndoRedoTest(t)
+	ctx := context.Background()
+	prompt := core.UserText("retained prompt")
+	answer := core.AssistantText("retained answer")
+	addServeUndoRedoMessage(t, store, sessionID, prompt)
+	addServeUndoRedoMessage(t, store, sessionID, answer)
+	tailPrompt := session.NewMessage(sessionID, prompt, -1)
+	tailAnswer := session.NewMessage(sessionID, answer, -1)
+	tailPrompt.CompactionTail, tailAnswer.CompactionTail = true, true
+	summary := session.NewMessage(sessionID, core.UserText(compactedTranscriptSummary), -1)
+	must.NoErr(t, store.CompactMessages(ctx, sessionID, []session.Message{*summary, *tailPrompt, *tailAnswer}))
+	restoredPrompt := addServeUndoRedoMessage(t, store, sessionID, core.UserText("after compaction"))
+	restoredAnswer := addServeUndoRedoMessage(t, store, sessionID, core.AssistantText("post-compaction reply"))
+
+	refresh := func() transcriptBodiesResponse {
+		t.Helper()
+		url := "/v1/sessions?selected_only=1&include_transcript=1&include_widget_status=1&selected_session=" + sessionID
+		rr := webtest.Serve(srv.handleSessions, httptest.NewRequest(http.MethodGet, url, nil))
+		webtest.Status(t, rr, http.StatusOK, "refresh selected session")
+		var payload struct {
+			Transcript *transcriptStartupSideload `json:"selected_transcript"`
+		}
+		must.NoErr(t, json.Unmarshal(rr.Body.Bytes(), &payload))
+		if payload.Transcript == nil || len(payload.Transcript.Bodies.Messages) == 0 {
+			t.Fatal("selected session is missing transcript bodies")
+		}
+		return payload.Transcript.Bodies
+	}
+	// The Web client takes the latest durable source row, even if it is hidden.
+	mutate := func(operation string, bodies transcriptBodiesResponse) {
+		t.Helper()
+		head := bodies.Messages[len(bodies.Messages)-1]
+		state := session.TranscriptMutationState{Rev: bodies.Rev, HeadID: head.ID}
+		webtest.Status(t, requestServeUndoRedo(t, srv, sessionID, operation, state), http.StatusOK, operation)
+	}
+	mutate("undo", refresh())
+	undone := refresh()
+	_, hidden := splitCompactedBodies(t, undone.Messages)
+	if hidden != 1 {
+		t.Fatalf("refreshed transcript carries %d hidden copies, want 1", hidden)
+	}
+	if len(undone.Messages[len(undone.Messages)-1].Parts) != 0 {
+		t.Fatal("hidden head leaked its duplicate body")
+	}
+	mutate("redo", undone)
+
+	bodies := refresh().Messages
+	if len(bodies) < 2 || bodies[len(bodies)-2].ID != restoredPrompt.ID || bodies[len(bodies)-1].ID != restoredAnswer.ID {
+		t.Fatalf("redo did not restore the exact post-compaction turn: %+v", bodies)
+	}
+}
+
 func TestServeUndoRedoSequentialCommandsRestoreTurnsInLIFOOrder(t *testing.T) {
 	srv, store, rt, provider, sessionID := newServeUndoRedoTest(t)
 	turnB := addServeUndoRedoMessage(t, store, sessionID, core.UserText("turn B"))

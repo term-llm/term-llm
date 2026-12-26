@@ -303,6 +303,7 @@ func (m *Model) showHelpModal() (tea.Model, tea.Cmd) {
 }
 
 type transcriptMutationDoneMsg struct {
+	draft         composerSnapshot
 	sessionID     string
 	redo          bool
 	result        session.TranscriptMutationResult
@@ -318,7 +319,7 @@ func (m *Model) transcriptMutationBusy() bool {
 		m.worktreeOperationBusy() || m.shareInFlight || m.externalProcessActive || m.pausedForExternalUI
 }
 
-func transcriptMutationCmd(ctx context.Context, store session.Store, mutationStore session.TranscriptUndoRedoStore, sessionID string, redo bool) tea.Cmd {
+func transcriptMutationCmd(ctx context.Context, store session.Store, mutationStore session.TranscriptUndoRedoStore, sessionID string, redo bool, draft composerSnapshot) tea.Cmd {
 	return func() tea.Msg {
 		expected, err := mutationStore.TranscriptMutationState(ctx, sessionID)
 		if err != nil {
@@ -339,7 +340,7 @@ func transcriptMutationCmd(ctx context.Context, store session.Store, mutationSto
 		}
 		messages, compactionIdx, err := loadSessionMessagesForScrollback(ctx, store, refreshed)
 		return transcriptMutationDoneMsg{
-			sessionID: sessionID, redo: redo, result: result, sess: refreshed,
+			sessionID: sessionID, redo: redo, result: result, sess: refreshed, draft: draft,
 			messages: messages, compactionIdx: compactionIdx, refreshErr: err,
 		}
 	}
@@ -401,12 +402,18 @@ func (m *Model) handleTranscriptMutationDone(msg transcriptMutationDoneMsg) (tea
 		m.resetTracker()
 	}
 	hydrate := m.loadPersistedSubagentsCmd()
+	// The user can keep editing while the store operation is pending.
+	unchanged := m.captureComposerSnapshot() == msg.draft
 	if msg.redo {
-		m.setTextareaValue("")
+		if unchanged {
+			m.setTextareaValue("")
+		}
 		updated, footer := m.showFooterSuccess("Restored the undone turn.")
 		return updated, tea.Batch(footer, m.terminalTitleCmd(), hydrate)
 	}
-	m.setTextareaValue(msg.result.UserText)
+	if unchanged {
+		m.setTextareaValue(msg.result.UserText)
+	}
 	if msg.result.AttachmentsOmitted {
 		updated, footer := m.showFooterWarning("Removed the latest turn; attachments were not restored.")
 		return updated, tea.Batch(footer, m.terminalTitleCmd(), hydrate)
@@ -421,24 +428,21 @@ func (m *Model) cmdUndoRedo(redo bool, args []string) (tea.Model, tea.Cmd) {
 		command = "redo"
 	}
 	if len(args) != 0 {
-		m.setTextareaValue("")
 		return m.showFooterError("Usage: /" + command)
 	}
 	if m.transcriptMutationBusy() {
 		return m.showFooterWarning("Cannot " + command + " while work is active.")
 	}
 	if m.store == nil || m.sess == nil || strings.TrimSpace(m.sess.ID) == "" {
-		m.setTextareaValue("")
 		return m.showFooterError("No stored session to " + command + ".")
 	}
 	mutationStore, ok := m.store.(session.TranscriptUndoRedoStore)
 	if !ok {
-		m.setTextareaValue("")
 		return m.showFooterError("Session storage does not support /" + command + ".")
 	}
-	m.setTextareaValue("")
+	// Leave the draft editable until the transcript mutation succeeds.
 	m.transcriptMutationInFlight = true
-	return m, transcriptMutationCmd(m.rootContext(), m.store, mutationStore, m.sess.ID, redo)
+	return m, transcriptMutationCmd(m.rootContext(), m.store, mutationStore, m.sess.ID, redo, m.captureComposerSnapshot())
 }
 
 func (m *Model) cmdClear() (tea.Model, tea.Cmd) {

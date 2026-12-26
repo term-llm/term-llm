@@ -1374,3 +1374,58 @@ func (m *Model) buildMessagesForContextEstimate() []core.Message {
 	m.contextEstimateMu.Unlock()
 	return m.buildMessages()
 }
+
+func TestCompletionLeavesReaderInHistory(t *testing.T) {
+	m := newTestChatModel(true)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.messages = append(m.messages,
+		*session.NewMessage(m.SessionID(), core.UserText("Start"), 0),
+		*session.NewMessage(m.SessionID(), core.AssistantText(strings.Repeat("Earlier line.\n\n", 70)), 1),
+		*session.NewMessage(m.SessionID(), core.UserText("Continue"), 2))
+	m.streaming = true
+	m.Update(streamEventMsg{event: ui.TextEvent("New answer")})
+	m.View()
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	m.View()
+	if m.viewport.AtBottom() {
+		t.Fatal("PageUp did not enter history")
+	}
+	offset := m.viewport.YOffset()
+	m.Update(streamEventMsg{event: ui.DoneEvent(0)})
+	m.View()
+	if m.viewport.YOffset() != offset || m.viewport.AtBottom() {
+		t.Fatalf("completion moved viewport from %d to %d", offset, m.viewport.YOffset())
+	}
+}
+
+func TestFirstPageUpPreservesDistanceWhenLoadingCompactedHistory(t *testing.T) {
+	ctx := t.Context()
+	store := sessiontest.New(t)
+	sess := &session.Session{ID: session.NewID(), Mode: session.ModeChat, Origin: session.OriginTUI, Provider: "mock", Model: "mock-model"}
+	must.NoErr(t, store.Create(ctx, sess))
+	add := func(msg core.Message) {
+		must.NoErr(t, store.AddMessage(ctx, sess.ID, session.NewMessage(sess.ID, msg, -1)))
+	}
+	add(core.UserText("Inventory"))
+	add(core.AssistantText(strings.Repeat("Archived item\n\n", 100)))
+	_, _, _, err := session.ApplyCompaction(ctx, store, sess, nil, &engine.CompactionResult{NewMessages: []core.Message{
+		core.UserText(engine.SummaryPrefix + "Brief"), core.AssistantText(engine.CompactionAckText),
+	}})
+	must.NoErr(t, err)
+	add(core.UserText("What changed?"))
+	add(core.AssistantText("Recent answer"))
+	loaded, err := store.Get(ctx, sess.ID)
+	must.NoErr(t, err)
+	m := newStoredTestChatModel(store, loaded)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.View()
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	m.View()
+	if !m.olderScrollbackLoaded || m.viewport.AtBottom() || m.viewport.YOffset() == 0 {
+		t.Fatal("first page should show nearby history")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if !strings.Contains(ui.StripANSI(m.View().Content), "Recent answer") || !m.viewport.AtBottom() {
+		t.Fatal("one PageDown did not restore the latest answer")
+	}
+}

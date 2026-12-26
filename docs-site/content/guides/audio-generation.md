@@ -120,7 +120,7 @@ Voices are model-specific. If a model rejects a voice, Venice returns the API er
 | `gemini-2.5-flash-preview-tts` | Yes | Yes |
 | `gemini-2.5-pro-preview-tts` | Yes | Yes |
 
-Gemini TTS returns 24 kHz mono PCM. term-llm can save it directly as `pcm`, or wrap it as a `wav` file. Gemini TTS does not support streaming; language is auto-detected.
+Gemini auto-detects language and returns non-streaming 24 kHz mono audio (`pcm` or `wav`). Multi-speaker `--json` lists each speaker and voice in `speakers`; `voice` is empty.
 
 Gemini prebuilt voices:
 

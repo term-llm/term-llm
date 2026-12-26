@@ -1398,22 +1398,18 @@ func askUserResultSummary(content string) string {
 }
 
 type sessionMessageProjectionIndex struct {
-	reasoningConfig       *config.ReasoningConfig
-	failedToolCalls       map[string]bool
-	toolDurations         map[toolInvocationKey]int64
-	guardianReviewsByCall map[string][]core.GuardianReview
-	planToolCalls         map[string]bool
-	spawnAgentToolCalls   map[string]bool
-	parentSessionID       string
+	reasoningConfig     *config.ReasoningConfig
+	toolResults         map[toolInvocationKey]toolReceipt
+	planToolCalls       map[string]bool
+	spawnAgentToolCalls map[string]bool
+	parentSessionID     string
 }
 
 func buildSessionMessageProjectionIndex(msgs []session.Message) sessionMessageProjectionIndex {
 	index := sessionMessageProjectionIndex{
-		failedToolCalls:       make(map[string]bool),
-		toolDurations:         make(map[toolInvocationKey]int64),
-		guardianReviewsByCall: make(map[string][]core.GuardianReview),
-		planToolCalls:         make(map[string]bool),
-		spawnAgentToolCalls:   make(map[string]bool),
+		toolResults:         make(map[toolInvocationKey]toolReceipt),
+		planToolCalls:       make(map[string]bool),
+		spawnAgentToolCalls: make(map[string]bool),
 	}
 	for _, msg := range msgs {
 		if index.parentSessionID == "" {
@@ -1435,16 +1431,13 @@ func (index *sessionMessageProjectionIndex) recordSessionMessagePart(responseID 
 			index.spawnAgentToolCalls[part.ToolCall.ID] = true
 		}
 	}
-	if part.Type == core.PartToolResult && part.ToolResult != nil {
-		if part.ToolResult.ID != "" && part.ToolResult.DurationMs > 0 {
-			index.toolDurations[toolInvocationKey{responseID, part.ToolResult.ID}] = part.ToolResult.DurationMs
-		}
-		if part.ToolResult.IsError && part.ToolResult.ID != "" {
-			index.failedToolCalls[part.ToolResult.ID] = true
-		}
-		if part.ToolResult.ID != "" && len(part.ToolResult.GuardianReviews) > 0 {
-			index.guardianReviewsByCall[part.ToolResult.ID] = append(index.guardianReviewsByCall[part.ToolResult.ID], part.ToolResult.GuardianReviews...)
-		}
+	if result := part.ToolResult; part.Type == core.PartToolResult && result != nil && result.ID != "" {
+		key := toolInvocationKey{responseID, result.ID}
+		receipt := index.toolResults[key]
+		receipt.failed = receipt.failed || result.IsError
+		receipt.duration = max(receipt.duration, result.DurationMs)
+		receipt.reviews = append(receipt.reviews, result.GuardianReviews...)
+		index.toolResults[key] = receipt
 	}
 }
 

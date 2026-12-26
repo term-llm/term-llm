@@ -294,7 +294,21 @@ function highlightLanguage(block: HTMLElement): string {
   const language = [...block.classList]
     .map((name) => /^language-(.+)$/.exec(name)?.[1] || '')
     .find(Boolean);
-  return language && (block.textContent?.length || 0) <= MAX_HIGHLIGHT_CHARACTERS ? language : '';
+  if (!language) return '';
+  const source = block.textContent || '';
+  if (source.length > MAX_HIGHLIGHT_CHARACTERS) return '';
+  // A compact array can produce thousands of spans even under the line
+  // length limit. Cap per-line separators as a cheap proxy for token count.
+  if (language.toLowerCase() === 'json' && source.length > 1024) {
+    for (const line of source.split('\n')) {
+      if (
+        line.length > 16 * 1024 ||
+        (line.length > 1024 && (line.match(/[,:]/g)?.length ?? 0) > 1024)
+      )
+        return '';
+    }
+  }
+  return language;
 }
 
 export function needsHighlight(root: HTMLElement): boolean {

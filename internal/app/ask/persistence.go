@@ -49,6 +49,13 @@ func initializeAskPersistence(ctx context.Context, cfg *config.Config, store ses
 		sess.Summary = session.TruncateSummary(askInputSummary(question, userMessage))
 		_ = store.Update(ctx, sess)
 	}
+	if resuming {
+		// A failed startup must not redirect a later bare --resume.
+		_ = store.SetCurrent(ctx, sess.ID)
+		if err := store.UpdateStatus(ctx, sess.ID, session.StatusActive); err == nil {
+			sess.Status = session.StatusActive
+		}
+	}
 	return &AssistantPersistence{store: store, sess: sess, reasoningCfg: reasoningCfg}, nil
 }
 

@@ -164,8 +164,8 @@ func (m *Model) handleStreamDone(msg streamEventMsg, ev ui.StreamEvent, state *s
 	m.releaseStreamCancelFunc()
 	m.setStreamCancelRequested(false)
 
-	// Flag to scroll to bottom after response completes (alt screen mode)
-	if m.altScreen {
+	// Keep following the answer only if the reader hasn't scrolled away.
+	if m.altScreen && m.viewport.AtBottom() {
 		m.scrollToBottom = true
 	}
 
