@@ -449,6 +449,8 @@ var keySpecs = []KeySpec{
 	optional("search.perplexity.api_key", sensitive()),
 	optional("search.parallel.base_url"),
 	optional("search.parallel.api_key", sensitive()),
+	optional("search.context.base_url"),
+	optional("search.context.api_key", sensitive()),
 	optional("search.tavily.base_url"),
 	optional("search.tavily.api_key", sensitive()),
 	optional("search.brave.base_url"),

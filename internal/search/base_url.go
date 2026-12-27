@@ -14,6 +14,8 @@ func searchBaseURL(cfg *config.Config, provider string) string {
 		return cfg.Search.Perplexity.BaseURL
 	case "parallel":
 		return cfg.Search.Parallel.BaseURL
+	case "context":
+		return cfg.Search.Context.BaseURL
 	case "tavily":
 		return cfg.Search.Tavily.BaseURL
 	case "brave":
@@ -75,6 +77,8 @@ func NewSearcher(cfg *config.Config) (Searcher, error) {
 	case *PerplexitySearcher:
 		s.baseURL = base
 	case *ParallelSearcher:
+		s.baseURL = base
+	case *ContextSearcher:
 		s.baseURL = base
 	case *TavilySearcher:
 		s.baseURL = base
