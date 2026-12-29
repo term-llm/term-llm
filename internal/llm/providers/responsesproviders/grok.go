@@ -60,6 +60,7 @@ type GrokProvider struct {
 type GrokProviderOptions struct {
 	BaseURL          string
 	FileUploadPolicy *FileUploadPolicy
+	NoLogin          bool // Return ErrSignInRequired instead of starting a login.
 }
 
 func NewGrokProviderWithOptions(model string, opts GrokProviderOptions) (*GrokProvider, error) {
@@ -73,13 +74,16 @@ func NewGrokProviderWithOptions(model string, opts GrokProviderOptions) (*GrokPr
 	opts.BaseURL = strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
 	creds, err := credentials.GetGrokCredentialsForEndpoint(opts.BaseURL)
 	if err != nil {
-		creds, err = PromptForGrokAuth()
+		creds, err = login(opts.NoLogin, PromptForGrokAuth)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if creds.IsExpired() {
 		if err := refreshGrokSession(context.Background(), creds, false); err != nil {
+			if errors.Is(err, oauth.ErrGrokRefreshTokenInvalid) && opts.NoLogin {
+				return nil, ErrSignInRequired
+			}
 			if errors.Is(err, oauth.ErrGrokRefreshTokenInvalid) && runtimeoutput.Active() {
 				return nil, errors.New("Grok authentication required; run 'term-llm auth login grok' outside chat")
 			}

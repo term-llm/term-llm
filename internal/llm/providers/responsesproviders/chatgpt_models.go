@@ -1,6 +1,7 @@
 package responsesproviders
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -91,6 +92,8 @@ type chatGPTModelInfo struct {
 	Name                     string                 `json:"name"`
 	Title                    string                 `json:"title"`
 	DisplayName              string                 `json:"display_name"`
+	Visibility               string                 `json:"visibility"`
+	Priority                 int                    `json:"priority"`
 	MaxInputTokens           int                    `json:"max_input_tokens"`
 	InputTokenLimit          int                    `json:"input_token_limit"`
 	ContextWindow            int                    `json:"context_window"`
@@ -162,20 +165,6 @@ func RefreshDirectChatGPTModelsIfStale(ctx context.Context) error {
 	p := ChatGPTProvider{creds: creds}
 	_, err = p.refreshChatGPTModelFacts(ctx)
 	return err
-}
-
-// GetCachedChatGPTModels returns model IDs from the last authenticated catalog.
-// It performs no network requests; callers can use the curated catalog when nil.
-func GetCachedChatGPTModels() []string {
-	models, _, err := CachedChatGPTModels()
-	if err != nil || len(models) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(models))
-	for _, model := range models {
-		ids = append(ids, model.ID)
-	}
-	return ids
 }
 
 // ListModels returns ChatGPT Codex backend model metadata, including service tiers.
@@ -311,11 +300,11 @@ func (p *ChatGPTProvider) fetchChatGPTModels(ctx context.Context) ([]ModelInfo, 
 	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
 		return nil, "", err
 	}
+	slices.SortStableFunc(decoded.Models, func(a, b chatGPTModelInfo) int { return cmp.Compare(a.Priority, b.Priority) })
 	models := make([]ModelInfo, 0, len(decoded.Models))
 	for _, raw := range decoded.Models {
 		// Codex retains the complete remote catalog, including records that are
 		// hidden from its picker but remain valid for explicit model selection.
-		// term-llm has no separate show-in-picker bit, so keep those IDs available.
 		if model := raw.toModelInfo(); model.ID != "" {
 			models = append(models, model)
 		}
@@ -341,7 +330,8 @@ func (m chatGPTModelInfo) toModelInfo() ModelInfo {
 	info := ModelInfo{
 		InputModalities:        slices.Clone(m.InputModalities),
 		ID:                     id,
-		DisplayName:            firstNonEmpty(m.DisplayName, m.Title, m.Name),
+		DisplayName:            chatGPTModelName(firstNonEmpty(m.DisplayName, m.Title, m.Name)),
+		Hidden:                 m.Visibility != "" && m.Visibility != "list",
 		InputLimit:             inputLimit,
 		BackendContext:         firstNonZero(m.ContextWindow, m.MaxContextWindow),
 		MaxContext:             firstNonZero(m.MaxInputTokens, m.InputTokenLimit, m.MaxContextWindow),
@@ -362,6 +352,20 @@ func (m chatGPTModelInfo) toModelInfo() ModelInfo {
 		info.PersistentRefreshSeconds = budget.RefreshSeconds
 	}
 	return info
+}
+
+// chatGPTModelName writes "GPT-6.1-Sol" and "gpt-6.1-sol" as "GPT-6.1 Sol".
+func chatGPTModelName(name string) string {
+	parts := strings.Split(strings.TrimSpace(name), "-")
+	if len(parts) < 2 || !strings.EqualFold(parts[0], "gpt") {
+		return strings.TrimSpace(name)
+	}
+	for i, part := range parts[1:] {
+		if part != "" {
+			parts[i+1] = strings.ToUpper(part[:1]) + part[1:]
+		}
+	}
+	return "GPT-" + strings.Join(parts[1:], " ")
 }
 
 // Ultra is a Codex product mode that combines max effort with subagents. It is
@@ -398,6 +402,7 @@ func staticChatGPTModelInfos() []ModelInfo {
 	for _, entry := range entries {
 		models = append(models, ModelInfo{
 			ID:               entry.ID,
+			DisplayName:      chatGPTModelName(entry.ID),
 			InputLimit:       entry.InputLimit,
 			OutputLimit:      entry.OutputLimit,
 			InputPrice:       -1,
@@ -406,6 +411,15 @@ func staticChatGPTModelInfos() []ModelInfo {
 		})
 	}
 	return models
+}
+
+// OfflineChatGPTModels returns the last saved direct catalog, or the bundled
+// one, without network access.
+func OfflineChatGPTModels(provider string) []ModelInfo {
+	if models, _, err := cachedChatGPTModelFacts(); err == nil {
+		return resolveChatGPTModels(provider, models)
+	}
+	return resolveChatGPTModels(provider, staticChatGPTModelInfos())
 }
 
 func staticChatGPTModelInfo(id string) (ModelInfo, bool) {

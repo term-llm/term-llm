@@ -10,21 +10,6 @@ import (
 // routes. Start with a new key rather than importing an unscoped catalog.
 const copilotModelCacheKey = "copilot-direct-v2"
 
-// GetCachedCopilotModels returns the last live model list fetched from the
-// native Copilot route.
-// It never performs network or auth work, so it is safe for shell completion and
-// provider pickers. Run `term-llm models --provider copilot` to refresh it.
-func GetCachedCopilotModels() []string {
-	models := GetCachedCopilotModelInfos()
-	ids := make([]string, 0, len(models))
-	for _, m := range models {
-		if m.ID != "" {
-			ids = append(ids, m.ID)
-		}
-	}
-	return ids
-}
-
 // GetCachedCopilotModelInfos returns cached live Copilot model metadata. Stale
 // cache entries are still returned because they are preferable to hardcoded
 // model lists and keep non-network callers fast.

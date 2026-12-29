@@ -10,6 +10,7 @@ import { errorMessage } from '../domain/text';
 import { agentPickerCommon, buildAgentMenu } from '../domain/agent-selection';
 import { SettingsSelect } from './FormFields';
 import { lazyComponent } from './lazyComponent';
+import { ModelOptions } from './ModelOptions';
 import { Overlay } from './Overlay';
 import { ToggleSwitch } from './ToggleSwitch';
 import { useMediaQuery } from './useMediaQuery';
@@ -89,6 +90,7 @@ export function Settings() {
   // Matches the sidebar breakpoint in settings.css.
   const verticalTabs = useMediaQuery('(width >= 720px)');
   const linkedDevicesMode = store.linkedDevicesMode.value;
+  useEffect(() => store.runtime.refreshPicker(), [store]);
   useEffect(() => {
     if (!linkedDevicesMode) void store.loadWidgetStatus();
   }, [store, linkedDevicesMode]);
@@ -243,11 +245,7 @@ export function Settings() {
                   onChange={(event) => setModel(event.currentTarget.value)}
                 >
                   <option value="">Auto (server default)</option>
-                  {store.models.value.map((entry) => (
-                    <option value={entry.id} key={entry.id}>
-                      {entry.name || entry.id}
-                    </option>
-                  ))}
+                  <ModelOptions models={store.models.value} />
                 </SettingsSelect>
                 <SettingsSelect
                   id="effortSelect"

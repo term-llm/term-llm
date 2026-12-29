@@ -186,18 +186,6 @@ func GetCachedAnthropicModelInfos() []core.ModelInfo {
 	return modelInfosFromCache(cached)
 }
 
-// GetCachedAnthropicModels returns cached live model IDs, or nil.
-func GetCachedAnthropicModels() []string {
-	infos := GetCachedAnthropicModelInfos()
-	ids := make([]string, 0, len(infos))
-	for _, info := range infos {
-		if id := strings.TrimSpace(info.ID); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
 // anthropicDatedSuffix matches snapshot suffixes such as -20251001.
 var anthropicDatedSuffix = regexp.MustCompile(`-\d{8}$`)
 

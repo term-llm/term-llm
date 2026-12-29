@@ -92,7 +92,7 @@ func TestClaudeBinListModelsCachesCatalog(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("model command calls = %d, want 1", calls)
 	}
-	if ids := GetCachedClaudeBinModels(); !containsModelID(ids, "claude-mythos-5-1") {
+	if ids := modelIDs(GetCachedClaudeBinModelInfos()); !containsModelID(ids, "claude-mythos-5-1") {
 		t.Fatalf("cached models = %v, want claude-mythos-5-1", ids)
 	}
 	for _, m := range GetCachedClaudeBinModelInfos() {
@@ -138,13 +138,13 @@ func TestClaudeBinListModelsSupplementsProxiedPicker(t *testing.T) {
 				t.Fatal("picker metadata was not retained")
 			}
 			if tc.root == "" {
-				if !slices.Equal(GetCachedClaudeBinModels(), tc.wantIDs) {
+				if !slices.Equal(modelIDs(GetCachedClaudeBinModelInfos()), tc.wantIDs) {
 					t.Fatal("local picker was not cached")
 				}
 				return
 			}
 			cached, fresh, err := CachedDelegatedClaudeBinModels(tc.root)
-			if err != nil || len(GetCachedClaudeBinModels()) != 0 {
+			if err != nil || len(modelIDs(GetCachedClaudeBinModelInfos())) != 0 {
 				t.Fatalf("route cache error or leaked local entries: %v", err)
 			}
 			if tc.catalogErr != nil && (len(cached) != 0 || fresh) || tc.catalogErr == nil && (!slices.Equal(modelIDs(cached), tc.wantIDs) || !fresh) {
@@ -193,7 +193,7 @@ func TestClaudeBinProxyCatalogFailurePreservesCacheAndScopesBackoff(t *testing.T
 	if err != nil || !fresh || !slices.Equal(modelIDs(bModels), []string{"opus", "claude-route-b"}) || calls[b.Root] != 1 {
 		t.Fatalf("route B was blocked by another scope's cache or backoff: %v, fresh=%t, calls=%v, err=%v", modelIDs(bModels), fresh, calls, err)
 	}
-	if local := GetCachedClaudeBinModels(); !slices.Equal(local, []string{"claude-local"}) {
+	if local := modelIDs(GetCachedClaudeBinModelInfos()); !slices.Equal(local, []string{"claude-local"}) {
 		t.Fatalf("proxy models replaced local models: %v", local)
 	}
 	otherCaller := a
@@ -231,7 +231,7 @@ func TestClaudeBinListModelsCommandFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "executable file not found") {
 		t.Fatalf("err = %v, want command error", err)
 	}
-	if ids := GetCachedClaudeBinModels(); len(ids) != 0 {
+	if ids := modelIDs(GetCachedClaudeBinModelInfos()); len(ids) != 0 {
 		t.Fatalf("failed listing cached %v", ids)
 	}
 }
@@ -388,5 +388,90 @@ func TestClaudeBinModelListEnvIgnoresSimpleMode(t *testing.T) {
 	env := envSliceMap(NewClaudeBinProvider("opus", nil).buildModelListEnv())
 	if got, ok := env["CLAUDE_CODE_SIMPLE"]; ok {
 		t.Fatalf("inherited CLAUDE_CODE_SIMPLE survived model listing as %q", got)
+	}
+}
+
+func claudeListing(models string) []byte {
+	return []byte(`{"type":"control_response","response":{"subtype":"success","request_id":"term-llm-list-models","response":{"models":[` + models + `]}}}`)
+}
+
+func TestClaudeListedModelNames(t *testing.T) {
+	for _, tc := range []struct {
+		name, listing string
+		want          [][2]string
+	}{
+		{
+			// Trimmed from Claude Code 2.1.345 without a login.
+			"signed out",
+			`{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Use the default model (currently Opus 5.5) · $4/$20 per Mtok"},` +
+				`{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus","description":"Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok"}`,
+			[][2]string{{"opus", "Opus 5.5"}},
+		},
+		{
+			"default not otherwise listed",
+			`{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Use the default model (currently Opus 5.5) · $4/$20 per Mtok"},` +
+				`{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus 5.6","description":"For complex work and everyday tasks"}`,
+			[][2]string{{"opus", "Opus 5.6"}, {"claude-opus-5-5", "Opus 5.5"}},
+		},
+		{
+			"description is never a name",
+			`{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus","description":"Opus is best for complex work"},` +
+				`{"value":"haiku","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku"},` +
+				`{"value":"next","resolvedModel":"unknown-shape","displayName":"Next","description":"Next is new"}`,
+			[][2]string{{"opus", "Opus 5.6"}, {"haiku", "Haiku 4.5"}, {"next", "Next"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			models, err := parseClaudeListModelsOutput(claudeListing(tc.listing))
+			must.NoErr(t, err, "parse")
+			got := make([][2]string, 0, len(models))
+			for _, m := range models {
+				got = append(got, [2]string{m.ID, m.DisplayName})
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("models = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestClaudeBinUnavailableModelIsListedButNotCached(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	original := claudeModelsCommandOutput
+	t.Cleanup(func() { claudeModelsCommandOutput = original })
+	const reason = "Not supported in this version of Claude Code"
+	claudeModelsCommandOutput = func(context.Context, *ClaudeBinProvider) ([]byte, error) {
+		return claudeListing(`{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5"},` +
+			`{"value":"claude-opus-5-6","resolvedModel":"claude-opus-5-6","displayName":"Opus 5.6","description":"` + reason + `","disabled":true}`), nil
+	}
+	models, err := NewClaudeBinProvider("", nil).ListModels(context.Background())
+	must.NoErr(t, err, "list")
+	i := slices.IndexFunc(models, func(m core.ModelInfo) bool { return m.ID == "claude-opus-5-6" })
+	if i < 0 || models[i].UnavailableReason != reason {
+		t.Fatalf("models = %+v, want claude-opus-5-6 unavailable: %s", models, reason)
+	}
+	if ids := modelIDs(GetCachedClaudeBinModelInfos()); !slices.Equal(ids, []string{"opus"}) {
+		t.Fatalf("cached models = %v, want only opus", ids)
+	}
+}
+
+func TestClaudeOverflowModelsAreOtherVersions(t *testing.T) {
+	models, err := parseClaudeListModelsOutput(claudeListing(`{"value":"opus","displayName":"Opus 5.6"},{"value":"claude-opus-5","displayName":"Opus 5","overflow":true}`))
+	must.NoErr(t, err, "parse")
+	if len(models) != 2 || models[0].OtherVersion || !models[1].OtherVersion {
+		t.Fatalf("models = %+v, want only claude-opus-5 marked as another version", models)
+	}
+}
+
+func TestClaudeProxyCatalogModelsAreOtherVersions(t *testing.T) {
+	models := mergeClaudeProxyModels(
+		[]core.ModelInfo{{ID: "opus", DisplayName: "Opus 5.6"}},
+		[]core.ModelInfo{{ID: "opus", DisplayName: "API Opus"}, {ID: "claude-opus-4-5-20251101", DisplayName: "Claude Opus 4.5"}},
+	)
+	if len(models) != 2 || models[0].DisplayName != "Opus 5.6" || models[0].OtherVersion {
+		t.Fatalf("models = %+v, want the picker's opus in the main list", models)
+	}
+	if got := models[1]; got.DisplayName != "Opus 4.5" || !got.OtherVersion {
+		t.Fatalf("catalog model = %q, other version = %t; want Opus 4.5 outside the main list", got.DisplayName, got.OtherVersion)
 	}
 }

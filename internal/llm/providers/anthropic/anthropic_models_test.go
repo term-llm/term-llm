@@ -47,7 +47,7 @@ func TestAnthropicListModelsPaginatesAndCachesOnlyPublicAPI(t *testing.T) {
 		t.Fatalf("queries = %v", queries)
 	}
 	// A custom base URL must not overwrite the shared public-API cache.
-	if ids := GetCachedAnthropicModels(); len(ids) > 0 {
+	if ids := modelIDs(GetCachedAnthropicModelInfos()); len(ids) > 0 {
 		t.Fatalf("custom endpoint populated public cache: %v", ids)
 	}
 

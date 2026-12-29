@@ -55,6 +55,7 @@ type ChatGPTProviderOptions struct {
 	ServiceTier      string
 	FileUploadPolicy *FileUploadPolicy
 	Responses        ResponsesOptions
+	NoLogin          bool // Return ErrSignInRequired instead of starting a login.
 }
 
 // NewChatGPTProviderWithOptions creates a new ChatGPT provider with optional transport settings.
@@ -64,7 +65,7 @@ func NewChatGPTProviderWithOptions(model string, opts ChatGPTProviderOptions) (*
 	creds, err := credentials.GetChatGPTCredentialsForEndpoint(opts.BaseURL)
 	if err != nil {
 		// No credentials - prompt user to authenticate
-		creds, err = PromptForChatGPTAuth()
+		creds, err = login(opts.NoLogin, PromptForChatGPTAuth)
 		if err != nil {
 			return nil, err
 		}
@@ -76,10 +77,10 @@ func NewChatGPTProviderWithOptions(model string, opts ChatGPTProviderOptions) (*
 			if !errors.Is(refreshErr, oauth.ErrChatGPTRefreshTokenInvalid) {
 				return nil, fmt.Errorf("token refresh failed: %w", refreshErr)
 			}
-			if !runtimeoutput.Active() {
+			if !opts.NoLogin && !runtimeoutput.Active() {
 				fmt.Fprintln(os.Stderr, "Token refresh failed. Re-authentication required.")
 			}
-			creds, err = PromptForChatGPTAuth()
+			creds, err = login(opts.NoLogin, PromptForChatGPTAuth)
 			if err != nil {
 				return nil, err
 			}

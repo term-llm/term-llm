@@ -13,6 +13,7 @@ import (
 func Rows(cfg *config.Config, provider string, models []core.ModelInfo) []map[string]any {
 	models = llm.DiscoveryModelCatalog(cfg, provider, models)
 
+	showNames := llm.ProviderSpec(cfg, provider).ShowListedModelNames
 	items := make([]map[string]any, 0, len(models))
 	for _, m := range models {
 		id := m.ID
@@ -26,6 +27,15 @@ func Rows(cfg *config.Config, provider string, models []core.ModelInfo) []map[st
 				}
 				return "term-llm"
 			}(),
+		}
+		if showNames && m.DisplayName != "" {
+			item["display_name"] = m.DisplayName
+		}
+		if m.OtherVersion {
+			item["other_version"] = true
+		}
+		if m.UnavailableReason != "" {
+			item["unavailable_reason"] = m.UnavailableReason
 		}
 		if modelConfig, ok := config.ModelConfigForProviderModel(cfg, provider, m.ID); ok {
 			if alias := strings.TrimSpace(modelConfig.Alias); alias != "" {

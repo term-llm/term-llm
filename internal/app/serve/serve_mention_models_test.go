@@ -167,10 +167,8 @@ func TestMentionSearchModelRefreshCancelsOnShutdown(t *testing.T) {
 		_, pending := s.mentionSearch.ModelOptions(s, "corp", true, time.Now())
 		return !pending
 	})
-	// A lister can return concurrently with shutdown before its context
-	// observes cancellation. Neither shared cache may be repopulated.
-	s.setCachedModelsForProvider("corp", []core.ModelInfo{{ID: "late-cache-write"}})
-	if got := s.getCachedModelsForProvider("corp"); len(got) != 0 {
+	// The lister returned rows after shutdown. They must not be cached.
+	if got := s.cachedMentionModels("corp", time.Now()); len(got) != 0 {
 		t.Fatalf("model listing cached a late response at shutdown: %+v", got)
 	}
 	if _, _, err := s.getModelsProvider("new-provider"); !errors.Is(err, context.Canceled) {

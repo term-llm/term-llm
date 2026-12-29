@@ -116,3 +116,36 @@ func TestHandleProviders_ProxyAllOmitsUnavailableProviders(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleProvidersNamesSubscriptionProviders(t *testing.T) {
+	clearProviderCredentialEnv(t)
+	srv := &serveServer{cfgRef: &config.Config{Providers: map[string]config.ProviderConfig{
+		"chatgpt":    {Model: "gpt-6.1-sol"},
+		"claude-bin": {Model: "opus"},
+		"openai":     {Model: "gpt-6.1-sol"},
+		"work":       {Type: config.ProviderTypeChatGPT, Model: "gpt-6.1-sol"},
+	}}}
+	rr := webtest.Serve(srv.handleProviders, httptest.NewRequest(http.MethodGet, "/v1/providers", nil))
+	webtest.Status(t, rr, http.StatusOK)
+	var result struct {
+		Data []struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		} `json:"data"`
+	}
+	must.NoErr(t, json.Unmarshal(rr.Body.Bytes(), &result), "json decode")
+	got := map[string]string{}
+	for _, p := range result.Data {
+		got[p.Name] = p.DisplayName
+	}
+	for name, want := range map[string]string{
+		"chatgpt":    "ChatGPT with subscription",
+		"claude-bin": "Claude with subscription",
+		"openai":     "openai",
+		"work":       "work",
+	} {
+		if got[name] != want {
+			t.Errorf("%s is shown as %q, want %q", name, got[name], want)
+		}
+	}
+}

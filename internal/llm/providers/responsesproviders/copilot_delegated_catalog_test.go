@@ -79,14 +79,14 @@ func TestDelegatedCopilotCatalog(t *testing.T) {
 
 	// An explicit live list must bypass the fresh cache and use the registered
 	// caller even when the configured root needs normalization.
-	provider, err := NewCopilotProviderWithBaseURL("", " "+root+"/ ")
+	provider, err := NewCopilotProviderWithBaseURL("", " "+root+"/ ", false)
 	must.NoErr(t, err)
 	models, err := provider.ListModels(ctx)
 	if err != nil || len(models) != 1 || models[0].ID != "model-2" {
 		t.Fatalf("live models = %v, %v", models, err)
 	}
 	assertCopilotDelegatedCache(t, root, "model-2", true)
-	if direct := GetCachedCopilotModels(); len(direct) != 1 || direct[0] != "direct" {
+	if direct := modelIDs(GetCachedCopilotModelInfos()); len(direct) != 1 || direct[0] != "direct" {
 		t.Fatalf("direct catalog changed: %v", direct)
 	}
 
@@ -157,7 +157,7 @@ func TestCopilotNativeAndCustomCatalogs(t *testing.T) {
 	}
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	must.NoErr(t, cache.WriteModelCache("copilot", []string{"legacy-mixed"}))
-	if got := GetCachedCopilotModels(); len(got) != 0 {
+	if got := modelIDs(GetCachedCopilotModelInfos()); len(got) != 0 {
 		t.Fatalf("read legacy mixed catalog: %v", got)
 	}
 	// A native session-selected root need not be on the extras allowlist
@@ -194,7 +194,7 @@ func TestCopilotNativeAndCustomCatalogs(t *testing.T) {
 		if err != nil || len(models) != 1 || models[0].ID != tc.want {
 			t.Fatalf("live models for %q = %v, %v; want %s", tc.baseURL, models, err, tc.want)
 		}
-		if got := GetCachedCopilotModels(); len(got) != 1 || got[0] != "native" {
+		if got := modelIDs(GetCachedCopilotModelInfos()); len(got) != 1 || got[0] != "native" {
 			t.Fatalf("direct catalog after listing %q = %v", tc.baseURL, got)
 		}
 	}

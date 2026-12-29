@@ -32,7 +32,7 @@ func TestGeminiWebRefreshRetainsRowsDuringScopedBackoff(t *testing.T) {
 	_, key, err := llm.GeminiDiscoveryScope(pc)
 	must.NoErr(t, err)
 	rows, _ := s.modelsCache.Snapshot("\x00"+key, time.Now())
-	s.modelsCache.Store("\x00"+key, rows, time.Time{})
+	s.modelsCache.Store("\x00"+key, rows, time.Time{}, 0)
 	for i := 0; i < 2; i++ {
 		rows, _, err := s.listModels(t.Context(), "work", true)
 		if err != nil || len(rows) != 1 || rows[0].ID != "first" || rows[0].InputLimit != 12345 {

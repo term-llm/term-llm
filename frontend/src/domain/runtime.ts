@@ -16,6 +16,8 @@ export interface ModelOption {
   default_effort?: string;
   /** Moving alias such as "opus" that follows its family's newest model. */
   alias?: boolean;
+  other_version?: boolean;
+  unavailable_reason?: string;
   [key: string]: unknown;
 }
 

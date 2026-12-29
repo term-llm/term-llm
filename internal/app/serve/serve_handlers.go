@@ -2432,10 +2432,7 @@ func (s *serveServer) handleProviders(w http.ResponseWriter, r *http.Request) {
 	providers := s.offeredProviders()
 	items := make([]map[string]any, 0, len(providers))
 	for _, p := range providers {
-		models := p.Models
-		if models == nil {
-			models = []string{}
-		}
+		models := llm.PickerModelIDs(s.cfgRef, p.Name)
 		defaultModel := ""
 		serviceTier := ""
 		if pc, ok := s.cfgRef.Providers[p.Name]; ok {
@@ -2445,8 +2442,10 @@ func (s *serveServer) handleProviders(w http.ResponseWriter, r *http.Request) {
 		if llm.CheckProviderModelAllowed(s.cfgRef, p.Name, defaultModel) != nil {
 			defaultModel = ""
 		}
+		spec, _ := config.BuiltinProvider(p.Name)
 		items = append(items, map[string]any{
 			"name":          p.Name,
+			"display_name":  cmp.Or(spec.DisplayName, p.Name),
 			"type":          p.Type,
 			"models":        models,
 			"configured":    p.Configured,

@@ -12,6 +12,7 @@ import (
 	"github.com/term-llm/term-llm/internal/llm/debug"
 	"github.com/term-llm/term-llm/internal/llm/factory"
 	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
+	rp "github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
 )
 
 func removedProviderError(name string) error {
@@ -145,7 +146,22 @@ func NewProvider(cfg *config.Config) (core.Provider, error) {
 // This is useful for per-command provider overrides.
 // A built-in provider without a providers.<name> block runs with an empty one.
 func NewProviderByName(cfg *config.Config, name string, model string) (core.Provider, error) {
-	provider, err := newNamedProvider(cfg, name, model)
+	provider, err := newNamedProvider(cfg, name, model, factoryOptions())
+	if err != nil {
+		return nil, err
+	}
+	return wrapWithProviderModelPolicy(cfg, name, model, provider, DefaultRetryConfig()), nil
+}
+
+// ErrSignInRequired is returned by NewProviderWithoutLogin.
+var ErrSignInRequired = rp.ErrSignInRequired
+
+// NewProviderWithoutLogin is NewProviderByName for callers that must not start
+// an interactive login.
+func NewProviderWithoutLogin(cfg *config.Config, name string, model string) (core.Provider, error) {
+	opts := factoryOptions()
+	opts.NoLogin = true
+	provider, err := newNamedProvider(cfg, name, model, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +169,7 @@ func NewProviderByName(cfg *config.Config, name string, model string) (core.Prov
 }
 
 // newNamedProvider creates provider name without the retry wrapper.
-func newNamedProvider(cfg *config.Config, name string, model string) (core.Provider, error) {
+func newNamedProvider(cfg *config.Config, name string, model string, opts factory.Options) (core.Provider, error) {
 	if err := ProviderUnavailableError(cfg, name); err != nil {
 		return nil, err
 	}
@@ -176,7 +192,7 @@ func newNamedProvider(cfg *config.Config, name string, model string) (core.Provi
 	if model != "" {
 		providerCfg.Model = model
 	}
-	return factory.Create(name, &providerCfg, factoryOptions())
+	return factory.Create(name, &providerCfg, opts)
 }
 
 // resolvedProviderConfig returns provider name's config with credentials
@@ -207,7 +223,7 @@ func resolvedProviderConfig(cfg *config.Config, name string) (config.ProviderCon
 // Restricted providers retain a request-admission wrapper with one attempt;
 // unrestricted providers return the underlying adapter.
 func NewProviderByNameNoRetry(cfg *config.Config, name string, model string) (core.Provider, error) {
-	provider, err := newNamedProvider(cfg, name, model)
+	provider, err := newNamedProvider(cfg, name, model, factoryOptions())
 	if err != nil {
 		return nil, err
 	}

@@ -25,7 +25,7 @@ func TestRefreshGrokBinModelsIfStale(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("model command calls = %d, want 1", calls)
 	}
-	if ids := GetCachedGrokBinModels(); !containsModelID(ids, "grok-4.6") {
+	if ids := modelIDs(GetCachedGrokBinModelInfos()); !containsModelID(ids, "grok-4.6") {
 		t.Fatalf("cached models = %v, want grok-4.6", ids)
 	}
 }
@@ -118,7 +118,7 @@ exit 1
 		"grok-4.6", "grok-4.6-low", "grok-4.6-medium", "grok-4.6-high", "grok-4.6-xhigh",
 		"grok-4.5", "grok-4.5-low", "grok-4.5-medium", "grok-4.5-high", "grok-4.5-xhigh",
 	}
-	if cached := GetCachedGrokBinModels(); !equalSlice(cached, wantCached) {
+	if cached := modelIDs(GetCachedGrokBinModelInfos()); !equalSlice(cached, wantCached) {
 		t.Fatalf("cached IDs = %v, want %v", cached, wantCached)
 	}
 }

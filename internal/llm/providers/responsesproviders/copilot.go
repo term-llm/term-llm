@@ -69,8 +69,9 @@ type CopilotProvider struct {
 }
 
 // NewCopilotProvider creates a new Copilot provider.
-// If credentials are not available or expired, it will prompt the user to authenticate.
-func NewCopilotProvider(model string) (*CopilotProvider, error) {
+// If credentials are not available or expired, it will prompt the user to authenticate, or
+// return ErrSignInRequired when noLogin is set.
+func NewCopilotProvider(model string, noLogin bool) (*CopilotProvider, error) {
 	if model == "" {
 		model = copilotDefaultModel
 	}
@@ -80,7 +81,7 @@ func NewCopilotProvider(model string) (*CopilotProvider, error) {
 	creds, err := credentials.GetCopilotCredentials()
 	if err != nil {
 		// No credentials - prompt user to authenticate
-		creds, err = PromptForCopilotAuth()
+		creds, err = login(noLogin, PromptForCopilotAuth)
 		if err != nil {
 			return nil, err
 		}
@@ -88,10 +89,10 @@ func NewCopilotProvider(model string) (*CopilotProvider, error) {
 
 	// Check if token is expired (rare for GitHub tokens, but check anyway)
 	if creds.IsExpired() {
-		if !runtimeoutput.Active() {
+		if !noLogin && !runtimeoutput.Active() {
 			fmt.Println("Copilot token expired. Re-authentication required.")
 		}
-		creds, err = PromptForCopilotAuth()
+		creds, err = login(noLogin, PromptForCopilotAuth)
 		if err != nil {
 			return nil, err
 		}

@@ -25,20 +25,6 @@ func RefreshGrokBinModelsIfStale(ctx context.Context, model string, env map[stri
 	return err
 }
 
-// GetCachedGrokBinModels returns the last live model list fetched from the
-// Grok Build CLI. It never spawns grok, so it is safe for shell completion
-// and provider pickers. Run `term-llm models --provider grok-bin` to refresh it.
-func GetCachedGrokBinModels() []string {
-	models := GetCachedGrokBinModelInfos()
-	ids := make([]string, 0, len(models))
-	for _, m := range models {
-		if m.ID != "" {
-			ids = append(ids, m.ID)
-		}
-	}
-	return ids
-}
-
 // GetCachedGrokBinModelInfos returns cached live Grok CLI model metadata.
 // Stale cache entries are still returned because they are preferable to the
 // small curated fallback and keep non-subprocess callers fast.

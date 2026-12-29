@@ -78,7 +78,7 @@ func TestVibeBinListModelsReadsLiveCatalogAndCachesIt(t *testing.T) {
 	}
 
 	// The live list is cached for pickers and shell completion.
-	cached := GetCachedVibeBinModels()
+	cached := modelIDs(GetCachedVibeBinModelInfos())
 	if len(cached) != 2 || cached[0] != "mistral-large-4-0-3" || cached[1] != "glm-5-3" {
 		t.Fatalf("cached models = %v", cached)
 	}

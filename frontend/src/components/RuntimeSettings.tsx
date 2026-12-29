@@ -5,6 +5,7 @@ import { compactModelLabel, speedTierName, type SpeedTier } from '../domain/runt
 import { observePopoverPosition, positionPopover } from '../platform/browser';
 import { containPopoverScroll } from '../platform/popover-scroll';
 import { Icon } from './Icon';
+import { ModelOptions } from './ModelOptions';
 import { RuntimeSpeedControl } from './RuntimeSpeedControl';
 import { SelectControl } from './SelectControl';
 
@@ -44,6 +45,7 @@ export function RuntimeSettings({
   const [hideFocusRing, setHideFocusRing] = useState(pointerOpened);
   const popover = useRef<HTMLDialogElement>(null);
   const initialFocus = useRef<HTMLButtonElement>(null);
+  useEffect(() => store.runtime.refreshPicker(), [store]);
   const locked = store.runActive.value;
   const session = store.activeSession.value;
   const mcpOwnerId = session?.id || store.composer.runtimeDraftId();
@@ -145,11 +147,7 @@ export function RuntimeSettings({
             onChange={(event) => store.setPreference('model', event.currentTarget.value)}
           >
             <option value="">Auto (server default)</option>
-            {store.models.value.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {compactModelLabel(entry.name)}
-              </option>
-            ))}
+            <ModelOptions models={store.models.value} label={compactModelLabel} />
           </SelectControl>
         </label>
         <label class="runtime-popover-field">

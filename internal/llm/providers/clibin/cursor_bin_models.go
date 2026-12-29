@@ -13,21 +13,6 @@ import (
 
 const cursorBinModelCacheKey = "cursor-bin"
 
-// GetCachedCursorBinModels returns the last live model list fetched from
-// Cursor Agent. It never spawns cursor-agent, so it is safe for shell
-// completion and provider pickers. Run `term-llm models --provider cursor-bin`
-// to refresh it.
-func GetCachedCursorBinModels() []string {
-	models := GetCachedCursorBinModelInfos()
-	ids := make([]string, 0, len(models))
-	for _, m := range models {
-		if m.ID != "" {
-			ids = append(ids, m.ID)
-		}
-	}
-	return ids
-}
-
 // GetCachedCursorBinModelInfos returns cached live Cursor Agent model metadata.
 // Stale cache entries are still returned because they are preferable to the
 // small curated fallback and keep non-subprocess callers fast.

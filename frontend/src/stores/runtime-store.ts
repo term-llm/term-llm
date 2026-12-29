@@ -260,6 +260,12 @@ export class RuntimeStore {
     return this.loadModels(provider);
   }
 
+  /** Skips providers with no list yet: loading one here would flash the loading state. */
+  refreshPicker(): void {
+    const provider = this.selectedProvider.peek();
+    if (this.modelCatalogs.peek()[provider]) void this.loadModels(provider).catch(() => undefined);
+  }
+
   /** Concurrent loads of the same provider share one request. */
   loadModels(provider = this.selectedProvider.value): Promise<void> {
     const fingerprint = this.catalogFingerprint(provider);

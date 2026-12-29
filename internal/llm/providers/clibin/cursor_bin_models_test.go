@@ -52,7 +52,7 @@ exit 1
 	if !equalSlice(got, want) {
 		t.Fatalf("ListModels IDs = %v, want %v", got, want)
 	}
-	if cached := GetCachedCursorBinModels(); !equalSlice(cached, want) {
+	if cached := modelIDs(GetCachedCursorBinModelInfos()); !equalSlice(cached, want) {
 		t.Fatalf("cached IDs = %v, want %v", cached, want)
 	}
 }

@@ -713,12 +713,6 @@ func SortModelIDsByPopularity(provider, defaultModel string, ids []string) []str
 	seen := make(map[string]bool, len(ids)+1)
 	out := make([]string, 0, len(ids)+1)
 
-	pin := strings.TrimSpace(defaultModel)
-	if pin != "" {
-		out = append(out, pin)
-		seen[pin] = true
-	}
-
 	type ranked struct {
 		id   string
 		rank int
@@ -744,8 +738,15 @@ func SortModelIDsByPopularity(provider, defaultModel string, ids []string) []str
 	for _, c := range curatedHits {
 		out = append(out, c.id)
 	}
-	out = append(out, others...)
-	return out
+	return defaultModelFirst(defaultModel, append(out, others...))
+}
+
+func defaultModelFirst(defaultModel string, ids []string) []string {
+	defaultModel = strings.TrimSpace(defaultModel)
+	if defaultModel == "" {
+		return ids
+	}
+	return append([]string{defaultModel}, slices.DeleteFunc(ids, func(id string) bool { return id == defaultModel })...)
 }
 
 // GetProviderNames returns valid provider names from config plus built-in types.

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -31,7 +32,8 @@ const (
 	claudeListModelsRequestID = "term-llm-list-models"
 	// claudeDefaultModelValue is Claude Code's "Default (recommended)" entry.
 	// term-llm disables the feature flags that resolve it, so it would not
-	// select the same model here; the model it resolves to is listed instead.
+	// select the same model here; the model it resolves to is listed instead,
+	// unless another entry already selects that model.
 	claudeDefaultModelValue = "default"
 	// claudeRefreshAttemptKey records the last completion-driven listing so a
 	// failing or slow claude is not respawned on every tab press.
@@ -162,20 +164,6 @@ func CachedDelegatedClaudeBinModels(root string) ([]core.ModelInfo, bool, error)
 	return readClaudeModelCache(key)
 }
 
-// GetCachedClaudeBinModels returns the last live model list fetched from
-// Claude Code. It never spawns claude, so it is safe for shell completion and
-// provider pickers. Run `term-llm models --provider claude-bin` to refresh it.
-func GetCachedClaudeBinModels() []string {
-	models := GetCachedClaudeBinModelInfos()
-	ids := make([]string, 0, len(models))
-	for _, m := range models {
-		if m.ID != "" {
-			ids = append(ids, m.ID)
-		}
-	}
-	return ids
-}
-
 // GetCachedClaudeBinModelInfos returns the local (non-proxied) Claude Code
 // catalog. Stale entries are preferable to the curated fallback.
 func GetCachedClaudeBinModelInfos() []core.ModelInfo {
@@ -203,6 +191,7 @@ func RefreshClaudeBinCacheSync(models []core.ModelInfo) {
 }
 
 func writeClaudeModelCache(key string, models []core.ModelInfo) {
+	models = core.SelectableModels(models)
 	if len(models) != 0 {
 		_ = cache.WriteModelInfoCache(key, modelInfosToCache(models))
 	}
@@ -361,6 +350,8 @@ func mergeClaudeProxyModels(cli, catalog []core.ModelInfo) []core.ModelInfo {
 		}
 		seen[info.ID] = true
 		info.OwnedBy, info.InputPrice, info.OutputPrice = "anthropic", -1, -1
+		info.OtherVersion = true
+		info.DisplayName = strings.TrimPrefix(info.DisplayName, "Claude ")
 		cli = append(cli, info)
 	}
 	return cli
@@ -397,6 +388,8 @@ type claudeListedModel struct {
 	ResolvedModel         string   `json:"resolvedModel"`
 	DisplayName           string   `json:"displayName"`
 	Description           string   `json:"description"`
+	Disabled              bool     `json:"disabled"`
+	Overflow              bool     `json:"overflow"` // Kept out of Claude Code's main list.
 	SupportsEffort        bool     `json:"supportsEffort"`
 	SupportedEffortLevels []string `json:"supportedEffortLevels"`
 }
@@ -445,15 +438,24 @@ func parseClaudeListModelsOutput(output []byte) ([]core.ModelInfo, error) {
 func claudeListedModelsToInfos(listed []claudeListedModel) []core.ModelInfo {
 	models := make([]core.ModelInfo, 0, len(listed))
 	seen := make(map[string]bool, len(listed))
-	add := func(id, displayName string, m claudeListedModel) {
+	resolved := make(map[string]bool, len(listed))
+	add := func(id string, m claudeListedModel) {
 		id = strings.TrimSpace(id)
 		if !validClaudeModelID(id) || seen[id] {
 			return
 		}
 		seen[id] = true
-		info := core.ModelInfo{ID: id, DisplayName: strings.TrimSpace(displayName), OwnedBy: "anthropic", InputPrice: -1, OutputPrice: -1}
+		info := core.ModelInfo{ID: id, DisplayName: claudeModelName(m), OtherVersion: m.Overflow, OwnedBy: "anthropic", InputPrice: -1, OutputPrice: -1}
 		if m.SupportsEffort {
 			info.ReasoningEfforts = cloneEfforts(m.SupportedEffortLevels)
+		}
+		if m.Disabled {
+			info.UnavailableReason = strings.TrimSpace(m.Description)
+			if info.UnavailableReason == "" {
+				info.UnavailableReason = "Unavailable in Claude Code"
+			}
+		} else {
+			resolved[strings.TrimSpace(m.ResolvedModel)] = true
 		}
 		models = append(models, info)
 	}
@@ -463,16 +465,35 @@ func claudeListedModelsToInfos(listed []claudeListedModel) []core.ModelInfo {
 			defaultModel = &listed[i]
 			continue
 		}
-		add(m.Value, m.DisplayName, m)
+		add(m.Value, m)
 	}
-	if defaultModel != nil {
-		name := defaultModel.Description
-		if name == "" {
-			name = defaultModel.ResolvedModel
-		}
-		add(defaultModel.ResolvedModel, name, *defaultModel)
+	if defaultModel != nil && !resolved[strings.TrimSpace(defaultModel.ResolvedModel)] {
+		add(defaultModel.ResolvedModel, *defaultModel)
 	}
 	return models
+}
+
+var claudeVersionedID = regexp.MustCompile(`^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$`)
+
+// Signed-out listings name an alias just "Opus", and the default entry never
+// names its model, so those are named after the model they resolve to.
+func claudeModelName(m claudeListedModel) string {
+	name, resolved := strings.TrimSpace(m.DisplayName), strings.TrimSpace(m.ResolvedModel)
+	isDefault := strings.TrimSpace(m.Value) == claudeDefaultModelValue
+	if !isDefault && strings.ContainsAny(name, "0123456789") {
+		return name
+	}
+	if id := claudeVersionedID.FindStringSubmatch(resolved); id != nil {
+		versioned := strings.ToUpper(id[1][:1]) + id[1][1:] + " " + id[2]
+		if id[3] != "" {
+			versioned += "." + id[3]
+		}
+		return versioned
+	}
+	if isDefault {
+		return resolved
+	}
+	return name
 }
 
 // validClaudeModelID rejects IDs that could corrupt completion output or the

@@ -5,95 +5,64 @@ import (
 	"strings"
 
 	"github.com/term-llm/term-llm/internal/config"
+	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/providers/anthropic"
 	"github.com/term-llm/term-llm/internal/llm/providers/clibin"
 	rp "github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
 )
 
-// cachedProviderModels contains provider-specific offline/live catalog probes.
-// Curated fallbacks remain in ProviderModels.
-var cachedProviderModels = map[string]func(string) []string{
-	"chatgpt": func(provider string) []string {
-		if ids := rp.GetCachedChatGPTModels(); len(ids) > 0 {
-			return ids
-		}
-		return nil
-	},
-	"copilot": func(provider string) []string {
-		return rp.GetCachedCopilotModels()
-	},
-	"opencode-go": func(provider string) []string {
-		return rp.GetCachedOpenCodeGoModels()
-	},
-	"zen": func(provider string) []string {
-		if ids := rp.GetCachedZenModels(); len(ids) > 0 {
-			return ids
-		}
-		return nil
-	},
-	"anthropic": func(provider string) []string {
+// cachedProviderModels reads each provider's saved catalog, without a network
+// request. Curated fallbacks remain in ProviderModels.
+var cachedProviderModels = map[string]func(string) []core.ModelInfo{
+	"chatgpt":     rp.OfflineChatGPTModels,
+	"copilot":     func(string) []core.ModelInfo { return rp.GetCachedCopilotModelInfos() },
+	"opencode-go": func(string) []core.ModelInfo { return appendDiscoveryIDs(nil, rp.GetCachedOpenCodeGoModels()) },
+	"zen":         func(string) []core.ModelInfo { return rp.GetCachedZenModelInfos() },
+	"anthropic": func(provider string) []core.ModelInfo {
 		// The cached catalog is the public API's; custom-named Anthropic
 		// gateways keep the curated list (or their configured models).
 		if provider == "anthropic" && strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL")) == "" {
-			if ids := anthropic.GetCachedAnthropicModels(); len(ids) > 0 {
-				return ids
-			}
+			return anthropic.GetCachedAnthropicModelInfos()
 		}
 		return nil
 	},
-	"agy-bin": func(provider string) []string {
-		return delegatedModelIDs(cachedAgyModels(nil), "")
+	"agy-bin":    func(string) []core.ModelInfo { return cachedAgyModels(nil) },
+	"claude-bin": func(string) []core.ModelInfo { return clibin.GetCachedClaudeBinModelInfos() },
+	"vibe-bin":   func(string) []core.ModelInfo { return clibin.GetCachedVibeBinModelInfos() },
+	"cursor-bin": func(string) []core.ModelInfo { return clibin.GetCachedCursorBinModelInfos() },
+	"grok": func(string) []core.ModelInfo {
+		models, _, _ := rp.CachedGrokModels()
+		return models
 	},
-	"claude-bin": func(provider string) []string {
-		if ids := clibin.GetCachedClaudeBinModels(); len(ids) > 0 {
-			return ids
-		}
-		return nil
-	},
-	"vibe-bin": func(provider string) []string {
-		if ids := clibin.GetCachedVibeBinModels(); len(ids) > 0 {
-			return ids
-		}
-		return nil
-	},
-	"cursor-bin": func(provider string) []string {
-		if ids := clibin.GetCachedCursorBinModels(); len(ids) > 0 {
-			return ids
-		}
-		return nil
-	},
-	"grok": func(provider string) []string {
-		if models, _, err := rp.CachedGrokModels(); err == nil {
-			ids := make([]string, 0, len(models))
-			for _, model := range models {
-				ids = append(ids, model.ID)
-			}
-			return ids
-		}
-		return nil
-	},
-	"grok-bin": func(provider string) []string {
-		if ids := clibin.GetCachedGrokBinModels(); len(ids) > 0 {
-			return ids
-		}
-		return nil
-	},
+	"grok-bin": func(string) []core.ModelInfo { return clibin.GetCachedGrokBinModelInfos() },
 }
 
 // ProviderModelIDs returns model IDs for a built-in provider. Dynamic providers
 // prefer cached catalogs and otherwise use their curated starter lists.
 // For callers that might receive a custom alias name, use ResolveProviderModelIDs.
 func ProviderModelIDs(provider string) []string {
-	if cached := cachedProviderModels[resolveProviderType(provider)]; cached != nil {
-		ids := cached(provider)
-		if spec, ok := config.BuiltinProviderOfType(config.ProviderType(resolveProviderType(provider))); ok && spec.CacheOnly {
-			return ids
-		}
-		if ids != nil {
-			return ids
+	return modelIDs(savedProviderModels(provider))
+}
+
+func savedProviderModels(provider string) []core.ModelInfo {
+	kind := resolveProviderType(provider)
+	if cached := cachedProviderModels[kind]; cached != nil {
+		models := cached(provider)
+		if spec, ok := config.BuiltinProviderOfType(config.ProviderType(kind)); len(models) > 0 || ok && spec.CacheOnly {
+			return models
 		}
 	}
-	return curatedProviderModelIDs(provider)
+	return appendDiscoveryIDs(nil, curatedProviderModelIDs(provider))
+}
+
+func modelIDs(models []core.ModelInfo) []string {
+	var ids []string
+	for _, model := range models {
+		if id := strings.TrimSpace(model.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func curatedProviderModelIDs(provider string) []string {
@@ -112,13 +81,15 @@ func curatedProviderModelIDs(provider string) []string {
 // custom aliases (e.g., "acme" → "venice") via registered provider aliases
 // and built-in type inference.
 func ResolveProviderModelIDs(name string) []string {
-	if ids := ProviderModelIDs(name); len(ids) > 0 {
-		return ids
+	return modelIDs(resolveSavedProviderModels(name))
+}
+
+func resolveSavedProviderModels(name string) []core.ModelInfo {
+	if models := savedProviderModels(name); len(models) > 0 {
+		return models
 	}
-	// Resolve via alias or type inference
-	resolved := resolveProviderType(name)
-	if resolved != name {
-		return ProviderModelIDs(resolved)
+	if resolved := resolveProviderType(name); resolved != name {
+		return savedProviderModels(resolved)
 	}
 	return nil
 }

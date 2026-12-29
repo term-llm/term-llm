@@ -337,6 +337,9 @@ func printModelRow(providerType config.ProviderType, m core.ModelInfo, providerH
 	} else {
 		fmt.Printf("  %s", m.ID)
 	}
+	if m.UnavailableReason != "" {
+		fmt.Printf(" [unavailable: %s]", m.UnavailableReason)
+	}
 	if providerType == config.ProviderTypeChatGPT {
 		fmt.Print(" " + chatGPTContextSummary(m))
 	} else if ctxStr := llm.FormatTokenCount(m.InputLimit); ctxStr != "" {

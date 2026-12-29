@@ -9,7 +9,7 @@ import (
 
 // NewCopilotProviderWithBaseURL selects delegated auth before the native
 // constructor can read or prompt for a local GitHub login.
-func NewCopilotProviderWithBaseURL(model, baseURL string) (*CopilotProvider, error) {
+func NewCopilotProviderWithBaseURL(model, baseURL string, noLogin bool) (*CopilotProvider, error) {
 	baseURL = strings.TrimSpace(baseURL)
 	if binding, ok := proxyclient.Lookup(baseURL); ok && binding.Kind == "copilot" {
 		creds, err := credentials.GetCopilotCredentialsForEndpoint(baseURL)
@@ -20,7 +20,7 @@ func NewCopilotProviderWithBaseURL(model, baseURL string) (*CopilotProvider, err
 		provider.SetBaseURL(baseURL)
 		return provider, nil
 	}
-	provider, err := NewCopilotProvider(model)
+	provider, err := NewCopilotProvider(model, noLogin)
 	if err != nil {
 		return nil, err
 	}

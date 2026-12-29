@@ -35,6 +35,9 @@ type Options struct {
 	HTTPClient *http.Client
 	// ClampOutputTokens caps the requested output budget for a model.
 	ClampOutputTokens func(requested int, model string) int
+	// NoLogin makes providers with a missing or rejected login fail instead of
+	// asking for one on the terminal.
+	NoLogin bool
 }
 
 func (o Options) uploadPolicy(name string, cfg *config.ProviderConfig) *responses.FileUploadPolicy {
@@ -231,14 +234,14 @@ func buildConstructors() map[config.ProviderType]Constructor {
 	}
 	m[config.ProviderTypeChatGPT] = func(name string, _ config.ProviderType, cfg *config.ProviderConfig, opts Options) (Provider, error) {
 		// ChatGPT uses native OAuth with interactive authentication
-		return rp.NewChatGPTProviderWithOptions(cfg.Model, rp.ChatGPTProviderOptions{BaseURL: cfg.BaseURL, UseWebSocket: cfg.UseWebSocket, ServiceTier: cfg.ServiceTier, FileUploadPolicy: opts.uploadPolicy(name, cfg), Responses: responses.OptionsFromConfig(cfg.Responses)})
+		return rp.NewChatGPTProviderWithOptions(cfg.Model, rp.ChatGPTProviderOptions{BaseURL: cfg.BaseURL, UseWebSocket: cfg.UseWebSocket, ServiceTier: cfg.ServiceTier, FileUploadPolicy: opts.uploadPolicy(name, cfg), Responses: responses.OptionsFromConfig(cfg.Responses), NoLogin: opts.NoLogin})
 	}
 	m[config.ProviderTypeGrok] = func(name string, _ config.ProviderType, cfg *config.ProviderConfig, opts Options) (Provider, error) {
-		return rp.NewGrokProviderWithOptions(cfg.Model, rp.GrokProviderOptions{BaseURL: cfg.BaseURL, FileUploadPolicy: opts.uploadPolicy(name, cfg)})
+		return rp.NewGrokProviderWithOptions(cfg.Model, rp.GrokProviderOptions{BaseURL: cfg.BaseURL, FileUploadPolicy: opts.uploadPolicy(name, cfg), NoLogin: opts.NoLogin})
 	}
 	m[config.ProviderTypeCopilot] = func(name string, _ config.ProviderType, cfg *config.ProviderConfig, opts Options) (Provider, error) {
 		// Copilot uses GitHub device code OAuth with interactive authentication
-		provider, err := rp.NewCopilotProviderWithBaseURL(cfg.Model, cfg.BaseURL)
+		provider, err := rp.NewCopilotProviderWithBaseURL(cfg.Model, cfg.BaseURL, opts.NoLogin)
 		if err != nil {
 			return nil, err
 		}

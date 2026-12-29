@@ -129,20 +129,6 @@ func RefreshVibeBinModelsIfStale(ctx context.Context, model string, env map[stri
 	return err
 }
 
-// GetCachedVibeBinModels returns the last live model list fetched from
-// vibe-acp. It never spawns vibe-acp, so it is safe for shell completion and
-// provider pickers. Run `term-llm models --provider vibe-bin` to refresh it.
-func GetCachedVibeBinModels() []string {
-	models := GetCachedVibeBinModelInfos()
-	ids := make([]string, 0, len(models))
-	for _, m := range models {
-		if m.ID != "" {
-			ids = append(ids, m.ID)
-		}
-	}
-	return ids
-}
-
 // GetCachedVibeBinModelInfos returns cached live Vibe model metadata. Stale
 // entries are still returned because they are preferable to the curated
 // fallback.
