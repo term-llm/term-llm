@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/x/windows v0.2.2
 	github.com/muesli/cancelreader v0.2.2
 	github.com/rivo/uniseg v0.4.7
-	github.com/xo/terminfo v1.3.1
+	github.com/xo/terminfo v1.3.2
 	golang.org/x/sys v0.51.0
 )
 
