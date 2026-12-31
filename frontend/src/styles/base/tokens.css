@@ -8,6 +8,7 @@
    default; --accent-blue marks status and, through --link, links. */
 
 :root {
+  --att-size: 80px;
   --bg: #0f0f0f;
   --bg-accent: rgb(255 255 255 / 3%);
   --bg-accent-2: rgb(255 255 255 / 2%);

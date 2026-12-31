@@ -175,10 +175,6 @@
   margin-inline: auto;
 }
 
-.frame-markup-media > .frame-markup-switch {
-  order: -1;
-}
-
 .lightbox-view-controls > .frame-markup-switch {
   position: absolute;
   bottom: calc(100% + 0.625rem);

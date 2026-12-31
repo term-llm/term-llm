@@ -6,6 +6,7 @@ import { voiceInputFrom } from './voice-input';
 import { responseContentParts, responseSubagentProgress } from './response';
 import { parseSeenRev } from './attention-seen';
 import { agentTargetSnapshots } from './subagent-targets';
+import { withoutViewedImages } from './viewed-images';
 import type {
   ApprovalMode,
   Attachment,
@@ -157,7 +158,7 @@ export function toolResultPresentation(tool: ToolCall) {
     tool.name === 'show_image' ||
     (!generatesImage && hasOrderedImage(tool));
   const receipt = readCodeModeReceipt(tool);
-  const displayTool = codeModeDisplayTool(tool, receipt);
+  const displayTool = withoutViewedImages(codeModeDisplayTool(tool, receipt));
   const textResult =
     !displayTool.contentParts?.length &&
     !failed &&

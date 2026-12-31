@@ -212,7 +212,7 @@ function mediaRenderer(
       const actions = video
         ? `<video-file-toolbar class="inline-video-actions" role="group" aria-label="Video actions"><a class="icon-btn" href="${escapeHTML(publishedMediaDownloadURL(media.url, media.name || ''))}" download aria-label="Download video" title="Download video">${iconHTML('download')}</a></video-file-toolbar>`
         : '';
-      content = `<span class="${video ? 'inline-video-media' : 'frame-markup-media'}" data-frame-markup-reference="${reference}">${player}${actions}</span>`;
+      content = `<span${video ? ' class="inline-video-media"' : ''} data-frame-markup-reference="${reference}">${player}${actions}</span>`;
     } else if (kind === 'audio') {
       content = audioMediaHTML({ ...media, label: token.text });
     } else {

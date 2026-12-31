@@ -13427,7 +13427,7 @@ describe('script tool rows', () => {
   });
 });
 
-it('collapses the view_image preview and metadata independently of its tool group', () => {
+it('keeps the view_image preview in the chat while its details collapse', () => {
   const store = createStore();
   store.sessions.value[0].messages = [
     {
@@ -13436,6 +13436,7 @@ it('collapses the view_image preview and metadata independently of its tool grou
       content: '',
       created: 1,
       tools: [
+        { id: 'show', name: 'show_image', status: 'done', images: ['/ui/images/other.png'] },
         {
           id: 'view',
           name: 'view_image',
@@ -13446,7 +13447,7 @@ it('collapses the view_image preview and metadata independently of its tool grou
             { type: 'image', url: '/ui/images/logo.png' },
           ],
         },
-        { id: 'show', name: 'show_image', status: 'done', images: ['/ui/images/other.png'] },
+        { id: 'view-failed', name: 'view_image', status: 'error', result: 'missing' },
       ],
     },
   ];
@@ -13455,11 +13456,14 @@ it('collapses the view_image preview and metadata independently of its tool grou
       <Transcript />
     </StoreContext.Provider>,
   );
-  const group = screen.getByRole('button', { name: /2 tool calls/ });
+  const group = screen.getByRole('button', { name: /3 tool calls/ });
   fireEvent.click(group);
-  const show = screen.getByRole('button', { name: /^show_image/, expanded: false });
-  fireEvent.click(show);
-  const toggle = screen.getByRole('button', { name: /^view_image/, expanded: false });
+  const shown = screen.getByRole('button', { name: /^show_image/, expanded: false });
+  fireEvent.click(shown);
+  expect(screen.getByRole('img', { name: 'show_image output' })).toBeInTheDocument();
+  fireEvent.click(shown);
+  expect(screen.queryByRole('img', { name: 'show_image output' })).toBeNull();
+  const toggle = screen.getAllByRole('button', { name: /^view_image/, expanded: false })[0];
   fireEvent.click(toggle);
   expect(screen.getByRole('img', { name: 'view_image output' })).toHaveAttribute(
     'src',
@@ -13468,12 +13472,63 @@ it('collapses the view_image preview and metadata independently of its tool grou
   expect(screen.getByText('Image loaded: logo.png')).toBeInTheDocument();
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByRole('img', { name: 'view_image output' })).toBeNull();
+  expect(screen.getByRole('img', { name: 'view_image output' })).toBeInTheDocument();
   expect(screen.queryByText('Image loaded: logo.png')).toBeNull();
   expect(group).toHaveAttribute('aria-expanded', 'true');
-  expect(screen.getByRole('img', { name: 'show_image output' })).toBeInTheDocument();
-  fireEvent.click(show);
-  expect(screen.queryByRole('img', { name: 'show_image output' })).toBeNull();
+  store.dispose();
+});
+
+it('shows viewed images between collapsed tool groups as calls complete', async () => {
+  const store = createStore();
+  const shell = (id: string): ToolCall => ({ id, name: 'shell', status: 'done' });
+  const view = (id: string, done = true): ToolCall => ({
+    id,
+    name: 'view_image',
+    status: done ? 'done' : 'running',
+    contentParts: done ? [{ type: 'image', url: `/ui/images/${id}.png` }] : undefined,
+  });
+  const show = (tools: ToolCall[]) => {
+    store.sessions.value = [
+      {
+        ...store.sessions.value[0],
+        messages: [{ id: 'group', role: 'tool-group', content: '', created: 1, tools }],
+      },
+    ];
+  };
+  show([shell('a'), view('one', false)]);
+  const { container } = render(
+    <StoreContext.Provider value={store}>
+      <Transcript />
+    </StoreContext.Provider>,
+  );
+  const layout = () =>
+    [...container.querySelectorAll('.tool-group-summary, .tool-group img')].map(
+      (node) => node.getAttribute('src') || node.textContent,
+    );
+  expect(layout()).toEqual(['2 tool calls · shell, view_image']);
+  act(() =>
+    show([shell('a'), view('one'), view('two'), shell('b'), shell('c'), view('three'), shell('d')]),
+  );
+  const strip = await screen.findByRole('list', { name: 'Images' });
+  expect(layout()).toEqual([
+    '3 tool calls · shell, view_image',
+    '/ui/images/one.png',
+    '/ui/images/two.png',
+    '3 tool calls · shell, view_image',
+    '/ui/images/three.png',
+  ]);
+  expect(within(strip).getAllByRole('img')).toHaveLength(2);
+  fireEvent.click(within(strip).getAllByRole('button')[1]);
+  expect(store.lightbox.value).toMatchObject({
+    src: '/ui/images/two.png',
+    index: 1,
+    items: [
+      { src: '/ui/images/one.png' },
+      { src: '/ui/images/two.png' },
+      { src: '/ui/images/three.png' },
+    ],
+  });
+  expect(container.querySelector('[data-tool-id="d"]')).toBeInTheDocument();
   store.dispose();
 });
 

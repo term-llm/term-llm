@@ -331,7 +331,8 @@ func TestProductionBundleSizeBudgets(t *testing.T) {
 		"dist/chunks/attachment-icons.js": {raw: 2_900, gzip: 1_000},
 		// Scroll controls, recovery and frame badges: 5.68/2.43 kB JS, 5.82/1.74 kB CSS.
 		"dist/chunks/DraftAttachments.js":  {raw: 5_850, gzip: 2_500},
-		"dist/assets/DraftAttachments.css": {raw: 6_250, gzip: 1_850},
+		"dist/assets/DraftAttachments.css": {raw: 3_900, gzip: 1_250},
+		"dist/assets/Carousel.css":         {raw: 2_900, gzip: 1_000},
 		// The /agents catalog measured 2.69/1.22 kB JS and 2.98/1.04 kB CSS.
 		"dist/chunks/AgentsModal.js":  {raw: 3_200, gzip: 1_450},
 		"dist/assets/AgentsModal.css": {raw: 3_500, gzip: 1_250},

@@ -669,7 +669,7 @@ describe('media markup entry points', () => {
     },
   );
 
-  it('keeps the image gallery separate from the generated-image pencil and pins the active row', async () => {
+  it('opens a generated image in the gallery without a pencil and pins an inline edit to its row', async () => {
     const row: Message = {
       id: 'generated',
       role: 'tool-group',
@@ -686,9 +686,14 @@ describe('media markup entry points', () => {
       </StoreContext.Provider>,
     );
     const image = screen.getByRole('img', { name: 'generate_image output' });
-    const pencil = screen.getByRole('button', { name: 'Mark up image' });
-    expect(pencil.closest('.message-image-button')).toBeNull();
-    fireEvent.click(pencil);
+    const trigger = image.closest('button')!;
+    expect(screen.queryByRole('button', { name: 'Mark up image' })).toBeNull();
+    launchMediaMarkup(store, {
+      source: image as HTMLImageElement,
+      anchor: trigger.parentElement!,
+      trigger,
+      name: 'one',
+    });
     await waitFor(() => expect(mountFrameMarkup).toHaveBeenCalledOnce());
     const [, target, , release] = staged();
     expect(target.source).toBe(image);

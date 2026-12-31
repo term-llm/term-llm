@@ -1,5 +1,5 @@
 import type { RefObject } from 'preact';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { useStore } from '../app/context';
 import { attachmentIconName } from '../domain/attachment-icons';
 import {
@@ -8,12 +8,12 @@ import {
   isNativeImageType,
 } from '../domain/attachments';
 import type { Attachment } from '../domain/types';
+import { Carousel, preventFocusSteal, revealTile } from './Carousel';
 import { draftThumbnail, openDraftPreview } from './draft-preview';
 import { Icon } from './Icon';
 import { useAttachmentPreview } from './useAttachmentPreview';
 import '../styles/features/draft-attachments.css';
 
-const OVERFLOW_EPSILON = 1;
 const FRAME_TIME = /^Video frame at ((?:\d+:)?\d{2}:\d{2}(?:\.\d+)?)(?=\s|$)/;
 
 function frameTimestamp(caption?: string): string {
@@ -25,10 +25,6 @@ function isTileVisible(list: HTMLElement, tile: HTMLElement): boolean {
   const tileRect = tile.getBoundingClientRect();
   if (listRect.width <= 0 || tileRect.width <= 0) return false;
   return tileRect.left >= listRect.left - 1 && tileRect.right <= listRect.right + 1;
-}
-
-function preventFocusSteal(event: MouseEvent): void {
-  event.preventDefault();
 }
 
 function Progress({ value = 0 }: { value?: number }) {
@@ -152,92 +148,18 @@ function DraftAttachment({
   );
 }
 
-function ScrollButton({
-  direction,
-  buttonRef,
-  onClick,
-}: {
-  direction: 'prev' | 'next';
-  buttonRef: RefObject<HTMLButtonElement | null>;
-  onClick: () => void;
-}) {
-  const prev = direction === 'prev';
-  return (
-    <button
-      ref={buttonRef}
-      type="button"
-      class={`att-scroll-btn is-${direction}`}
-      aria-label={prev ? 'Previous uploads' : 'Next uploads'}
-      aria-controls="attachmentsStrip"
-      onMouseDown={preventFocusSteal}
-      onClick={onClick}
-    >
-      <Icon name={prev ? 'chevron-left' : 'chevron-right'} />
-    </button>
-  );
-}
-
-function revealTile(tile: HTMLLIElement | null, inline: ScrollLogicalPosition = 'nearest') {
-  tile?.scrollIntoView?.({ block: 'nearest', inline });
-}
-
-function revealKeyboardFocus({ target }: FocusEvent) {
-  const button = target as HTMLElement;
-  if (button.matches(':focus-visible')) revealTile(button.closest('li'));
-}
-
 export function DraftAttachments({ prompt }: { prompt: RefObject<HTMLTextAreaElement | null> }) {
   const store = useStore();
-  const strip = useRef<HTMLUListElement>(null);
-  const prevBtn = useRef<HTMLButtonElement>(null);
-  const nextBtn = useRef<HTMLButtonElement>(null);
-  const [overflow, setOverflow] = useState({ prev: false, next: false });
-  const pendingNavFocus = useRef<'prev' | 'next' | null>(null);
   const attachments = store.attachments.value;
   const count = attachments.length;
   const failedCount = attachments.filter((item) => item.status === 'error').length;
-  const previousCount = useRef(count);
+  const strip = useRef<HTMLUListElement>(null);
   const failures = useRef<HTMLLIElement[]>([]);
   const activeFailure = useRef<HTMLLIElement | null>(null);
 
-  const syncOverflow = useCallback(() => {
-    const list = strip.current;
-    if (!list) return;
-    const prev = list.scrollLeft > OVERFLOW_EPSILON;
-    const next = list.scrollLeft + list.clientWidth < list.scrollWidth - OVERFLOW_EPSILON;
-    if (!prev && document.activeElement === prevBtn.current) pendingNavFocus.current = 'next';
-    else if (!next && document.activeElement === nextBtn.current) pendingNavFocus.current = 'prev';
-    setOverflow((current) =>
-      current.prev === prev && current.next === next ? current : { prev, next },
-    );
-  }, []);
-
-  useEffect(() => {
-    const list = strip.current;
-    if (!list) return;
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', syncOverflow);
-      return () => window.removeEventListener('resize', syncOverflow);
-    }
-    const observer = new ResizeObserver(syncOverflow);
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [syncOverflow]);
-
-  useLayoutEffect(() => {
-    const target = pendingNavFocus.current;
-    if (!target) return;
-    pendingNavFocus.current = null;
-    const button = target === 'prev' ? prevBtn.current : nextBtn.current;
-    (button ?? prompt.current)?.focus({ preventScroll: true });
-  }, [overflow.prev, overflow.next, prompt]);
-
   useLayoutEffect(() => {
     const list = strip.current;
     if (!list) return;
-
-    if (count > previousCount.current) list.scrollLeft = list.scrollWidth;
-    previousCount.current = count;
 
     // Keyed tiles survive progress updates. Only reveal a new failure or a
     // remaining one after retry/removal; don't undo the user's own scrolling.
@@ -254,16 +176,7 @@ export function DraftAttachments({ prompt }: { prompt: RefObject<HTMLTextAreaEle
       // Keyboard removal has already moved focus to a neighbouring button.
       if (!visible && !list.contains(document.activeElement)) revealTile(activeFailure.current);
     }
-    syncOverflow();
-  }, [attachments, count, syncOverflow]);
-
-  const scrollStrip = (direction: -1 | 1) => {
-    const list = strip.current!;
-    list.scrollBy({
-      left: direction * list.clientWidth * 0.75,
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-    });
-  };
+  }, [attachments]);
 
   const jumpToNextFailure = (event: MouseEvent) => {
     const tiles = failures.current;
@@ -287,33 +200,22 @@ export function DraftAttachments({ prompt }: { prompt: RefObject<HTMLTextAreaEle
 
   return (
     <div class="attachments-area">
-      <div
-        class={`attachments-viewport${overflow.prev ? ' can-scroll-prev' : ''}${overflow.next ? ' can-scroll-next' : ''}`}
+      <Carousel
+        strip={strip}
+        id="attachmentsStrip"
+        label="Uploads"
+        count={count}
+        fallbackFocus={prompt}
       >
-        {overflow.prev && (
-          <ScrollButton direction="prev" buttonRef={prevBtn} onClick={() => scrollStrip(-1)} />
-        )}
-        <ul
-          id="attachmentsStrip"
-          class="attachments"
-          aria-label="Uploads"
-          ref={strip}
-          onScroll={syncOverflow}
-          onFocusIn={revealKeyboardFocus}
-        >
-          {attachments.map((attachment) => (
-            <DraftAttachment
-              key={attachment.id}
-              attachment={attachment}
-              onPreview={() => openDraftPreview(store, attachment.id)}
-              onRemove={(event) => remove(event, attachment.id)}
-            />
-          ))}
-        </ul>
-        {overflow.next && (
-          <ScrollButton direction="next" buttonRef={nextBtn} onClick={() => scrollStrip(1)} />
-        )}
-      </div>
+        {attachments.map((attachment) => (
+          <DraftAttachment
+            key={attachment.id}
+            attachment={attachment}
+            onPreview={() => openDraftPreview(store, attachment.id)}
+            onRemove={(event) => remove(event, attachment.id)}
+          />
+        ))}
+      </Carousel>
       {failedCount > 0 && (
         <button
           type="button"

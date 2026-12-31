@@ -244,18 +244,15 @@ class AssistantStreamRenderer {
         buttons.forEach((button) => button.remove());
         continue;
       }
-      // A linked image keeps its link/gallery semantics; mark it in the viewer.
+      const source = anchor.querySelector<HTMLVideoElement>(':scope > video');
       if (buttons.length || anchor.closest('a')) continue;
-      const source = anchor.querySelector<HTMLImageElement | HTMLVideoElement>(
-        ':scope > img, :scope > video',
-      );
       const media = this.resolveMedia?.(anchor.dataset.frameMarkupReference || '');
       if (!source || !media) continue;
-      const name =
-        media.name || source.getAttribute('alt') || source.getAttribute('aria-label') || 'Media';
-      if (source instanceof HTMLVideoElement)
-        actions.prepend(videoCommentButton(this.markupStore, source, name));
-      actions.prepend(mediaMarkupButton(this.markupStore, { source, name, anchor }));
+      const name = media.name || source.getAttribute('aria-label') || 'Media';
+      actions.prepend(
+        mediaMarkupButton(this.markupStore, { source, name, anchor }),
+        videoCommentButton(this.markupStore, source, name),
+      );
     }
   }
 

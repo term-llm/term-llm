@@ -77,15 +77,15 @@ async function openFixture(
     { reference: imageReference, url: imagePath, type: 'image/png', name: 'source.png' },
     { reference: htmlReference, url: htmlPath, type: 'text/html', name: 'mock.html' },
   ];
-  if (kind === 'video')
+  const hasVideo = ['video', 'scroll', 'switch'].includes(kind ?? '');
+  if (hasVideo)
     media.push({
       reference: videoReference,
       url: videoPath,
       type: 'video/webm',
       name: 'two-scenes.webm',
     });
-  const videoMarkdown =
-    kind === 'video' ? `\n\n![${videoLabel}](term-llm-media://${videoReference})` : '';
+  const videoMarkdown = `![${videoLabel}](term-llm-media://${videoReference})`;
   const id = 'markup-fixture';
   const session = {
     id,
@@ -136,8 +136,8 @@ async function openFixture(
           type: 'text',
           text:
             kind === 'scroll'
-              ? `${originalMessage}\n\n${'Earlier paragraph.\n\n'.repeat(30)}![${imageLabel}](term-llm-media://${imageReference})`
-              : `${originalMessage}\n\n![${imageLabel}](term-llm-media://${imageReference})\n\n${kind === 'switch' ? 'Permit register notes.\n\n'.repeat(35) : ''}![Interactive test mock](term-llm-media://${htmlReference})${videoMarkdown}`,
+              ? `${originalMessage}\n\n${'Earlier paragraph.\n\n'.repeat(30)}${videoMarkdown}`
+              : `${originalMessage}\n\n![${imageLabel}](term-llm-media://${imageReference})\n\n${kind === 'switch' ? `${videoMarkdown}\n\n${'Permit register notes.\n\n'.repeat(35)}` : ''}![Interactive test mock](term-llm-media://${htmlReference})${hasVideo && kind !== 'switch' ? `\n\n${videoMarkdown}` : ''}`,
         },
       ],
     },
@@ -208,7 +208,7 @@ async function openFixture(
       body: kind === 'unsupported' ? html : `${html}<script>${snapshotHelper}</script>`,
     });
   });
-  if (kind === 'video') {
+  if (hasVideo) {
     await page.route(`**${videoPath}`, (route) => {
       const size = fixtureVideo.length;
       const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers()['range'] ?? '');
@@ -345,6 +345,17 @@ const markupEditor = (page: Page) =>
   page.getByRole('region', { name: 'Frame markup', exact: true });
 const addToDraft = (editor: Locator) => editor.getByRole('button', { name: 'Save', exact: true });
 const markupPencil = (scope: Page | Locator) => scope.getByRole('button', { name: /^Mark up /i });
+const videoPencil = (page: Page) =>
+  page.getByRole('button', { name: 'Mark up video', exact: true });
+async function markUpImage(page: Page) {
+  await expect(page.getByRole('button', { name: 'Mark up image', exact: true })).toHaveCount(0);
+  await page.getByRole('img', { name: imageLabel, exact: true }).click();
+  await markupPencil(page.getByRole('dialog', { name: 'Media preview', exact: true })).click();
+}
+async function videoReady(page: Page) {
+  const video = page.getByLabel(videoLabel, { exact: true });
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.duration)).toBeCloseTo(2);
+}
 const markedThumbnail = (page: Page) =>
   page.getByRole('button', { name: /^Preview .*marked\.png$/i }).locator('img');
 const removeMarked = (page: Page) => page.getByRole('button', { name: /^Remove .*marked\.png$/i });
@@ -362,17 +373,19 @@ function expectCapturedFrame(frame: Awaited<ReturnType<typeof inspectPNG>>) {
   expect(frame.size).toBeLessThanOrEqual(1024 * 1024);
 }
 
-test('opening a transcript image pencil keeps the editor at the image location', async ({
+test('opening a transcript video pencil keeps the editor at the video location', async ({
   page,
 }) => {
   await openFixture(page, { kind: 'scroll' });
   const viewport = page.locator('#chatScroll');
-  const pencil = page.getByRole('button', { name: 'Mark up image', exact: true });
+  const pencil = videoPencil(page);
+  const card = page.locator('.inline-video-media');
+  await videoReady(page);
   await expect(pencil).toBeInViewport();
   // The transcript starts pinned to the tail; inserting controls must not move the page.
   const before = await viewport.evaluate((node) => node.scrollTop);
   expect(before).toBeGreaterThan(100);
-  const top = (await pencil.locator('..').boundingBox())!.y;
+  const top = (await card.boundingBox())!.y;
   await pencil.click();
   const editor = markupEditor(page);
   await expect(addToDraft(editor)).toBeEnabled();
@@ -385,7 +398,7 @@ test('opening a transcript image pencil keeps the editor at the image location',
   await editor.getByRole('button', { name: 'Close editor' }).click();
   await expect(editor).toHaveCount(0);
   await expect(pencil).toBeFocused();
-  expect(Math.abs((await pencil.locator('..').boundingBox())!.y - top)).toBeLessThan(5);
+  expect(Math.abs((await card.boundingBox())!.y - top)).toBeLessThan(5);
 });
 
 test('an inline HTML pencil releases the tail pin before asynchronous layout growth', async ({
@@ -439,6 +452,7 @@ test('a cold pencil click does not undo scrolling away while the editor loads', 
   page,
 }) => {
   await openFixture(page, { kind: 'scroll' });
+  await videoReady(page);
   const editorChunk = /\/chunks\/frame-markup-session-[^/]+\.js$/;
   const fetched = page.waitForRequest(editorChunk);
   let release!: () => void;
@@ -449,7 +463,7 @@ test('a cold pencil click does not undo scrolling away while the editor loads', 
     await gate;
     await route.continue();
   });
-  const pencil = page.getByRole('button', { name: 'Mark up image', exact: true });
+  const pencil = videoPencil(page);
   await pencil.click();
   const viewport = page.locator('#chatScroll');
   let scrolled = 0;
@@ -477,10 +491,10 @@ for (const dirty of [false, true]) {
   }) => {
     const { composer, sends } = await openFixture(page, { kind: 'switch' });
     const { preview } = await openHTML(page);
-    const imagePencil = page.getByRole('button', { name: 'Mark up image', exact: true });
-    await imagePencil.click();
+    await videoReady(page);
+    await videoPencil(page).click();
     const editor = markupEditor(page);
-    const original = editor.getByText('source-marked.png', { exact: true });
+    const original = editor.getByText(/^Video frame at /);
     await expect(original).toBeVisible();
     const label = editor.getByRole('textbox', { name: 'Frame label' });
     if (dirty) {
@@ -564,7 +578,8 @@ test('Keep editing returns to the marked frame after its last control becomes di
 }) => {
   await openFixture(page, { kind: 'switch' });
   const { preview } = await openHTML(page);
-  await page.getByRole('button', { name: 'Mark up image', exact: true }).click();
+  await videoReady(page);
+  await videoPencil(page).click();
   const editor = markupEditor(page);
   const surface = editor.getByLabel('Frozen frame');
   await drawPenStroke(page, surface, isMobile);
@@ -593,7 +608,7 @@ test('Escape dismisses the ink palette without erasing a half-written label', as
   isMobile,
 }) => {
   await openFixture(page);
-  await page.getByRole('button', { name: 'Mark up image', exact: true }).click();
+  await markUpImage(page);
   const editor = markupEditor(page);
   await editor.getByRole('button', { name: 'Text', exact: true }).click();
   const surface = editor.getByLabel('Frozen frame');
@@ -624,7 +639,8 @@ test('a late inline HTML screenshot fallback leaves typing focus in the composer
 
 test('gallery navigation cannot remove a pending switch choice', async ({ page, isMobile }) => {
   await openFixture(page, { kind: 'gallery' });
-  await page.getByRole('button', { name: 'Mark up image', exact: true }).click();
+  const { preview } = await openHTML(page);
+  await markupPencil(preview).click();
   const editor = markupEditor(page);
   await drawPenStroke(page, editor.getByLabel('Frozen frame'), isMobile);
   await page.getByRole('img', { name: 'first.png', exact: true }).click();
@@ -1100,7 +1116,8 @@ test('streaming text after a video keeps the playing card and does not reload it
 
 test('a pending video switch keeps the frame at the pencil click', async ({ page, isMobile }) => {
   await openFixture(page, { kind: 'video' });
-  await page.getByRole('button', { name: 'Mark up image', exact: true }).click();
+  const { preview } = await openHTML(page);
+  await markupPencil(preview).click();
   const editor = markupEditor(page);
   await drawPenStroke(page, editor.getByLabel('Frozen frame'), isMobile);
   const video = page.getByLabel(videoLabel, { exact: true });
@@ -1190,10 +1207,11 @@ for (const uploadRefs of [false, true]) {
 }
 
 test('keeps the inline toolbar in view above a tall message', async ({ page }) => {
-  const { composer } = await openFixture(page);
+  const { composer } = await openFixture(page, { kind: 'video' });
   await composer.fill('One more line\n'.repeat(12));
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 520 });
-  await page.getByRole('button', { name: 'Mark up image', exact: true }).click();
+  await videoReady(page);
+  await videoPencil(page).click();
   const editor = page.getByRole('region', { name: 'Mark up frame' });
   const toolbar = editor.locator('.frame-markup-tools');
   await editor.evaluate((node) => node.scrollIntoView({ block: 'start' }));
@@ -1323,7 +1341,7 @@ for (const uploadRefs of [false, true]) {
   const inputType = uploadRefs ? 'input_upload' : 'input_image';
   test(`explicit Send transmits the staged markup as ${inputType}`, async ({ page, isMobile }) => {
     const { composer, sends, uploads } = await openFixture(page, { uploadRefs });
-    await page.getByRole('button', { name: 'Mark up image', exact: true }).click();
+    await markUpImage(page);
     const editor = markupEditor(page);
     await expect(addToDraft(editor)).toBeEnabled();
     await drawPenStroke(page, editor.getByLabel('Frozen frame'), isMobile);
