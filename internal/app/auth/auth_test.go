@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/credentials"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -97,7 +97,7 @@ func TestAuthProviderCompletion(t *testing.T) {
 func TestRunAuthLogoutNoCredentials(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stdout)
@@ -122,7 +122,7 @@ func TestRunAuthLogoutClearsCredentials(t *testing.T) {
 	credPath := filepath.Join(dir, "term-llm", "chatgpt_oauth.json")
 	must.NoErr(t, must.ErrOf(os.Stat(credPath)), "creds file should exist before logout")
 
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stdout)
@@ -150,7 +150,7 @@ func TestRunAuthLogoutGrokUnreadableStillClearsLocally(t *testing.T) {
 	must.NoErr(t, os.MkdirAll(dir, 0o700))
 	path := filepath.Join(dir, "grok_oauth.json")
 	must.NoErr(t, os.WriteFile(path, []byte("not-json"), 0o600))
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
@@ -175,7 +175,7 @@ func TestRunAuthStatus(t *testing.T) {
 		AccountID:   "acct-xyz",
 	}), "save")
 
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stdout)
@@ -207,7 +207,7 @@ func TestRunAuthStatusInvalidStoredFile(t *testing.T) {
 	must.NoErr(t, os.MkdirAll(credDir, 0700), "mkdir")
 	must.NoErr(t, os.WriteFile(filepath.Join(credDir, "chatgpt_oauth.json"), []byte("not json"), 0600), "write")
 
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stdout)

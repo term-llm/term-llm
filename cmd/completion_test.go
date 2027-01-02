@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/runtime/bootstrap"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/providers/ollama"
@@ -36,7 +36,7 @@ func TestShellCompletionSkipsInheritedPprofServer(t *testing.T) {
 		rootCmd.SetOut(oldOut)
 	}()
 
-	must.NoErr(t, executeWithArgs([]string{cobra.ShellCompRequestCmd, "chat", ""}), "shell completion with occupied inherited pprof port")
+	must.NoErr(t, executeWithArgs([]string{cli.ShellCompRequestCmd, "chat", ""}), "shell completion with occupied inherited pprof port")
 	if output := strings.TrimSpace(out.String()); !strings.HasSuffix(output, ":0") {
 		t.Fatalf("shell completion produced no trailing default directive: %q", out.String())
 	}
@@ -68,7 +68,7 @@ func TestShellCompletionOffersEffortsForNamedAnthropicProvider(t *testing.T) {
 	})
 
 	const model = "anthropic-work:claude-haiku-5-5"
-	must.NoErr(t, executeWithArgs([]string{cobra.ShellCompRequestCmd, "ask", "-p", model}))
+	must.NoErr(t, executeWithArgs([]string{cli.ShellCompRequestCmd, "ask", "-p", model}))
 	want := []string{model, model + "-low", model + "-medium", model + "-high", model + "-xhigh", model + "-max", ":6"}
 	if got := strings.Fields(out.String()); !slices.Equal(got, want) {
 		t.Fatalf("completion = %v, want %v", got, want)
@@ -462,7 +462,7 @@ func TestUsageProviderFlagCompletionIncludesGrok(t *testing.T) {
 	if !slices.Contains(completions, "grok") {
 		t.Fatalf("usage provider completions = %v, want grok", completions)
 	}
-	if directive != cobra.ShellCompDirectiveNoFileComp {
+	if directive != cli.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %v, want NoFileComp", directive)
 	}
 }
@@ -485,10 +485,10 @@ func TestProviderFlagCompletionDirectiveFinishesConfiguredEffortProfile(t *testi
 		},
 	}}
 
-	if got := providerFlagCompletionDirective(cfg, "cdck_deepseek-"); got != cobra.ShellCompDirectiveNoFileComp {
+	if got := providerFlagCompletionDirective(cfg, "cdck_deepseek-"); got != cli.ShellCompDirectiveNoFileComp {
 		t.Fatalf("effort profile directive = %v, want NoFileComp", got)
 	}
-	wantBare := cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
+	wantBare := cli.ShellCompDirectiveNoFileComp | cli.ShellCompDirectiveNoSpace
 	if got := providerFlagCompletionDirective(cfg, "cdck_deepseek"); got != wantBare {
 		t.Fatalf("bare provider directive = %v, want %v", got, wantBare)
 	}
@@ -521,7 +521,7 @@ func TestProviderFlagCompletionProgressiveSpacing(t *testing.T) {
 		{"openai:gpt-5.4-low", false},
 	} {
 		_, directive := ProviderFlagCompletion(nil, nil, tc.prefix)
-		if got := directive&cobra.ShellCompDirectiveNoSpace != 0; got != tc.noSpace {
+		if got := directive&cli.ShellCompDirectiveNoSpace != 0; got != tc.noSpace {
 			t.Errorf("%s: no-space = %v, want %v", tc.prefix, got, tc.noSpace)
 		}
 	}
@@ -603,7 +603,7 @@ func TestUsageProviderFlagCompletionIncludesOpenRouter(t *testing.T) {
 	if len(completions) != 1 || completions[0] != "openrouter" {
 		t.Fatalf("completions = %v", completions)
 	}
-	if directive != cobra.ShellCompDirectiveNoFileComp {
+	if directive != cli.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %v", directive)
 	}
 }

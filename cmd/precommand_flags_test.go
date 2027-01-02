@@ -5,8 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -262,7 +261,7 @@ func TestPreCommandNormalizationParsesWithCobra(t *testing.T) {
 	})
 }
 
-func parseNormalizedArgsWithCobraForTest(args []string) (*cobra.Command, []string, error) {
+func parseNormalizedArgsWithCobraForTest(args []string) (*cli.Command, []string, error) {
 	cmd, remaining, err := rootCmd.Traverse(args)
 	if err != nil {
 		return nil, nil, err
@@ -281,12 +280,12 @@ func cleanupPreCommandParseState(t *testing.T) {
 	oldChatProvider := chatProvider
 	oldChatYolo := chatYolo
 
-	changed := map[*pflag.Flag]bool{}
-	capture := func(cmd *cobra.Command) {
-		cmd.Flags().VisitAll(func(flag *pflag.Flag) {
+	changed := map[*cli.Flag]bool{}
+	capture := func(cmd *cli.Command) {
+		cmd.Flags().VisitAll(func(flag *cli.Flag) {
 			changed[flag] = flag.Changed
 		})
-		cmd.PersistentFlags().VisitAll(func(flag *pflag.Flag) {
+		cmd.PersistentFlags().VisitAll(func(flag *cli.Flag) {
 			changed[flag] = flag.Changed
 		})
 	}

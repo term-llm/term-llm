@@ -20,7 +20,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/go-webauthn/webauthn/webauthn"
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/passkeyauth"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 	"github.com/term-llm/term-llm/internal/userservice"
@@ -234,7 +234,7 @@ func enrollStatusCredential(t *testing.T, path string) {
 func TestServiceStatusJSONCommand(t *testing.T) {
 	isolatedServiceHome(t)
 	for _, args := range [][]string{nil, {"web"}, {"hub"}} {
-		cmd := &cobra.Command{}
+		cmd := &cli.Command{}
 		var output bytes.Buffer
 		cmd.SetOut(&output)
 		must.NoErr(t, (App{}).StatusJSON(cmd, args))
@@ -258,14 +258,14 @@ func TestServiceStatusJSONCommand(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"bad"}, {"web", "hub"}} {
-		if err := (App{}).StatusJSON(&cobra.Command{}, args); err == nil {
+		if err := (App{}).StatusJSON(&cli.Command{}, args); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
 	}
 	// Environment failure is data too, not an operational exit failure.
 	t.Setenv("XDG_CONFIG_HOME", "relative")
 	var output bytes.Buffer
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetOut(&output)
 	must.NoErr(t, (App{}).StatusJSON(cmd, nil))
 	var report serviceStatusReport

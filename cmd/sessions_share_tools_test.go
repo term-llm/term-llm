@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
@@ -48,7 +48,7 @@ func TestSessionsShareNoToolsIsStickyAcrossUpdates(t *testing.T) {
 	newSessionSharePublisher = func(config.ShareConfig) (sharepkg.Publisher, error) { return publisher, nil }
 	shareHTML := func() string {
 		t.Helper()
-		command := &cobra.Command{}
+		command := &cli.Command{}
 		command.SetOut(&bytes.Buffer{})
 		command.SetErr(&bytes.Buffer{})
 		must.NoErr(t, runSessionsShare(command, []string{sess.ID}))

@@ -7,14 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/configedit"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"gopkg.in/yaml.v3"
 )
 
 // configSet sets a configuration value while preserving comments
-func configSet(cmd *cobra.Command, args []string) error {
+func configSet(cmd *cli.Command, args []string) error {
 	key := args[0]
 	if err := validateMCPConfigEdit(key); err != nil {
 		return err

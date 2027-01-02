@@ -1,9 +1,9 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	versionapp "github.com/term-llm/term-llm/internal/app/version"
 	"github.com/term-llm/term-llm/internal/buildinfo"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 // These will be set by the linker during build
@@ -15,10 +15,10 @@ func versionString() string {
 	return (versionapp.Options{Version: Version, Commit: Commit, Date: Date}).String()
 }
 
-var versionCmd = &cobra.Command{
+var versionCmd = &cli.Command{
 	Use:   "version",
 	Short: "Print version information",
-	Run: func(cmd *cobra.Command, args []string) {
+	Run: func(cmd *cli.Command, args []string) {
 		(versionapp.Options{Version: Version, Commit: Commit, Date: Date}).Run(cmd, args)
 	},
 }

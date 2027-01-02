@@ -4,8 +4,8 @@ import (
 	"bufio"
 	"os"
 
-	"github.com/spf13/cobra"
 	extensionsapp "github.com/term-llm/term-llm/internal/app/extensions"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/terminalpolicy"
 )
 
@@ -13,7 +13,7 @@ var extensionsOptions extensionsapp.Options
 
 var extensionsScan, extensionsNoScan bool
 
-var extensionsCmd = &cobra.Command{
+var extensionsCmd = &cli.Command{
 	Use:   "extensions",
 	Short: "Install and manage web extensions",
 	Long: `Install, update, roll back, remove and list web UI extensions.
@@ -54,68 +54,68 @@ Safety checks:
   explicit approval (--allow-db with --yes).
 
 Set GITHUB_TOKEN for private repositories and higher GitHub rate limits.`,
-	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args: cli.NoArgs,
+	RunE: func(cmd *cli.Command, args []string) error {
 		return extensionsOpts(cmd).List()
 	},
 }
 
-var extensionsListCmd = &cobra.Command{
+var extensionsListCmd = &cli.Command{
 	Use:   "list",
 	Short: "List extensions and where they came from",
-	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.NoArgs,
+	RunE: func(cmd *cli.Command, args []string) error {
 		return extensionsOpts(cmd).List()
 	},
 }
 
-var extensionsInstallCmd = &cobra.Command{
+var extensionsInstallCmd = &cli.Command{
 	Use:   "install <source>",
 	Short: "Install an extension from GitHub",
 	Long: `Install by catalog ID (md-viewer) or GitHub source (owner/repo[/path][@ref]).
 Updates follow the resolved GitHub source, even if the catalog changes.`,
-	Args: cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args: cli.ExactArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		return extensionsOpts(cmd).Install(cmd.Context(), args[0])
 	},
 }
 
-var extensionsUpdateCmd = &cobra.Command{
+var extensionsUpdateCmd = &cli.Command{
 	Use:   "update [id...]",
 	Short: "Review and apply updates to installed extensions",
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		return extensionsOpts(cmd).Update(cmd.Context(), args)
 	},
 }
 
-var extensionsRollbackCmd = &cobra.Command{
+var extensionsRollbackCmd = &cli.Command{
 	Use:   "rollback <id>",
 	Short: "Restore the version an extension's last update replaced",
-	Args:  cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.ExactArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		return extensionsOpts(cmd).Rollback(args[0])
 	},
 }
 
-var extensionsApproveDBCmd = &cobra.Command{
+var extensionsApproveDBCmd = &cli.Command{
 	Use:   "approve-db <id>",
 	Short: "Review and approve an extension's current server-side SQL",
-	Args:  cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.ExactArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		return extensionsOpts(cmd).ApproveDatabase(args[0])
 	},
 }
 
-var extensionsRemoveCmd = &cobra.Command{
+var extensionsRemoveCmd = &cli.Command{
 	Use:   "remove <id>",
 	Short: "Remove an installed extension",
-	Args:  cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.ExactArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		return extensionsOpts(cmd).Remove(args[0])
 	},
 }
 
-func extensionsOpts(cmd *cobra.Command) extensionsapp.Options {
+func extensionsOpts(cmd *cli.Command) extensionsapp.Options {
 	opts := extensionsOptions
 	opts.In = bufio.NewReader(cmd.InOrStdin())
 	opts.Out = cmd.OutOrStdout()
@@ -138,7 +138,7 @@ func init() {
 	extensionsUpdateCmd.Flags().BoolVarP(&extensionsOptions.Yes, "yes", "y", false, "Apply updates without asking for confirmation")
 	extensionsUpdateCmd.Flags().BoolVar(&extensionsOptions.AllowJS, "allow-js", false, "Approve updates that add JavaScript to a CSS-only extension")
 	extensionsUpdateCmd.Flags().BoolVar(&extensionsOptions.OverwriteLocal, "overwrite-local", false, "Approve updates that replace files edited since install")
-	for _, c := range []*cobra.Command{extensionsInstallCmd, extensionsUpdateCmd} {
+	for _, c := range []*cli.Command{extensionsInstallCmd, extensionsUpdateCmd} {
 		c.Flags().BoolVar(&extensionsScan, "scan", false, "Always run the AI review, even for official or CSS-only extensions")
 		c.Flags().BoolVar(&extensionsNoScan, "no-scan", false, "Skip the AI review (the static check still runs)")
 		c.Flags().StringVar(&extensionsOptions.Provider, "provider", "", "Provider and model for the AI review (provider:model); implies --scan")

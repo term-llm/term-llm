@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/agents"
 	"github.com/term-llm/term-llm/internal/agents/gist"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"gopkg.in/yaml.v3"
 )
@@ -22,7 +22,7 @@ var (
 	agentsGistPublic bool
 )
 
-var agentsCmd = &cobra.Command{
+var agentsCmd = &cli.Command{
 	Use:   "agents",
 	Short: "Manage agents (named configuration bundles)",
 	Long: `List and manage agents for term-llm.
@@ -40,7 +40,7 @@ Examples:
 	RunE: runAgentsList,
 }
 
-var agentsNewCmd = &cobra.Command{
+var agentsNewCmd = &cli.Command{
 	Use:   "new <name>",
 	Short: "Create a new agent from template",
 	Long: `Create a new agent directory with template files.
@@ -53,27 +53,27 @@ auto-discovered; select one explicitly with --agent ./term-llm-agents/<name>.
 Examples:
   term-llm agents new my-agent        # Create in user config
   term-llm agents new my-agent --local # Create in project`,
-	Args: cobra.ExactArgs(1),
+	Args: cli.ExactArgs(1),
 	RunE: runAgentsNew,
 }
 
-var agentsShowCmd = &cobra.Command{
+var agentsShowCmd = &cli.Command{
 	Use:               "show <name>",
 	Short:             "Display agent configuration",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runAgentsShow,
 	ValidArgsFunction: agentNameCompletion,
 }
 
-var agentsEditCmd = &cobra.Command{
+var agentsEditCmd = &cli.Command{
 	Use:               "edit <name>",
 	Short:             "Open agent in $EDITOR",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runAgentsEdit,
 	ValidArgsFunction: agentNameCompletion,
 }
 
-var agentsCopyCmd = &cobra.Command{
+var agentsCopyCmd = &cli.Command{
 	Use:   "copy <source> <dest>",
 	Short: "Copy an agent for customization",
 	Long: `Copy an existing agent to create a customized version.
@@ -83,29 +83,29 @@ This is useful for creating modified versions of built-in agents.
 Examples:
   term-llm agents copy reviewer my-reviewer
   term-llm agents copy commit detailed-commit`,
-	Args: cobra.ExactArgs(2),
+	Args: cli.ExactArgs(2),
 	RunE: runAgentsCopy,
 }
 
-var agentsPathCmd = &cobra.Command{
+var agentsPathCmd = &cli.Command{
 	Use:   "path",
 	Short: "Print agent directories",
 	RunE:  runAgentsPath,
 }
 
-var agentsExportCmd = &cobra.Command{
+var agentsExportCmd = &cli.Command{
 	Use:   "export",
 	Short: "Export an agent",
 	Long:  `Export an agent to various destinations.`,
 }
 
-var agentsImportCmd = &cobra.Command{
+var agentsImportCmd = &cli.Command{
 	Use:   "import",
 	Short: "Import an agent",
 	Long:  `Import an agent from various sources.`,
 }
 
-var agentsExportGistCmd = &cobra.Command{
+var agentsExportGistCmd = &cli.Command{
 	Use:   "gist <agent-name>",
 	Short: "Export agent to GitHub Gist",
 	Long: `Export an agent to a GitHub Gist for sharing.
@@ -117,12 +117,12 @@ already has a gist_id set.
 Examples:
   term-llm agents export gist my-agent
   term-llm agents export gist my-agent --public`,
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runAgentsExportGist,
 	ValidArgsFunction: exportableAgentCompletion,
 }
 
-var agentsImportGistCmd = &cobra.Command{
+var agentsImportGistCmd = &cli.Command{
 	Use:   "gist <gist-url-or-id>",
 	Short: "Import agent from GitHub Gist",
 	Long: `Import an agent from a GitHub Gist.
@@ -133,11 +133,11 @@ required for private gists.
 Examples:
   term-llm agents import gist https://gist.github.com/user/abc123
   term-llm agents import gist abc123 --local`,
-	Args: cobra.ExactArgs(1),
+	Args: cli.ExactArgs(1),
 	RunE: runAgentsImportGist,
 }
 
-var agentsPrefSetCmd = &cobra.Command{
+var agentsPrefSetCmd = &cli.Command{
 	Use:   "set <agent> key=value [key=value...]",
 	Short: "Set preferences for an agent",
 	Long: `Set preferences that override agent settings.
@@ -171,20 +171,20 @@ Examples:
   term-llm agents set developer mcp=github,playwright
   term-llm agents set reviewer mcp=
   term-llm agents set developer allowed_models=chatgpt:*,claude-bin:*`,
-	Args:              cobra.MinimumNArgs(2),
+	Args:              cli.MinimumNArgs(2),
 	RunE:              runAgentsPrefSet,
 	ValidArgsFunction: agentPrefSetCompletion,
 }
 
-var agentsPrefGetCmd = &cobra.Command{
+var agentsPrefGetCmd = &cli.Command{
 	Use:               "get <agent>",
 	Short:             "Show preferences for an agent",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runAgentsPrefGet,
 	ValidArgsFunction: agentNameCompletion,
 }
 
-var agentsPrefClearCmd = &cobra.Command{
+var agentsPrefClearCmd = &cli.Command{
 	Use:   "clear <agent> [key...]",
 	Short: "Clear selected or all preferences for an agent",
 	Long: `Remove selected preference overrides, restoring the agent definition's defaults.
@@ -194,7 +194,7 @@ Examples:
   term-llm agents clear developer mcp        # Restore the agent's default MCP list
   term-llm agents clear developer model mcp  # Clear just these two overrides
   term-llm agents clear developer            # Clear ALL overrides`,
-	Args:              cobra.MinimumNArgs(1),
+	Args:              cli.MinimumNArgs(1),
 	RunE:              runAgentsPrefClear,
 	ValidArgsFunction: agentPrefClearCompletion,
 }
@@ -223,7 +223,7 @@ func init() {
 	agentsImportCmd.AddCommand(agentsImportGistCmd)
 }
 
-func runAgentsList(cmd *cobra.Command, args []string) error {
+func runAgentsList(cmd *cli.Command, args []string) error {
 	if agentsLocal {
 		return fmt.Errorf("project agents are not auto-discovered; use --agent ./term-llm-agents/<name> to select one explicitly")
 	}
@@ -299,7 +299,7 @@ func runAgentsList(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runAgentsNew(cmd *cobra.Command, args []string) error {
+func runAgentsNew(cmd *cli.Command, args []string) error {
 	name := args[0]
 
 	// Validate the exact registry lookup key used by discovery and delegation.
@@ -339,7 +339,7 @@ func runAgentsNew(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runAgentsShow(cmd *cobra.Command, args []string) error {
+func runAgentsShow(cmd *cli.Command, args []string) error {
 	name := args[0]
 
 	cfg, err := loadConfigWithSetup()
@@ -465,7 +465,7 @@ func showAgentPrompt(agent *agents.Agent) {
 	}
 }
 
-func runAgentsEdit(cmd *cobra.Command, args []string) error {
+func runAgentsEdit(cmd *cli.Command, args []string) error {
 	name := args[0]
 
 	cfg, err := loadConfigWithSetup()
@@ -508,7 +508,7 @@ func runAgentsEdit(cmd *cobra.Command, args []string) error {
 	return editCmd.Run()
 }
 
-func runAgentsCopy(cmd *cobra.Command, args []string) error {
+func runAgentsCopy(cmd *cli.Command, args []string) error {
 	srcName := args[0]
 	destName := args[1]
 
@@ -564,7 +564,7 @@ func runAgentsCopy(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runAgentsPath(cmd *cobra.Command, args []string) error {
+func runAgentsPath(cmd *cli.Command, args []string) error {
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not load configured agent paths; showing defaults: %v\n", err)
@@ -599,14 +599,14 @@ func printCreatedAgentUsage(name, dir string) {
 
 // agentNameCompletion provides shell completion for agent names.
 // Uses ListNames() for faster completion (avoids loading full agent content).
-func agentNameCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func agentNameCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) > 0 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 
 	cfg, err := loadConfigWithSetup()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	registry, err := agents.NewRegistry(agents.RegistryConfig{
@@ -614,13 +614,13 @@ func agentNameCompletion(cmd *cobra.Command, args []string, toComplete string) (
 		SearchPaths: cfg.Agents.SearchPaths,
 	})
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	// Use ListNames() for faster completion (skips loading system prompts)
 	agentNames, err := registry.ListNames()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	var names []string
@@ -630,34 +630,34 @@ func agentNameCompletion(cmd *cobra.Command, args []string, toComplete string) (
 		}
 	}
 
-	return names, cobra.ShellCompDirectiveNoFileComp
+	return names, cli.ShellCompDirectiveNoFileComp
 }
 
 // AgentFlagCompletion provides shell completion for the --agent flag.
-func AgentFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func AgentFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	return agentNameCompletion(cmd, nil, toComplete)
 }
 
 // AgentFlagCompletionWithPaths provides shell completion for the --agent flag.
 // Returns agent names for plain strings, or falls back to directory completion
 // when the input looks like a path.
-func AgentFlagCompletionWithPaths(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func AgentFlagCompletionWithPaths(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if agents.IsAgentPath(toComplete) {
 		// Let the shell complete filesystem paths (directories only)
-		return nil, cobra.ShellCompDirectiveFilterDirs
+		return nil, cli.ShellCompDirectiveFilterDirs
 	}
 	return agentNameCompletion(cmd, nil, toComplete)
 }
 
 // exportableAgentCompletion provides completion for exportable agents (excludes built-ins).
-func exportableAgentCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func exportableAgentCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) > 0 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 
 	cfg, err := loadConfigWithSetup()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	registry, err := agents.NewRegistry(agents.RegistryConfig{
@@ -665,13 +665,13 @@ func exportableAgentCompletion(cmd *cobra.Command, args []string, toComplete str
 		SearchPaths: cfg.Agents.SearchPaths,
 	})
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	// Get non-builtin agents only
 	agentList, err := registry.List()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	var names []string
@@ -684,11 +684,11 @@ func exportableAgentCompletion(cmd *cobra.Command, args []string, toComplete str
 		}
 	}
 
-	return names, cobra.ShellCompDirectiveNoFileComp
+	return names, cli.ShellCompDirectiveNoFileComp
 }
 
 // agentPrefSetCompletion provides completion for "agents set <agent> key=value"
-func agentPrefSetCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func agentPrefSetCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	// First arg: agent name
 	if len(args) == 0 {
 		return agentNameCompletion(cmd, args, toComplete)
@@ -718,10 +718,10 @@ func agentPrefSetCompletion(cmd *cobra.Command, args []string, toComplete string
 		}
 	}
 
-	return completions, cobra.ShellCompDirectiveNoSpace
+	return completions, cli.ShellCompDirectiveNoSpace
 }
 
-func runAgentsPrefSet(cmd *cobra.Command, args []string) error {
+func runAgentsPrefSet(cmd *cli.Command, args []string) error {
 	agentName := args[0]
 	keyValues := args[1:]
 
@@ -765,7 +765,7 @@ func runAgentsPrefSet(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runAgentsExportGist(cmd *cobra.Command, args []string) error {
+func runAgentsExportGist(cmd *cli.Command, args []string) error {
 	name := args[0]
 
 	cfg, err := loadConfigWithSetup()
@@ -889,7 +889,7 @@ func saveGistIDToAgent(agentYAMLPath, gistID string) error {
 	return os.WriteFile(agentYAMLPath, newData, 0644)
 }
 
-func runAgentsImportGist(cmd *cobra.Command, args []string) error {
+func runAgentsImportGist(cmd *cli.Command, args []string) error {
 	ref := args[0]
 
 	// Parse gist reference

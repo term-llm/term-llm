@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/factory"
@@ -46,7 +46,7 @@ var (
 )
 
 // ProviderFlagCompletion handles --provider flag completion for LLM commands
-func ProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func ProviderFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	// Load provider aliases and reasoning metadata for effort completion.
 	cfg, err := loadConfig()
 	if err == nil {
@@ -63,10 +63,10 @@ func ProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete string
 	// lookups read local catalogs; don't refresh again to compute the directive.
 	for _, completion := range completions {
 		if len(llm.GetProviderCompletions(completion, false, cfg)) > 1 {
-			return completions, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
+			return completions, cli.ShellCompDirectiveNoFileComp | cli.ShellCompDirectiveNoSpace
 		}
 	}
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }
 
 // refreshProviderCompletionCaches refreshes live model lists for the provider
@@ -299,37 +299,37 @@ func ollamaModelCompletions(provider string, cfg *config.Config) []string {
 	return models
 }
 
-func providerFlagCompletionDirective(cfg *config.Config, toComplete string) cobra.ShellCompDirective {
-	directive := cobra.ShellCompDirectiveNoFileComp
+func providerFlagCompletionDirective(cfg *config.Config, toComplete string) cli.ShellCompDirective {
+	directive := cli.ShellCompDirectiveNoFileComp
 	if !llm.IsConfiguredProviderEffortPrefix(cfg, toComplete) {
-		directive |= cobra.ShellCompDirectiveNoSpace
+		directive |= cli.ShellCompDirectiveNoSpace
 	}
 	return directive
 }
 
 // ImageProviderFlagCompletion handles --provider flag completion for image commands
-func ImageProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func ImageProviderFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	cfg, _ := config.Load()
 	completions := llm.GetProviderCompletions(toComplete, true, cfg)
 
 	// If completing provider name (no colon), don't add space so user can type ":"
 	if !strings.Contains(toComplete, ":") {
-		return completions, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
+		return completions, cli.ShellCompDirectiveNoFileComp | cli.ShellCompDirectiveNoSpace
 	}
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }
 
 // MCPServerArgCompletion provides completions for MCP server names as positional arguments.
 // Used by commands like "mcp info <server>", "mcp run <server>" and "mcp remove <server>".
-func MCPServerArgCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func MCPServerArgCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	// Only complete first argument
 	if len(args) > 0 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 
 	cfg, err := mcp.LoadConfig()
 	if err != nil || cfg == nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 
 	var completions []string
@@ -338,15 +338,15 @@ func MCPServerArgCompletion(cmd *cobra.Command, args []string, toComplete string
 			completions = append(completions, server)
 		}
 	}
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }
 
 // MCPRunArgCompletion provides completions for "mcp run <server> <tool> [key=val] ...".
 // Completes server names for the first arg, tool names and key= params for subsequent args.
 // Tool/param data comes only from the local cache populated by "mcp info" and "mcp run".
 // Shell completion must stay fast and must not cold-start external MCP servers.
-func MCPRunArgCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	noFile := cobra.ShellCompDirectiveNoFileComp
+func MCPRunArgCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
+	noFile := cli.ShellCompDirectiveNoFileComp
 
 	// First arg: server name
 	if len(args) == 0 {
@@ -370,7 +370,7 @@ func MCPRunArgCompletion(cmd *cobra.Command, args []string, toComplete string) (
 
 	// If toComplete contains "=", nothing to complete (user is typing a value)
 	if strings.Contains(toComplete, "=") {
-		return nil, noFile | cobra.ShellCompDirectiveNoSpace
+		return nil, noFile | cli.ShellCompDirectiveNoSpace
 	}
 
 	// Build tool name list and a map for quick lookup
@@ -403,20 +403,20 @@ func MCPRunArgCompletion(cmd *cobra.Command, args []string, toComplete string) (
 	}
 
 	sort.Strings(completions)
-	return completions, noFile | cobra.ShellCompDirectiveNoSpace
+	return completions, noFile | cli.ShellCompDirectiveNoSpace
 }
 
 // MCPFlagCompletion provides completions for --mcp flag with comma-separated support.
 // When typing "playwright,file<TAB>", completes to "playwright,filesystem".
-func MCPFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func MCPFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	cfg, err := mcp.LoadConfig()
 	if err != nil || cfg == nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 
 	allServers := cfg.ServerNames()
 	if len(allServers) == 0 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 
 	// Parse comma-separated list
@@ -450,12 +450,12 @@ func MCPFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]
 		}
 	}
 
-	return completions, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
+	return completions, cli.ShellCompDirectiveNoFileComp | cli.ShellCompDirectiveNoSpace
 }
 
 // ToolsFlagCompletion provides completions for --tools flag with comma-separated support.
 // When typing "read_file,wr<TAB>", completes to "read_file,write_file".
-func ToolsFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func ToolsFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	// Get all available tool names (spec names)
 	allTools := tools.ValidToolNames()
 	sort.Strings(allTools)
@@ -497,12 +497,12 @@ func ToolsFlagCompletion(cmd *cobra.Command, args []string, toComplete string) (
 		}
 	}
 
-	return completions, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
+	return completions, cli.ShellCompDirectiveNoFileComp | cli.ShellCompDirectiveNoSpace
 }
 
 // UsageProviderFlagCompletion handles --provider flag completion for the usage command.
 // Returns the specific providers that the usage command supports.
-func UsageProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func UsageProviderFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	// Include aliases accepted by the usage command.
 	providers := []string{"agy-bin", "chatgpt", "grok", "claude-bin", "cursor-bin", "opencode-go", "openrouter", "claude-code", "claude", "copilot", "term-llm", "all"}
 	var completions []string
@@ -511,11 +511,11 @@ func UsageProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete s
 			completions = append(completions, p)
 		}
 	}
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }
 
 // CopilotScopeFlagCompletion handles --copilot-scope completion for the usage command.
-func CopilotScopeFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func CopilotScopeFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	scopes := []string{"user", "org", "enterprise"}
 	var completions []string
 	for _, scope := range scopes {
@@ -523,7 +523,7 @@ func CopilotScopeFlagCompletion(cmd *cobra.Command, args []string, toComplete st
 			completions = append(completions, scope)
 		}
 	}
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }
 
 // ExtractAgentFromArgs checks args for @agent-name syntax and returns the agent name
@@ -534,15 +534,15 @@ func ExtractAgentFromArgs(args []string) (string, []string) {
 
 // AtAgentCompletion provides completions for @agent syntax in positional args.
 // When typing "@<TAB>", completes to "@agent-builder", "@commit", etc.
-func AtAgentCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func AtAgentCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	// Only complete if starts with @
 	if !strings.HasPrefix(toComplete, "@") {
-		return nil, cobra.ShellCompDirectiveDefault
+		return nil, cli.ShellCompDirectiveDefault
 	}
 
 	// Get agent names
 	agentNames, directive := AgentFlagCompletion(cmd, args, toComplete[1:])
-	if directive == cobra.ShellCompDirectiveError {
+	if directive == cli.ShellCompDirectiveError {
 		return nil, directive
 	}
 
@@ -552,5 +552,5 @@ func AtAgentCompletion(cmd *cobra.Command, args []string, toComplete string) ([]
 		completions = append(completions, "@"+name)
 	}
 
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }

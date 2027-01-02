@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/agents/gist"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	internalreasoning "github.com/term-llm/term-llm/internal/reasoning"
 	"github.com/term-llm/term-llm/internal/session"
@@ -16,7 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func (a App) Export(cmd *cobra.Command, args []string) error {
+func (a App) Export(cmd *cli.Command, args []string) error {
 	store, err := a.openStore()
 	if err != nil {
 		return err
@@ -181,7 +181,7 @@ func buildSessionExportOptions(sess *session.Session, includeSystem, includeReas
 		IncludeRawReasoning:       includeRaw,
 	}
 }
-func (a App) ExportGist(cmd *cobra.Command, args []string) error {
+func (a App) ExportGist(cmd *cli.Command, args []string) error {
 	store, err := a.openStore()
 	if err != nil {
 		return err

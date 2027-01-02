@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	videoapp "github.com/term-llm/term-llm/internal/app/video"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
 func TestLoadVideoInputFromStdin(t *testing.T) {
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetIn(bytes.NewReader([]byte("image-bytes")))
 
 	data, err := loadVideoInput(cmd, "-")
@@ -26,7 +26,7 @@ func TestLoadVideoInputFromStdin(t *testing.T) {
 }
 
 func TestLoadVideoInputFromEmptyStdin(t *testing.T) {
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetIn(bytes.NewReader(nil))
 
 	_, err := loadVideoInput(cmd, "-")
@@ -40,7 +40,7 @@ func TestRunVideoRequiresArgPromptWhenInputUsesStdin(t *testing.T) {
 	videoInput = "-"
 	defer func() { videoInput = oldInput }()
 
-	err := runVideo(&cobra.Command{}, nil)
+	err := runVideo(&cli.Command{}, nil)
 	if err == nil {
 		t.Fatal("expected prompt-required error")
 	}
@@ -56,7 +56,7 @@ func TestLoadVideoReferences(t *testing.T) {
 	must.NoErr(t, os.WriteFile(first, []byte("one"), 0o644), "write first")
 	must.NoErr(t, os.WriteFile(second, []byte("two"), 0o644), "write second")
 
-	references, err := loadVideoReferences(&cobra.Command{}, []string{first, second})
+	references, err := loadVideoReferences(&cli.Command{}, []string{first, second})
 	must.NoErr(t, err, "loadVideoReferences")
 	if len(references) != 2 {
 		t.Fatalf("len(references) = %d, want 2", len(references))
@@ -70,7 +70,7 @@ func TestLoadVideoReferences(t *testing.T) {
 }
 
 func TestLoadVideoReferencesFromStdin(t *testing.T) {
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetIn(bytes.NewReader([]byte("reference-bytes")))
 
 	references, err := loadVideoReferences(cmd, []string{"-"})
@@ -84,7 +84,7 @@ func TestLoadVideoReferencesFromStdin(t *testing.T) {
 }
 
 func TestLoadVideoReferencesFromEmptyStdin(t *testing.T) {
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetIn(bytes.NewReader(nil))
 
 	_, err := loadVideoReferences(cmd, []string{"-"})
@@ -94,7 +94,7 @@ func TestLoadVideoReferencesFromEmptyStdin(t *testing.T) {
 }
 
 func TestLoadVideoReferencesRejectsMultipleStdinReferences(t *testing.T) {
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetIn(bytes.NewReader([]byte("reference-bytes")))
 
 	_, err := loadVideoReferences(cmd, []string{"-", "-"})
@@ -111,7 +111,7 @@ func TestRunVideoRequiresArgPromptWhenReferenceUsesStdin(t *testing.T) {
 	videoReferences = []string{"-"}
 	defer func() { videoReferences = oldReferences }()
 
-	err := runVideo(&cobra.Command{}, nil)
+	err := runVideo(&cli.Command{}, nil)
 	if err == nil {
 		t.Fatal("expected prompt-required error")
 	}
@@ -130,7 +130,7 @@ func TestRunVideoRejectsInputAndReferenceBothUsingStdin(t *testing.T) {
 		videoReferences = oldReferences
 	}()
 
-	err := runVideo(&cobra.Command{}, []string{"animate"})
+	err := runVideo(&cli.Command{}, []string{"animate"})
 	if err == nil {
 		t.Fatal("expected stdin conflict error")
 	}
@@ -150,7 +150,7 @@ func TestEmitVideoJSON(t *testing.T) {
 	}()
 
 	var out bytes.Buffer
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetOut(&out)
 
 	must.NoErr(t, emitVideoJSON(cmd, videoJSONResult{

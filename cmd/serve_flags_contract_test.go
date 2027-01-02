@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -21,15 +21,15 @@ var serveContractFlags = []string{
 	"extensions", "enable-widgets", "approval", "auto", "yolo",
 }
 
-func bindServeContractArgs(t *testing.T, args ...string) (*cobra.Command, *ServeOptions) {
+func bindServeContractArgs(t *testing.T, args ...string) (*cli.Command, *ServeOptions) {
 	t.Helper()
-	cmd, opts := &cobra.Command{}, &ServeOptions{}
+	cmd, opts := &cli.Command{}, &ServeOptions{}
 	bindServeFlags(cmd, opts)
 	must.NoErr(t, cmd.ParseFlags(args))
 	return cmd, opts
 }
 
-func assertServeContractChanged(t *testing.T, cmd *cobra.Command, names []string) {
+func assertServeContractChanged(t *testing.T, cmd *cli.Command, names []string) {
 	t.Helper()
 	want := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -194,11 +194,11 @@ func TestServeFlagParseErrorsContract(t *testing.T) {
 		{"Cobra approval group before startup", []string{"--port=0", "--auto", "--yolo"}, "if any flags in the group [approval yolo auto]", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd, opts := &cobra.Command{}, &ServeOptions{}
+			cmd, opts := &cli.Command{}, &ServeOptions{}
 			bindServeFlags(cmd, opts)
 			var err error
 			if tc.execute {
-				cmd.RunE = func(*cobra.Command, []string) error {
+				cmd.RunE = func(*cli.Command, []string) error {
 					t.Error("RunE must not execute before Cobra rejects the flag group")
 					return nil
 				}

@@ -1,5 +1,5 @@
 // Package process owns the execution and progress rendering of the
-// `term-llm process` commands; cmd keeps only the Cobra definitions.
+// `term-llm process` commands; cmd keeps only the CLI definitions.
 package process
 
 import (
@@ -55,7 +55,7 @@ func CompletePIDs(list ListFunc, self int, prefix string) []string {
 		if record.PID <= 0 || record.PID == self || !strings.HasPrefix(pid, prefix) {
 			continue
 		}
-		// Cobra uses a tab-separated description where supported, and
+		// Shell completion uses a tab-separated description where supported, and
 		// strips it for shells that only accept the completion value.
 		description := strings.Join(strings.Fields(progressText(record.Mode+" · "+record.Phase+" · "+record.Build)), " ")
 		completions = append(completions, pid+"\t"+description)

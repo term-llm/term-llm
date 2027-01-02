@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/termhost"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -24,7 +24,7 @@ func TestLifecycleStatusJSONExplainsDetectionWithoutPublishing(t *testing.T) {
 	lifecycleStatusJSON = true
 	t.Cleanup(func() { lifecycleStatusJSON = previous })
 	var output bytes.Buffer
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	command.SetOut(&output)
 	must.NoErr(t, runLifecycleStatus(command, nil))
 	var report termhost.StatusReport
@@ -55,7 +55,7 @@ func TestLifecycleStatusTextIncludesReasons(t *testing.T) {
 	lifecycleStatusJSON = false
 	t.Cleanup(func() { lifecycleStatusJSON = previous })
 	var output bytes.Buffer
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	command.SetOut(&output)
 	must.NoErr(t, runLifecycleStatus(command, nil))
 	if got := output.String(); !strings.Contains(got, "TERM_LLM_LIFECYCLE=0") || !strings.Contains(got, "osc [terminal]") {

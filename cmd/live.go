@@ -10,19 +10,19 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	liveclassify "github.com/term-llm/term-llm/internal/live/classify"
 )
 
 var liveDecisionsSince string
 
-var liveCmd = &cobra.Command{
+var liveCmd = &cli.Command{
 	Use:   "live",
 	Short: "Inspect live voice diagnostics",
 }
 
-var liveDecisionsCmd = &cobra.Command{
+var liveDecisionsCmd = &cli.Command{
 	Use:   "decisions",
 	Short: "List classifier route decisions",
 	RunE:  runLiveDecisions,
@@ -34,7 +34,7 @@ func init() {
 	liveDecisionsCmd.Flags().StringVar(&liveDecisionsSince, "since", "", "Only show decisions since a duration ago or RFC3339 timestamp")
 }
 
-func runLiveDecisions(cmd *cobra.Command, _ []string) error {
+func runLiveDecisions(cmd *cli.Command, _ []string) error {
 	since, err := parseLiveDecisionsSince(liveDecisionsSince, time.Now())
 	if err != nil {
 		return err

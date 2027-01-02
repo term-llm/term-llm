@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var (
@@ -17,7 +17,7 @@ var (
 	insightMinConfidence float64
 )
 
-var memoryInsightsCmd = &cobra.Command{
+var memoryInsightsCmd = &cli.Command{
 	Use:   "insights",
 	Short: "Manage behavioral insight rules",
 	Long: `Manage the insight bank — generalized behavioral rules extracted from past sessions.
@@ -32,65 +32,65 @@ Examples:
   term-llm memory insights search "code review" --agent jarvis
   term-llm memory insights reinforce 42
   term-llm memory insights delete 42`,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		return cmd.Help()
 	},
 }
 
-var memoryInsightsListCmd = &cobra.Command{
+var memoryInsightsListCmd = &cli.Command{
 	Use:   "list",
 	Short: "List insights, newest first",
 	RunE:  runMemoryInsightsList,
 }
 
-var memoryInsightsAddCmd = &cobra.Command{
+var memoryInsightsAddCmd = &cli.Command{
 	Use:   "add",
 	Short: "Add a new insight",
 	RunE:  runMemoryInsightsAdd,
 }
 
-var memoryInsightsUpdateCmd = &cobra.Command{
+var memoryInsightsUpdateCmd = &cli.Command{
 	Use:   "update <id>",
 	Short: "Update insight content by ID",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runMemoryInsightsUpdate,
 }
 
-var memoryInsightsDeleteCmd = &cobra.Command{
+var memoryInsightsDeleteCmd = &cli.Command{
 	Use:   "delete <id>",
 	Short: "Delete an insight by ID",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runMemoryInsightsDelete,
 }
 
-var memoryInsightsReinforceCmd = &cobra.Command{
+var memoryInsightsReinforceCmd = &cli.Command{
 	Use:   "reinforce <id>",
 	Short: "Reinforce an insight (bump confidence + count)",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runMemoryInsightsReinforce,
 }
 
-var memoryInsightsSearchCmd = &cobra.Command{
+var memoryInsightsSearchCmd = &cli.Command{
 	Use:   "search <query>",
 	Short: "Search insights by BM25 relevance",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runMemoryInsightsSearch,
 }
 
-var memoryInsightsExpandCmd = &cobra.Command{
+var memoryInsightsExpandCmd = &cli.Command{
 	Use:   "expand <query>",
 	Short: "Preview the insight block that would be injected for a given query",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runMemoryInsightsExpand,
 }
 
-var memoryInsightsDecayCmd = &cobra.Command{
+var memoryInsightsDecayCmd = &cli.Command{
 	Use:   "decay",
 	Short: "Apply exponential confidence decay to stale insights",
 	RunE:  runMemoryInsightsDecay,
 }
 
-var memoryInsightsGCCmd = &cobra.Command{
+var memoryInsightsGCCmd = &cli.Command{
 	Use:   "gc",
 	Short: "Delete insights below minimum confidence threshold",
 	RunE:  runMemoryInsightsGC,
@@ -124,11 +124,11 @@ func init() {
 	memoryInsightsGCCmd.Flags().Float64Var(&insightMinConfidence, "min-confidence", 0.1, "Delete insights below this confidence")
 }
 
-func runMemoryInsightsList(cmd *cobra.Command, args []string) error {
+func runMemoryInsightsList(cmd *cli.Command, args []string) error {
 	return appmemory.InsightsList(appmemory.InsightsListOptions{Env: memoryEnv(), Limit: insightLimit})
 }
 
-func runMemoryInsightsAdd(cmd *cobra.Command, args []string) error {
+func runMemoryInsightsAdd(cmd *cli.Command, args []string) error {
 	return appmemory.InsightsAdd(appmemory.InsightsAddOptions{
 		Env:        memoryEnv(),
 		Content:    insightContent,
@@ -139,7 +139,7 @@ func runMemoryInsightsAdd(cmd *cobra.Command, args []string) error {
 	})
 }
 
-func runMemoryInsightsUpdate(cmd *cobra.Command, args []string) error {
+func runMemoryInsightsUpdate(cmd *cli.Command, args []string) error {
 	return appmemory.InsightsUpdate(appmemory.InsightsUpdateOptions{
 		Env:     memoryEnv(),
 		Content: insightContent,
@@ -147,29 +147,29 @@ func runMemoryInsightsUpdate(cmd *cobra.Command, args []string) error {
 	}, args)
 }
 
-func runMemoryInsightsDelete(cmd *cobra.Command, args []string) error {
+func runMemoryInsightsDelete(cmd *cli.Command, args []string) error {
 	return appmemory.InsightsDelete(appmemory.InsightsDeleteOptions{Env: memoryEnv()}, args)
 }
 
-func runMemoryInsightsReinforce(cmd *cobra.Command, args []string) error {
+func runMemoryInsightsReinforce(cmd *cli.Command, args []string) error {
 	return appmemory.InsightsReinforce(appmemory.InsightsReinforceOptions{Env: memoryEnv()}, args)
 }
 
-func runMemoryInsightsSearch(cmd *cobra.Command, args []string) error {
+func runMemoryInsightsSearch(cmd *cli.Command, args []string) error {
 	return appmemory.InsightsSearch(appmemory.InsightsSearchOptions{Env: memoryEnv(), Limit: insightSearchLimit}, args)
 }
 
-func runMemoryInsightsExpand(cmd *cobra.Command, args []string) error {
+func runMemoryInsightsExpand(cmd *cli.Command, args []string) error {
 	maxTokens, _ := cmd.Flags().GetInt("max-tokens")
 	return appmemory.InsightsExpand(appmemory.InsightsExpandOptions{Env: memoryEnv(), MaxTokens: maxTokens}, args)
 }
 
-func runMemoryInsightsDecay(cmd *cobra.Command, args []string) error {
+func runMemoryInsightsDecay(cmd *cli.Command, args []string) error {
 	halfLife, _ := cmd.Flags().GetFloat64("half-life")
 	return appmemory.InsightsDecay(appmemory.InsightsDecayOptions{Env: memoryEnv(), HalfLifeDays: halfLife})
 }
 
-func runMemoryInsightsGC(cmd *cobra.Command, args []string) error {
+func runMemoryInsightsGC(cmd *cli.Command, args []string) error {
 	minConf, _ := cmd.Flags().GetFloat64("min-confidence")
 	return appmemory.InsightsGC(appmemory.InsightsGCOptions{Env: memoryEnv(), MinConfidence: minConf})
 }

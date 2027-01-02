@@ -6,7 +6,7 @@ import (
 
 	appnotify "github.com/term-llm/term-llm/internal/app/notify"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var (
@@ -14,7 +14,7 @@ var (
 	notifyTelegramParseMode string
 )
 
-var notifyCmd = &cobra.Command{
+var notifyCmd = &cli.Command{
 	Use:   "notify <message>",
 	Short: "Send a notification to all configured platforms",
 	Long: `Send a notification message to all configured platforms (Telegram and Web Push
@@ -28,7 +28,7 @@ Examples:
   term-llm notify app "test"
   term-llm notify web "test"`,
 	Args:              validateNotifyMessage,
-	ValidArgsFunction: cobra.NoFileCompletions,
+	ValidArgsFunction: cli.NoFileCompletions,
 	RunE:              runNotifyBroadcast,
 }
 
@@ -45,7 +45,7 @@ func notifyDeps() appnotify.Deps {
 	return appnotify.Deps{LoadConfig: loadConfigWithSetup, InitSessionStore: InitSessionStore}
 }
 
-func runNotifyBroadcast(cmd *cobra.Command, args []string) error {
+func runNotifyBroadcast(cmd *cli.Command, args []string) error {
 	return appnotify.RunBroadcast(cmd.Context(), notifyDeps(), appnotify.BroadcastOptions{
 		Message:   args[0],
 		ChatID:    notifyTelegramChatID,
@@ -55,8 +55,8 @@ func runNotifyBroadcast(cmd *cobra.Command, args []string) error {
 }
 
 // validateNotifyMessage keeps missing-message errors useful even when root
-// suppresses Cobra's automatic usage output.
-func validateNotifyMessage(cmd *cobra.Command, args []string) error {
+// suppresses automatic usage output.
+func validateNotifyMessage(cmd *cli.Command, args []string) error {
 	if len(args) == 1 && strings.TrimSpace(args[0]) != "" {
 		return nil
 	}
@@ -71,8 +71,8 @@ func validateNotifyMessage(cmd *cobra.Command, args []string) error {
 	return fmt.Errorf("%s\n\nUsage: %s\nExample: %s \"build finished\"", problem, cmd.UseLine(), example)
 }
 
-func registerNotifyCompletions(cmd *cobra.Command) {
-	if err := cmd.RegisterFlagCompletionFunc("chat-id", cobra.NoFileCompletions); err != nil {
+func registerNotifyCompletions(cmd *cli.Command) {
+	if err := cmd.RegisterFlagCompletionFunc("chat-id", cli.NoFileCompletions); err != nil {
 		panic(fmt.Sprintf("failed to register chat-id completion: %v", err))
 	}
 	if err := cmd.RegisterFlagCompletionFunc("parse-mode", staticCompletion("Markdown", "HTML")); err != nil {

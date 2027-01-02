@@ -1,17 +1,17 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/transcribe"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/signal"
 )
 
 var transcribeOptions transcribe.Options
 
-var transcribeCmd = &cobra.Command{
+var transcribeCmd = &cli.Command{
 	Use:   "transcribe <file>",
 	Short: "Transcribe an audio file to text",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runTranscribe,
 }
 
@@ -27,24 +27,24 @@ func init() {
 	rootCmd.AddCommand(transcribeCmd)
 }
 
-func transcribeModelCompletion(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+func transcribeModelCompletion(cmd *cli.Command, _ []string, _ string) ([]string, cli.ShellCompDirective) {
 	switch completionProvider(cmd) {
 	case "venice":
-		return []string{"nvidia/parakeet-tdt-0.6b-v3", "openai/whisper-large-v3", "fal-ai/wizper", "elevenlabs/scribe-v2", "stt-xai-v1"}, cobra.ShellCompDirectiveNoFileComp
+		return []string{"nvidia/parakeet-tdt-0.6b-v3", "openai/whisper-large-v3", "fal-ai/wizper", "elevenlabs/scribe-v2", "stt-xai-v1"}, cli.ShellCompDirectiveNoFileComp
 	case "elevenlabs":
-		return []string{"scribe_v2", "scribe_v1"}, cobra.ShellCompDirectiveNoFileComp
+		return []string{"scribe_v2", "scribe_v1"}, cli.ShellCompDirectiveNoFileComp
 	case "mistral":
-		return []string{"voxtral-mini-latest", "voxtral-small-latest"}, cobra.ShellCompDirectiveNoFileComp
+		return []string{"voxtral-mini-latest", "voxtral-small-latest"}, cli.ShellCompDirectiveNoFileComp
 	case "chatgpt":
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	case "whisper-cli":
-		return nil, cobra.ShellCompDirectiveDefault // A model file.
+		return nil, cli.ShellCompDirectiveDefault // A model file.
 	default:
-		return []string{"whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"}, cobra.ShellCompDirectiveNoFileComp
+		return []string{"whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"}, cli.ShellCompDirectiveNoFileComp
 	}
 }
 
-func runTranscribe(cmd *cobra.Command, args []string) error {
+func runTranscribe(cmd *cli.Command, args []string) error {
 	ctx, stop := signal.NotifyContext()
 	defer stop()
 

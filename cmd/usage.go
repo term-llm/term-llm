@@ -1,13 +1,13 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	usageapp "github.com/term-llm/term-llm/internal/app/usage"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var usageOptions = usageapp.NewOptions()
 
-var usageCmd = &cobra.Command{
+var usageCmd = &cli.Command{
 	Use:   "usage",
 	Short: "Show usage, costs, and subscription limits",
 	Long: `Show token usage and costs from Claude Code, Codex CLI, and term-llm.

@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -57,7 +57,7 @@ func TestShellCompletionUsesDelegatedGrokCatalog(t *testing.T) {
 		{"grok:grok-live", []string{"grok:grok-live", "grok:grok-live-high", "grok:grok-live-low"}},
 	} {
 		out.Reset()
-		must.NoErr(t, executeWithArgs([]string{cobra.ShellCompRequestCmd, "ask", "-p", tc.prefix}))
+		must.NoErr(t, executeWithArgs([]string{cli.ShellCompRequestCmd, "ask", "-p", tc.prefix}))
 		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 		if got := lines[:len(lines)-1]; !slices.Equal(got, tc.want) {
 			t.Fatalf("completions for %q = %q, want %q", tc.prefix, got, tc.want)

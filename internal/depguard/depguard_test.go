@@ -34,9 +34,9 @@ var layeringRules = []rule{
 	{pkgPrefix: "internal/app/serve/server", forbidden: []string{"internal/app/serve"}, exact: true},
 	{pkgPrefix: "internal/app/serve/jobs", forbidden: []string{"internal/app/serve"}, exact: true},
 	{pkgPrefix: "internal", excludePrefix: "internal/app", forbidden: []string{"internal/app"}},
-	{pkgPrefix: "internal/app/serve", forbidden: []string{"github.com/spf13/cobra", "github.com/spf13/pflag", "internal/app/ask", "internal/app/chat"}},
-	{pkgPrefix: "internal/app/chat", forbidden: []string{"github.com/spf13/cobra", "github.com/spf13/pflag", "internal/app/ask"}},
-	{pkgPrefix: "internal/app/ask", forbidden: []string{"github.com/spf13/cobra", "github.com/spf13/pflag"}},
+	{pkgPrefix: "internal/app/serve", forbidden: []string{"github.com/spf13/cobra", "github.com/spf13/pflag", "internal/cli", "internal/app/ask", "internal/app/chat"}},
+	{pkgPrefix: "internal/app/chat", forbidden: []string{"github.com/spf13/cobra", "github.com/spf13/pflag", "internal/cli", "internal/app/ask"}},
+	{pkgPrefix: "internal/app/ask", forbidden: []string{"github.com/spf13/cobra", "github.com/spf13/pflag", "internal/cli"}},
 }
 
 func hasPackagePrefix(pkg, prefix string) bool {
@@ -236,6 +236,8 @@ func readModulePath(repoRoot string) (string, error) {
 func TestServeDoesNotTransitivelyImportCLI(t *testing.T) {
 	repoRoot, err := findRepoRoot()
 	must.NoErr(t, err)
+	modulePath, err := readModulePath(repoRoot)
+	must.NoErr(t, err)
 	cmd := exec.Command("go", "list", "-deps", "-test", "-f", "{{.ImportPath}}", "./internal/app/serve/...")
 	cmd.Dir = repoRoot
 	output, err := cmd.CombinedOutput()
@@ -243,7 +245,7 @@ func TestServeDoesNotTransitivelyImportCLI(t *testing.T) {
 		t.Fatalf("go list serve dependencies: %v\n%s", err, output)
 	}
 	for _, dependency := range strings.Fields(string(output)) {
-		if hasPackagePrefix(dependency, "github.com/spf13/cobra") || hasPackagePrefix(dependency, "github.com/spf13/pflag") || strings.Contains(dependency, "/internal/app/ask") || strings.Contains(dependency, "/internal/app/chat") {
+		if hasPackagePrefix(dependency, "github.com/spf13/cobra") || hasPackagePrefix(dependency, "github.com/spf13/pflag") || hasPackagePrefix(dependency, modulePath+"/internal/cli") || hasPackagePrefix(dependency, modulePath+"/internal/app/ask") || hasPackagePrefix(dependency, modulePath+"/internal/app/chat") {
 			t.Errorf("serve transitively imports CLI dependency %s", dependency)
 		}
 	}

@@ -4,17 +4,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
 func TestCommonApprovalFlags(t *testing.T) {
-	newCommand := func() (*cobra.Command, *string, *bool, *bool) {
+	newCommand := func() (*cli.Command, *string, *bool, *bool) {
 		approval := ""
 		auto := false
 		yolo := false
-		command := &cobra.Command{Use: "test", RunE: func(*cobra.Command, []string) error { return nil }}
+		command := &cli.Command{Use: "test", RunE: func(*cli.Command, []string) error { return nil }}
 		AddCommonFlags(command, CommonApproval, CommonFlagBindings{Approval: &approval, Auto: &auto, Yolo: &yolo})
 		command.SilenceUsage = true
 		command.SilenceErrors = true

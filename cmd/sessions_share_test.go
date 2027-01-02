@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
 	sessionsapp "github.com/term-llm/term-llm/internal/app/sessions"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
@@ -74,7 +74,7 @@ func TestSessionsShareCreatesThenUpdatesAndPersistsWholeSession(t *testing.T) {
 	run := func() sessionsapp.ShareOutput {
 		t.Helper()
 		var output bytes.Buffer
-		command := &cobra.Command{}
+		command := &cli.Command{}
 		command.SetOut(&output)
 		must.NoErr(t, runSessionsShare(command, []string{sess.ID}))
 		var decoded sessionsapp.ShareOutput
@@ -103,7 +103,7 @@ func TestSessionsShareCreatesThenUpdatesAndPersistsWholeSession(t *testing.T) {
 
 	sessionsShareNew = true
 	var output, warnings bytes.Buffer
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	command.SetOut(&output)
 	command.SetErr(&warnings)
 	must.NoErr(t, runSessionsShare(command, []string{sess.ID}))

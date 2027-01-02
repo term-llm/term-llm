@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
 	appserve "github.com/term-llm/term-llm/internal/app/serve"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
@@ -27,7 +27,7 @@ func TestServeFlagBindingIsolated(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var opts ServeOptions
-			cmd := &cobra.Command{}
+			cmd := &cli.Command{}
 			bindServeFlags(cmd, &opts)
 			must.NoErr(t, cmd.ParseFlags(tc.args))
 			if opts.Host != tc.wantHost || opts.Port != tc.wantPort || opts.SessionTTL != 30*time.Minute {

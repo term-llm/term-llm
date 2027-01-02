@@ -2,7 +2,7 @@
 
 `Run(ctx, args, Options, Dependencies)` owns orchestration, runtime construction, UI wiring, handover/session switches and terminal cleanup. `cmd` binds/captures flags and supplies `ExecReload`; process re-exec stays in `cmd`.
 
-- No Cobra/pflag/`cmd` imports in production or tests. Chat may import the serve host, never the reverse. Keep runtime/session fields private; do not export internals for fixtures or add replacement-run hooks.
+- No `internal/cli`/`cmd` imports in production or tests. Chat may import the serve host, never the reverse. Keep runtime/session fields private; do not export internals for fixtures or add replacement-run hooks.
 - Pointer-receiver callbacks must observe the current invocation/model/agent policy.
 - Keep terminal/reload authority separate from renderer output authority; preserve TTY cleanup, handover approval carry, and late session-runtime lookup.
 - Preserve: terminal gate → restore → config → session/settings → approval. Reloading config on later relaunches is intentional.

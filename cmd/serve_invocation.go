@@ -5,12 +5,12 @@ import (
 	appusage "github.com/term-llm/term-llm/internal/app/usage"
 	"github.com/term-llm/term-llm/internal/config"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 type serveFlagState = appserve.FlagState
 
-func captureServeInvocation(cmd *cobra.Command, opts *ServeOptions) appserve.Invocation {
+func captureServeInvocation(cmd *cli.Command, opts *ServeOptions) appserve.Invocation {
 	opts.AllowProjectSkillTools = projectSkillToolsOverride(cmd)
 	flags := cmd.Flags()
 	approval, auto, yolo := opts.Approval, opts.Auto, opts.Yolo

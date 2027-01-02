@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/runtime"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/sessiontitle"
@@ -52,7 +52,7 @@ func (s autotitleSkipStats) print(out interface{ Write([]byte) (int, error) }, m
 	}
 }
 
-func (a App) Autotitle(cmd *cobra.Command, args []string) error {
+func (a App) Autotitle(cmd *cli.Command, args []string) error {
 	store, err := a.openStore()
 	if err != nil {
 		return err

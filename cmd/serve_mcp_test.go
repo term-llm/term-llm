@@ -8,8 +8,7 @@ import (
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/tools"
 )
 
@@ -17,7 +16,7 @@ func TestResolveServeMCPApprovalModeAcceptsNormalizedParentFlagAndDetectsCrossLe
 	parentApproval, childApproval := serveCmd.Flags().Lookup("approval"), serveMCPCmd.Flags().Lookup("approval")
 	parentAuto, parentYolo := serveCmd.Flags().Lookup("auto"), serveCmd.Flags().Lookup("yolo")
 	childAuto, childYolo := serveMCPCmd.Flags().Lookup("auto"), serveMCPCmd.Flags().Lookup("yolo")
-	flags := []*pflag.Flag{parentApproval, parentAuto, parentYolo, childApproval, childAuto, childYolo}
+	flags := []*cli.Flag{parentApproval, parentAuto, parentYolo, childApproval, childAuto, childYolo}
 	changed := make([]bool, len(flags))
 	for i, flag := range flags {
 		changed[i] = flag.Changed
@@ -51,8 +50,8 @@ func TestServeMCPApprovalArbitrationContract(t *testing.T) {
 	// leave a mode on serveCmd; ordinary `serve mcp --approval ...` binds the
 	// child. Neither level may silently override an explicit choice on the other.
 	oldParent, oldChild := serveFlags, serveMCPFlags
-	flags := []*pflag.Flag{}
-	for _, cmd := range []*cobra.Command{serveCmd, serveMCPCmd} {
+	flags := []*cli.Flag{}
+	for _, cmd := range []*cli.Command{serveCmd, serveMCPCmd} {
 		for _, name := range []string{"approval", "auto", "yolo"} {
 			flags = append(flags, cmd.Flags().Lookup(name))
 		}

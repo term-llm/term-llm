@@ -13,8 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 	"github.com/term-llm/term-llm/internal/userservice"
 )
@@ -34,7 +33,7 @@ func TestServiceInstallDryRunAndReinstall(t *testing.T) {
 	}
 	home := isolatedServiceHome(t)
 	a := testApp()
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
@@ -77,7 +76,7 @@ func TestServiceKindsAreIndependent(t *testing.T) {
 	}
 	isolatedServiceHome(t)
 	a := testApp()
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	for _, kind := range []string{"web", "hub"} {
@@ -155,8 +154,8 @@ func TestServiceInstallReloadsReplacedDefinition(t *testing.T) {
 // testApp builds an App over a small stand-in for serve's flags so install
 // flows can run without importing cmd.
 func testApp() App {
-	flags := func(kind string) []*pflag.FlagSet {
-		fs := pflag.NewFlagSet(kind, pflag.ContinueOnError)
+	flags := func(kind string) []*cli.FlagSet {
+		fs := cli.NewFlagSet(kind, cli.ContinueOnError)
 		port := 8080
 		if kind == "hub" {
 			port = 8090
@@ -175,7 +174,7 @@ func testApp() App {
 		fs.String("passkey-auth-file", "", "")
 		fs.StringArray("cors-origin", nil, "")
 		fs.String("jobs-server", "", "")
-		return []*pflag.FlagSet{fs}
+		return []*cli.FlagSet{fs}
 	}
 	return App{Hooks{
 		LaunchFlags:                 flags,
@@ -183,7 +182,7 @@ func testApp() App {
 		ResolveHubAuthMode:          func(mode string) (string, error) { return mode, nil },
 		ValidateBind:                func(string, int, bool) error { return nil },
 		IsLoopbackHost:              func(string) bool { return true },
-		ValidateSessionFlags:        func(*pflag.FlagSet, string) error { return nil },
+		ValidateSessionFlags:        func(*cli.FlagSet, string) error { return nil },
 		ValidateWebPasskeyTransport: func(string, bool, string, []string) error { return nil },
 		NormalizeBasePath:           func(p string) (string, error) { return p, nil },
 		NormalizeHubBasePath:        func(p string) (string, error) { return p, nil },

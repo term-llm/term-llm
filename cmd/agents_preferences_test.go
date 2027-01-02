@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/agents"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -89,7 +89,7 @@ func TestAgentPreferenceClearArgsAndCompletion(t *testing.T) {
 		}
 	}
 	keys, directive := agentPrefClearCompletion(agentsPrefClearCmd, []string{"developer"}, "mc")
-	if !reflect.DeepEqual(keys, []string{"mcp"}) || directive != cobra.ShellCompDirectiveNoFileComp {
+	if !reflect.DeepEqual(keys, []string{"mcp"}) || directive != cli.ShellCompDirectiveNoFileComp {
 		t.Fatalf("clear key completion = %v, %v", keys, directive)
 	}
 	keys, _ = agentPrefClearCompletion(agentsPrefClearCmd, []string{"developer", "mcp"}, "mc")

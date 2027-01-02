@@ -13,9 +13,9 @@ type parsedPreCommandFlag struct {
 }
 
 // normalizePreCommandFlags moves supported Tier 1 common flags that appear
-// before an eligible root command to immediately after that command. Cobra only
-// accepts local command flags after the command name; this preserves the
-// existing flag bindings while allowing invocations such as:
+// before an eligible root command to immediately after that command. Standard
+// command routing only accepts local command flags after the command name; this
+// preserves the existing flag bindings while allowing invocations such as:
 //
 //	term-llm -p openai --yolo chat
 //
@@ -69,8 +69,8 @@ func normalizePreCommandFlags(args []string) []string {
 			continue
 		}
 
-		// Unknown pre-command token. Leave the argv untouched so Cobra reports the
-		// same unknown flag/command it would have reported before normalization.
+		// Unknown pre-command token. Leave the argv untouched so normal parsing
+		// reports the same unknown flag/command error.
 		return args
 	}
 

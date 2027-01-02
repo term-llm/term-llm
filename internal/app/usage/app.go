@@ -13,7 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	githubcopilot "github.com/term-llm/term-llm/internal/copilot"
 	"github.com/term-llm/term-llm/internal/llm/providerusage"
@@ -51,7 +51,7 @@ func NewOptions() *Options {
 }
 
 // Run executes the usage command.
-func (o *Options) Run(cmd *cobra.Command, args []string) error {
+func (o *Options) Run(cmd *cli.Command, args []string) error {
 	agyAliasCfg, isAgyAlias, err := o.resolveUsageProvider()
 	if err != nil {
 		return err
@@ -222,7 +222,7 @@ func (o *Options) validateUsageProvider() error {
 	}
 }
 
-func copilotUsageFlagsChanged(cmd *cobra.Command) bool {
+func copilotUsageFlagsChanged(cmd *cli.Command) bool {
 	if cmd == nil {
 		return false
 	}
@@ -248,7 +248,7 @@ func copilotUsageFlagsChanged(cmd *cobra.Command) bool {
 
 var loadProviderUsageConfig = config.LoadWithoutCredentials
 
-func (o *Options) runDirectProviderUsage(cmd *cobra.Command, provider string) error {
+func (o *Options) runDirectProviderUsage(cmd *cli.Command, provider string) error {
 	if o.Since != "" || o.Until != "" || o.Breakdown || o.IncludeExternal {
 		return fmt.Errorf("live %s usage does not support date, breakdown, or external-usage filters", provider)
 	}

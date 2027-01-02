@@ -1,14 +1,14 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	apphub "github.com/term-llm/term-llm/internal/app/serve/hub"
 	"github.com/term-llm/term-llm/internal/app/serve/hubhost"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var serveHubFlags apphub.Options
 
-var serveHubCmd = &cobra.Command{
+var serveHubCmd = &cli.Command{
 	Use:   "hub",
 	Short: "Run the term-llm Hub: one dashboard over many term-llm web nodes",
 	Long: `Run the term-llm Hub, a launcher and control plane over many term-llm web
@@ -49,11 +49,11 @@ issues expiring server-side browser sessions. /api/connect, node-originated
 delegation calls, and node-saved dashboard order changes continue to use
 independent node auth. Use --auth none only for loopback-only local
 development.`,
-	Args: cobra.NoArgs,
+	Args: cli.NoArgs,
 	RunE: runServeHub,
 }
 
-func runServeHub(cmd *cobra.Command, args []string) error {
+func runServeHub(cmd *cli.Command, args []string) error {
 	if err := validatePasskeySessionFlags(cmd.Flags(), serveHubFlags.AuthMode); err != nil {
 		return err
 	}

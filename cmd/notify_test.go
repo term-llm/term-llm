@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -43,11 +43,11 @@ func TestNotifyPushCommandsReturnConfigErrors(t *testing.T) {
 	must.NoErr(t, err)
 	must.NoErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	must.NoErr(t, os.WriteFile(path, []byte("serve: [invalid yaml"), 0o600))
-	for _, command := range []*cobra.Command{notifyAppCmd, notifyWebCmd} {
+	for _, command := range []*cli.Command{notifyAppCmd, notifyWebCmd} {
 		t.Run(command.Name(), func(t *testing.T) {
 			// Execute a fresh Cobra shell with the real binding, without running
 			// root startup hooks or changing the registered command's state.
-			shell := &cobra.Command{Use: command.Use, Args: command.Args, RunE: command.RunE, SilenceUsage: true, SilenceErrors: true}
+			shell := &cli.Command{Use: command.Use, Args: command.Args, RunE: command.RunE, SilenceUsage: true, SilenceErrors: true}
 			shell.SetOut(io.Discard)
 			shell.SetErr(io.Discard)
 			shell.SetArgs([]string{"finished"})
@@ -59,7 +59,7 @@ func TestNotifyPushCommandsReturnConfigErrors(t *testing.T) {
 }
 
 func TestNotifyMessageErrors(t *testing.T) {
-	for _, command := range []*cobra.Command{notifyCmd, notifyAppCmd, notifyWebCmd, notifyTelegramCmd} {
+	for _, command := range []*cli.Command{notifyCmd, notifyAppCmd, notifyWebCmd, notifyTelegramCmd} {
 		t.Run(command.Name(), func(t *testing.T) {
 			for _, tc := range []struct {
 				args []string
@@ -91,7 +91,7 @@ func TestNotifyMessageErrors(t *testing.T) {
 }
 
 func TestNotifyCompletionProtocol(t *testing.T) {
-	for _, request := range []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd} {
+	for _, request := range []string{cli.ShellCompRequestCmd, cli.ShellCompNoDescRequestCmd} {
 		for _, tc := range []struct {
 			name       string
 			args, want []string
@@ -111,17 +111,17 @@ func TestNotifyCompletionProtocol(t *testing.T) {
 		} {
 			t.Run(request+"/"+tc.name, func(t *testing.T) {
 				// Copy the real bindings to avoid mutating the global command tree.
-				clone := func(source *cobra.Command) *cobra.Command {
-					command := &cobra.Command{Use: source.Use, Short: source.Short, Args: source.Args, ValidArgsFunction: source.ValidArgsFunction, RunE: source.RunE}
+				clone := func(source *cli.Command) *cli.Command {
+					command := &cli.Command{Use: source.Use, Short: source.Short, Args: source.Args, ValidArgsFunction: source.ValidArgsFunction, RunE: source.RunE}
 					// Reuse production flags so completion registrations and required-flag
 					// annotations are tested, not recreated by the test. These requests
 					// never supply flag values, so the shared flag state is unchanged.
 					command.Flags().AddFlagSet(source.LocalNonPersistentFlags())
 					return command
 				}
-				root := &cobra.Command{Use: "term-llm"}
+				root := &cli.Command{Use: "term-llm"}
 				parent := clone(notifyCmd)
-				for _, source := range []*cobra.Command{notifyAppCmd, notifyWebCmd, notifyTelegramCmd} {
+				for _, source := range []*cli.Command{notifyAppCmd, notifyWebCmd, notifyTelegramCmd} {
 					parent.AddCommand(clone(source))
 				}
 				root.AddCommand(parent)
@@ -131,7 +131,7 @@ func TestNotifyCompletionProtocol(t *testing.T) {
 				root.SetArgs(append([]string{request}, tc.args...))
 				must.NoErr(t, root.Execute())
 				lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-				if got := lines[len(lines)-1]; got != fmt.Sprintf(":%d", cobra.ShellCompDirectiveNoFileComp) {
+				if got := lines[len(lines)-1]; got != fmt.Sprintf(":%d", cli.ShellCompDirectiveNoFileComp) {
 					t.Fatalf("directive = %q; output = %q", got, output.String())
 				}
 				var got []string

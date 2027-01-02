@@ -9,13 +9,13 @@ import (
 	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 // mcpServerToolsJSON holds the JSON tool definitions passed via flag
 var mcpServerToolsJSON string
 
-var mcpServerCmd = &cobra.Command{
+var mcpServerCmd = &cli.Command{
 	Use:    "mcp-server",
 	Short:  "Run as an MCP server (internal use)",
 	Hidden: true, // Internal command, not for direct user use
@@ -43,7 +43,7 @@ type ToolDefinition struct {
 	Schema      json.RawMessage `json:"schema"`
 }
 
-func runMCPServer(cmd *cobra.Command, args []string) error {
+func runMCPServer(cmd *cli.Command, args []string) error {
 	if mcpServerToolsJSON == "" {
 		return fmt.Errorf("--tools-json is required")
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/session"
@@ -89,7 +89,7 @@ func TestSessionsAudioFlagForwarding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			must.NoErr(t, sessionsShareCmd.Flags().Set("include-audio", tc.flag))
 			sessionsShareNew = tc.newShare
-			command := &cobra.Command{}
+			command := &cli.Command{}
 			var output, notices bytes.Buffer
 			command.SetOut(&output)
 			command.SetErr(&notices)
@@ -187,7 +187,7 @@ func testSessionsAudioOmissions(t *testing.T, sessionID string) {
 			}
 			sessionsShareNew = true
 			sessionsShareIncludeAudio, sessionsExportIncludeAudio = true, true
-			command := &cobra.Command{}
+			command := &cli.Command{}
 			var output, notices bytes.Buffer
 			command.SetOut(&output)
 			command.SetErr(&notices)

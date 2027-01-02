@@ -5,14 +5,14 @@ import (
 	"os"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/terminalpolicy"
 	tuisessions "github.com/term-llm/term-llm/internal/tui/sessions"
 	"github.com/term-llm/term-llm/internal/ui"
 	"golang.org/x/term"
 )
 
-func (a App) Browse(cmd *cobra.Command, args []string) error {
+func (a App) Browse(cmd *cli.Command, args []string) error {
 	if !terminalpolicy.Interactive(os.Stdin, os.Stdout) {
 		return a.List(cmd, args)
 	}

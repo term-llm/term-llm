@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strconv"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	pprofserver "github.com/term-llm/term-llm/internal/pprof"
 )
 
@@ -25,7 +25,7 @@ func init() {
 	pprofCPUCmd.Flags().IntVarP(&pprofDuration, "duration", "d", 30, "Profile duration in seconds")
 }
 
-var pprofCmd = &cobra.Command{
+var pprofCmd = &cli.Command{
 	Use:   "pprof",
 	Short: "Connect to running pprof debug server",
 	Long: `Connect to a running term-llm pprof debug server.
@@ -46,12 +46,12 @@ The port is auto-discovered from the registry file, or specify explicitly:
   term-llm pprof cpu 6060`,
 }
 
-var pprofCPUCmd = &cobra.Command{
+var pprofCPUCmd = &cli.Command{
 	Use:   "cpu [PORT]",
 	Short: "Capture CPU profile",
 	Long:  "Capture a CPU profile using go tool pprof. Default duration is 30 seconds.",
-	Args:  cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.MaximumNArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		port, err := resolvePort(args)
 		if err != nil {
 			return err
@@ -64,12 +64,12 @@ var pprofCPUCmd = &cobra.Command{
 	},
 }
 
-var pprofHeapCmd = &cobra.Command{
+var pprofHeapCmd = &cli.Command{
 	Use:   "heap [PORT]",
 	Short: "Capture heap profile",
 	Long:  "Capture a memory allocation profile using go tool pprof.",
-	Args:  cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.MaximumNArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		port, err := resolvePort(args)
 		if err != nil {
 			return err
@@ -80,12 +80,12 @@ var pprofHeapCmd = &cobra.Command{
 	},
 }
 
-var pprofGoroutineCmd = &cobra.Command{
+var pprofGoroutineCmd = &cli.Command{
 	Use:   "goroutine [PORT]",
 	Short: "Dump goroutine stacks",
 	Long:  "Dump all goroutine stack traces in human-readable format.",
-	Args:  cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.MaximumNArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		port, err := resolvePort(args)
 		if err != nil {
 			return err
@@ -96,12 +96,12 @@ var pprofGoroutineCmd = &cobra.Command{
 	},
 }
 
-var pprofBlockCmd = &cobra.Command{
+var pprofBlockCmd = &cli.Command{
 	Use:   "block [PORT]",
 	Short: "Capture blocking profile",
 	Long:  "Capture a blocking profile using go tool pprof.",
-	Args:  cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.MaximumNArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		port, err := resolvePort(args)
 		if err != nil {
 			return err
@@ -112,12 +112,12 @@ var pprofBlockCmd = &cobra.Command{
 	},
 }
 
-var pprofMutexCmd = &cobra.Command{
+var pprofMutexCmd = &cli.Command{
 	Use:   "mutex [PORT]",
 	Short: "Capture mutex contention profile",
 	Long:  "Capture a mutex contention profile using go tool pprof.",
-	Args:  cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.MaximumNArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		port, err := resolvePort(args)
 		if err != nil {
 			return err
@@ -128,12 +128,12 @@ var pprofMutexCmd = &cobra.Command{
 	},
 }
 
-var pprofWebCmd = &cobra.Command{
+var pprofWebCmd = &cli.Command{
 	Use:   "web [PORT]",
 	Short: "Open pprof index in browser",
 	Long:  "Open the pprof index page in your default web browser.",
-	Args:  cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.MaximumNArgs(1),
+	RunE: func(cmd *cli.Command, args []string) error {
 		port, err := resolvePort(args)
 		if err != nil {
 			return err

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/providerusage"
 	"github.com/term-llm/term-llm/internal/providerhttp"
@@ -81,9 +81,9 @@ var (
 	cursorUsageEndpoint    = cursorBinUsageURL
 )
 
-func validateCursorBinUsageFlags(cmd interface{ Flags() *pflag.FlagSet }) error {
+func validateCursorBinUsageFlags(cmd interface{ Flags() *cli.FlagSet }) error {
 	var incompatible []string
-	cmd.Flags().Visit(func(flag *pflag.Flag) {
+	cmd.Flags().Visit(func(flag *cli.Flag) {
 		if flag.Name != "provider" && flag.Name != "json" {
 			incompatible = append(incompatible, "--"+flag.Name)
 		}

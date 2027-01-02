@@ -4,8 +4,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/ask"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	runpkg "github.com/term-llm/term-llm/internal/run"
 	"github.com/term-llm/term-llm/internal/signal"
@@ -57,7 +57,7 @@ var (
 	askSessionOrigin string
 )
 
-var askCmd = &cobra.Command{
+var askCmd = &cli.Command{
 	Use:   "ask [@agent] <question>",
 	Short: "Ask a question and stream the answer",
 	Long: `Ask the LLM a question and receive a streaming response.
@@ -87,7 +87,7 @@ Line range syntax for files:
   main.go:11-22 - Include only lines 11-22
   main.go:11-   - Include lines 11 to end of file
   main.go:-22   - Include lines 1-22`,
-	Args:              cobra.MinimumNArgs(0),
+	Args:              cli.MinimumNArgs(0),
 	RunE:              runAsk,
 	ValidArgsFunction: AtAgentCompletion,
 }
@@ -145,14 +145,14 @@ func init() {
 	rootCmd.AddCommand(askCmd)
 }
 
-func runAsk(cmd *cobra.Command, args []string) error {
+func runAsk(cmd *cli.Command, args []string) error {
 	ctx, stop := signal.NotifyContext()
 	defer stop()
 	opts, deps := captureAskInvocation(cmd)
 	return ask.Run(ctx, args, opts, deps)
 }
 
-func captureAskInvocation(cmd *cobra.Command) (ask.Options, ask.Dependencies) {
+func captureAskInvocation(cmd *cli.Command) (ask.Options, ask.Dependencies) {
 	opts := ask.Options{
 		User:            askUser,
 		SessionOrigin:   askSessionOrigin,
@@ -201,7 +201,7 @@ func captureAskInvocation(cmd *cobra.Command) (ask.Options, ask.Dependencies) {
 	stdin := cmd.InOrStdin()
 	hasStdin := ask.ReaderHasStdin(stdin)
 	// Capture CLI arbitration now, but defer errors/config resolution to startup.
-	cli, cliErr := approvalModeFromCommand(cmd, opts.Approval, opts.Auto, opts.Yolo)
+	cliMode, cliErr := approvalModeFromCommand(cmd, opts.Approval, opts.Auto, opts.Yolo)
 	deps := ask.Dependencies{
 		Stdin: stdin, HasStdin: hasStdin, Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
 		Interactive:  func() bool { return terminalpolicy.Interactive(os.Stdin, os.Stdout) },
@@ -212,7 +212,7 @@ func captureAskInvocation(cmd *cobra.Command) (ask.Options, ask.Dependencies) {
 			if cliErr != nil {
 				return resolvedApprovalMode{}, cliErr
 			}
-			return resolveApprovalMode(approvalModeResolutionInput{Surface: approvalSurfaceAsk, Config: cfg, CLI: cli})
+			return resolveApprovalMode(approvalModeResolutionInput{Surface: approvalSurfaceAsk, Config: cfg, CLI: cliMode})
 		},
 	}
 	return opts, deps

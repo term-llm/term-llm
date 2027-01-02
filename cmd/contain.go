@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/contain"
 	"golang.org/x/term"
 )
@@ -24,7 +24,7 @@ var containNewNoInput bool
 var containImageSyncForce bool
 var containShellUser string
 
-var containCmd = &cobra.Command{
+var containCmd = &cli.Command{
 	Use:   "contain",
 	Short: "Manage Docker Compose backed workspaces",
 	Long: `Manage named global workspaces backed by Docker Compose.
@@ -34,11 +34,11 @@ compose.yaml as the source of truth. Phase 1 shells out to local docker compose
 and does not integrate with LLMs.`,
 }
 
-var containNewCmd = &cobra.Command{
+var containNewCmd = &cli.Command{
 	Use:   "new <name>",
 	Short: "Create a new Docker Compose workspace from a deterministic template",
 	Args:  requireContainNameArg,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		name := args[0]
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -63,37 +63,37 @@ var containNewCmd = &cobra.Command{
 	},
 }
 
-var containStartCmd = &cobra.Command{
+var containStartCmd = &cli.Command{
 	Use:               "start <name>",
 	Short:             "Start an existing contain workspace, creating containers if needed",
 	Args:              requireContainNameArg,
 	ValidArgsFunction: containWorkspaceNameCompletion,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		return contain.Start(cmd.Context(), containRunner, args[0], cmd.OutOrStdout(), cmd.ErrOrStderr())
 	},
 }
 
-var containRestartCmd = &cobra.Command{
+var containRestartCmd = &cli.Command{
 	Use:               "restart <name>",
 	Short:             "Restart a contain workspace",
 	Args:              requireContainNameArg,
 	ValidArgsFunction: containWorkspaceNameCompletion,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		return contain.Restart(cmd.Context(), containRunner, args[0], cmd.OutOrStdout(), cmd.ErrOrStderr())
 	},
 }
 
-var containStopCmd = &cobra.Command{
+var containStopCmd = &cli.Command{
 	Use:               "stop <name>",
 	Short:             "Stop a contain workspace without deleting resources",
 	Args:              requireContainNameArg,
 	ValidArgsFunction: containWorkspaceNameCompletion,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		return contain.Stop(cmd.Context(), containRunner, args[0], cmd.OutOrStdout(), cmd.ErrOrStderr())
 	},
 }
 
-var containRmCmd = &cobra.Command{
+var containRmCmd = &cli.Command{
 	Use:   "rm <name>",
 	Short: "Permanently remove a contain workspace, including Compose-managed volumes",
 	Long: `Permanently remove a contain workspace.
@@ -103,7 +103,7 @@ then deletes the workspace config directory under ~/.config/term-llm/containers.
 This is destructive and cannot be undone. You must type YES to continue.`,
 	Args:              requireContainNameArg,
 	ValidArgsFunction: containWorkspaceNameCompletion,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		name := args[0]
 		dir, err := contain.ContainerDir(name)
 		if err != nil {
@@ -128,7 +128,7 @@ This is destructive and cannot be undone. You must type YES to continue.`,
 	},
 }
 
-var containRebuildCmd = &cobra.Command{
+var containRebuildCmd = &cli.Command{
 	Use:   "rebuild <name>",
 	Short: "Rebuild workspace images and recreate containers without deleting volumes",
 	Long: `Rebuild workspace images and recreate containers without deleting volumes.
@@ -138,16 +138,16 @@ This runs docker compose build --pull --no-cache, then docker compose up -d
 changed, or a Dockerfile installs a moving target such as @latest.`,
 	Args:              requireContainNameArg,
 	ValidArgsFunction: containWorkspaceNameCompletion,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		return contain.Rebuild(cmd.Context(), containRunner, args[0], cmd.OutOrStdout(), cmd.ErrOrStderr())
 	},
 }
 
-var containLsCmd = &cobra.Command{
+var containLsCmd = &cli.Command{
 	Use:   "ls",
 	Short: "List contain workspaces and labelled Docker containers",
-	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.NoArgs,
+	RunE: func(cmd *cli.Command, args []string) error {
 		entries, err := contain.List(cmd.Context(), containRunner, cmd.ErrOrStderr())
 		if err != nil {
 			return err
@@ -156,20 +156,20 @@ var containLsCmd = &cobra.Command{
 	},
 }
 
-var containExecCmd = &cobra.Command{
+var containExecCmd = &cli.Command{
 	Use:                "exec <name> [cmd...]",
 	Short:              "Run a command in a contain workspace service",
 	Long:               "Run a command in a contain workspace service. Host PRIMARY selection proxying is disabled by default; set TERM_LLM_ENABLE_PRIMARY_SELECTION_PROXY=1 to opt in for trusted interactive commands.",
 	DisableFlagParsing: true,
 	Args:               requireContainNameArgAllowCommand,
 	ValidArgsFunction:  containExecArgCompletion,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		cmdArgs := args[1:]
 		return contain.Exec(cmd.Context(), containRunner, args[0], cmdArgs, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 	},
 }
 
-var containShellCmd = &cobra.Command{
+var containShellCmd = &cli.Command{
 	Use:   "shell <name>",
 	Short: "Open the configured shell in a contain workspace service",
 	Long: `Open the configured shell in a contain workspace service. Use --user/-u to
@@ -182,7 +182,7 @@ interactive sessions, set TERM_LLM_ENABLE_PRIMARY_SELECTION_PROXY=1 before
 running this command.`,
 	Args:              requireContainNameArg,
 	ValidArgsFunction: containWorkspaceNameCompletion,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		user, err := cmd.Flags().GetString("user")
 		if err != nil {
 			return err
@@ -191,11 +191,11 @@ running this command.`,
 	},
 }
 
-var containTemplatesCmd = &cobra.Command{
+var containTemplatesCmd = &cli.Command{
 	Use:   "templates",
 	Short: "List built-in contain templates",
-	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args:  cli.NoArgs,
+	RunE: func(cmd *cli.Command, args []string) error {
 		for _, name := range contain.BuiltinTemplateNames() {
 			desc := ""
 			switch name {
@@ -214,21 +214,21 @@ var containTemplatesCmd = &cobra.Command{
 	},
 }
 
-var containImageCmd = &cobra.Command{
+var containImageCmd = &cli.Command{
 	Use:   "image",
 	Short: "Manage contain image assets",
 }
 
-var containImageSyncCmd = &cobra.Command{
+var containImageSyncCmd = &cli.Command{
 	Use:   "sync [image]",
 	Short: "Write managed contain image assets into the config directory",
-	Args: func(cmd *cobra.Command, args []string) error {
+	Args: func(cmd *cli.Command, args []string) error {
 		if len(args) > 1 {
 			return fmt.Errorf("unexpected extra image argument(s): %s", strings.Join(args[1:], " "))
 		}
 		return nil
 	},
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		image := "agent"
 		if len(args) == 1 {
 			image = args[0]
@@ -245,7 +245,7 @@ var containImageSyncCmd = &cobra.Command{
 	},
 }
 
-func requireContainNameArg(cmd *cobra.Command, args []string) error {
+func requireContainNameArg(cmd *cli.Command, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("expecting workspace name: %s <name>", cmd.CommandPath())
 	}
@@ -255,20 +255,20 @@ func requireContainNameArg(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func requireContainNameArgAllowCommand(cmd *cobra.Command, args []string) error {
+func requireContainNameArgAllowCommand(cmd *cli.Command, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("expecting workspace name: %s <name> [cmd...]", cmd.CommandPath())
 	}
 	return nil
 }
 
-func containWorkspaceNameCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func containWorkspaceNameCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) > 0 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 	entries, err := contain.Definitions()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 	var completions []string
 	for _, entry := range entries {
@@ -276,17 +276,17 @@ func containWorkspaceNameCompletion(cmd *cobra.Command, args []string, toComplet
 			completions = append(completions, entry.Name+"\t"+containWorkspaceCompletionDescription(entry))
 		}
 	}
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }
 
-func containExecArgCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func containExecArgCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) == 0 {
 		return containWorkspaceNameCompletion(cmd, args, toComplete)
 	}
 	if len(args) > 1 || args[0] == "--" {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
-	return containExecRecipeCompletion(args[0], toComplete), cobra.ShellCompDirectiveNoFileComp
+	return containExecRecipeCompletion(args[0], toComplete), cli.ShellCompDirectiveNoFileComp
 }
 
 func containExecRecipeCompletion(name, toComplete string) []string {
@@ -327,7 +327,7 @@ func containWorkspaceCompletionDescription(entry contain.ListEntry) string {
 	return "contain workspace"
 }
 
-func containTemplateFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func containTemplateFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	var completions []string
 	for _, name := range contain.BuiltinTemplateNames() {
 		if !strings.HasPrefix(name, toComplete) {
@@ -343,7 +343,7 @@ func containTemplateFlagCompletion(cmd *cobra.Command, args []string, toComplete
 		completions = append(completions, name+"\t"+desc)
 	}
 	// Do not disable file completion: --template also accepts file and directory paths.
-	return completions, cobra.ShellCompDirectiveDefault
+	return completions, cli.ShellCompDirectiveDefault
 }
 
 func parseContainSetFlags(values []string) (map[string]string, error) {
@@ -358,7 +358,7 @@ func parseContainSetFlags(values []string) (map[string]string, error) {
 	return out, nil
 }
 
-func printContainWebUIInfo(cmd *cobra.Command, name string) {
+func printContainWebUIInfo(cmd *cli.Command, name string) {
 	dir, err := contain.ContainerDir(name)
 	if err != nil {
 		return
@@ -387,7 +387,7 @@ func printContainWebUIInfo(cmd *cobra.Command, name string) {
 	fmt.Fprintf(cmd.OutOrStdout(), "  Web UI bearer token: %s\n", token)
 }
 
-func printContainNextSteps(cmd *cobra.Command, name string, started bool) {
+func printContainNextSteps(cmd *cli.Command, name string, started bool) {
 	fmt.Fprintln(cmd.OutOrStdout())
 	fmt.Fprintln(cmd.OutOrStdout(), "Next steps:")
 	if !started {
@@ -404,7 +404,7 @@ func printContainNextSteps(cmd *cobra.Command, name string, started bool) {
 	printContainAuthSeedHints(cmd, name)
 }
 
-func printContainAuthSeedHints(cmd *cobra.Command, name string) {
+func printContainAuthSeedHints(cmd *cli.Command, name string) {
 	dir, err := contain.ContainerDir(name)
 	if err != nil {
 		return
@@ -439,7 +439,7 @@ func hasContainExecRecipe(name, recipeName string) bool {
 	return ok
 }
 
-func promptAndMaybeStartContainWorkspace(cmd *cobra.Command, name string) (bool, error) {
+func promptAndMaybeStartContainWorkspace(cmd *cli.Command, name string) (bool, error) {
 	if containNewNoInput || !containCommandInputIsTerminal(cmd) {
 		return false, nil
 	}
@@ -456,7 +456,7 @@ func promptAndMaybeStartContainWorkspace(cmd *cobra.Command, name string) (bool,
 	return false, nil
 }
 
-func containCommandInputIsTerminal(cmd *cobra.Command) bool {
+func containCommandInputIsTerminal(cmd *cli.Command) bool {
 	return containInputIsTerminal(cmd.InOrStdin())
 }
 

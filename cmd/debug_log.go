@@ -10,13 +10,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/debuglog"
 	"gopkg.in/yaml.v3"
 )
 
-var debugLogCmd = &cobra.Command{
+var debugLogCmd = &cli.Command{
 	Use:   "debug-log",
 	Short: "Manage debug logs",
 	Long: `View, search, and manage LLM debug logs.
@@ -95,7 +95,7 @@ func init() {
 	debugLogExportCmd.Flags().BoolVar(&debugLogRaw, "raw", false, "Export as JSONL (redacted unless --redact=false)")
 }
 
-var debugLogListCmd = &cobra.Command{
+var debugLogListCmd = &cli.Command{
 	Use:   "list",
 	Short: "List recent debug sessions",
 	Long: `List recent debug sessions with summary information.
@@ -106,7 +106,7 @@ Examples:
 	RunE: debugLogList,
 }
 
-var debugLogShowCmd = &cobra.Command{
+var debugLogShowCmd = &cli.Command{
 	Use:   "show [session]",
 	Short: "View a debug session",
 	Long: `View a debug session in human-readable format.
@@ -122,11 +122,11 @@ Examples:
   term-llm debug-log show 1         # by number
   term-llm debug-log show --tools   # with tool details
   term-llm debug-log show --raw     # raw JSONL output`,
-	Args: cobra.MaximumNArgs(1),
+	Args: cli.MaximumNArgs(1),
 	RunE: debugLogShow,
 }
 
-var debugLogTailCmd = &cobra.Command{
+var debugLogTailCmd = &cli.Command{
 	Use:   "tail [session]",
 	Short: "Live tail of a debug session",
 	Long: `Watch a debug session in real-time, showing new entries as they arrive.
@@ -139,11 +139,11 @@ Examples:
   term-llm debug-log tail           # tail most recent session
   term-llm debug-log tail -f        # follow for new entries (default)
   term-llm debug-log tail --no-follow  # show current content and exit`,
-	Args: cobra.MaximumNArgs(1),
+	Args: cli.MaximumNArgs(1),
 	RunE: debugLogTail,
 }
 
-var debugLogSearchCmd = &cobra.Command{
+var debugLogSearchCmd = &cli.Command{
 	Use:   "search [query]",
 	Short: "Search across debug sessions",
 	Long: `Search for text across all debug sessions.
@@ -156,7 +156,7 @@ Examples:
 	RunE: debugLogSearch,
 }
 
-var debugLogCleanCmd = &cobra.Command{
+var debugLogCleanCmd = &cli.Command{
 	Use:   "clean",
 	Short: "Remove old debug logs",
 	Long: `Remove old debug logs to free up disk space.
@@ -171,7 +171,7 @@ Examples:
 	RunE: debugLogClean,
 }
 
-var debugLogExportCmd = &cobra.Command{
+var debugLogExportCmd = &cli.Command{
 	Use:   "export [session]",
 	Short: "Export a session for sharing",
 	Long: `Export a debug session as diagnostic metadata for sharing or bug reports.
@@ -192,11 +192,11 @@ Examples:
   term-llm debug-log export 1 --markdown      # metadata as markdown
   term-llm debug-log export 1 --raw           # metadata as JSONL, not a byte copy
   term-llm debug-log export 1 --raw --redact=false > private.jsonl`,
-	Args: cobra.MaximumNArgs(1),
+	Args: cli.MaximumNArgs(1),
 	RunE: debugLogExport,
 }
 
-var debugLogPathCmd = &cobra.Command{
+var debugLogPathCmd = &cli.Command{
 	Use:   "path",
 	Short: "Show debug logs directory path",
 	Long: `Print the debug logs directory path.
@@ -206,21 +206,21 @@ Useful for scripting:
 	RunE: debugLogPath,
 }
 
-var debugLogEnableCmd = &cobra.Command{
+var debugLogEnableCmd = &cli.Command{
 	Use:   "enable",
 	Short: "Enable debug logging",
 	Long:  `Enable debug logging without editing the config file.`,
 	RunE:  debugLogEnable,
 }
 
-var debugLogDisableCmd = &cobra.Command{
+var debugLogDisableCmd = &cli.Command{
 	Use:   "disable",
 	Short: "Disable debug logging",
 	Long:  `Disable debug logging without editing the config file.`,
 	RunE:  debugLogDisable,
 }
 
-var debugLogStatusCmd = &cobra.Command{
+var debugLogStatusCmd = &cli.Command{
 	Use:   "status",
 	Short: "Show debug logging status",
 	Long:  `Show the current status of debug logging.`,
@@ -228,7 +228,7 @@ var debugLogStatusCmd = &cobra.Command{
 }
 
 // debugLogList lists recent debug sessions
-func debugLogList(cmd *cobra.Command, args []string) error {
+func debugLogList(cmd *cli.Command, args []string) error {
 	dir := getDebugLogDir()
 
 	sessions, err := debuglog.ListSessions(dir)
@@ -253,7 +253,7 @@ func debugLogList(cmd *cobra.Command, args []string) error {
 }
 
 // debugLogShow shows a specific session
-func debugLogShow(cmd *cobra.Command, args []string) error {
+func debugLogShow(cmd *cli.Command, args []string) error {
 	dir := getDebugLogDir()
 
 	// Determine session to show
@@ -306,7 +306,7 @@ func debugLogShow(cmd *cobra.Command, args []string) error {
 }
 
 // debugLogTail tails a session file
-func debugLogTail(cmd *cobra.Command, args []string) error {
+func debugLogTail(cmd *cli.Command, args []string) error {
 	dir := getDebugLogDir()
 
 	// Determine which session to tail
@@ -352,7 +352,7 @@ func debugLogTail(cmd *cobra.Command, args []string) error {
 }
 
 // debugLogSearch searches across sessions
-func debugLogSearch(cmd *cobra.Command, args []string) error {
+func debugLogSearch(cmd *cli.Command, args []string) error {
 	dir := getDebugLogDir()
 
 	query := ""
@@ -397,7 +397,7 @@ func debugLogSearch(cmd *cobra.Command, args []string) error {
 }
 
 // debugLogClean removes old log files
-func debugLogClean(cmd *cobra.Command, args []string) error {
+func debugLogClean(cmd *cli.Command, args []string) error {
 	dir := getDebugLogDir()
 
 	entries, err := os.ReadDir(dir)
@@ -456,7 +456,7 @@ func debugLogClean(cmd *cobra.Command, args []string) error {
 }
 
 // debugLogExport exports a session
-func debugLogExport(cmd *cobra.Command, args []string) error {
+func debugLogExport(cmd *cli.Command, args []string) error {
 	dir := getDebugLogDir()
 
 	identifier := ""
@@ -493,13 +493,13 @@ func debugLogExport(cmd *cobra.Command, args []string) error {
 }
 
 // debugLogPath prints the debug log directory
-func debugLogPath(cmd *cobra.Command, args []string) error {
+func debugLogPath(cmd *cli.Command, args []string) error {
 	fmt.Println(getDebugLogDir())
 	return nil
 }
 
 // debugLogEnable enables debug logging
-func debugLogEnable(cmd *cobra.Command, args []string) error {
+func debugLogEnable(cmd *cli.Command, args []string) error {
 	if err := setDebugLogEnabled(true); err != nil {
 		return err
 	}
@@ -509,7 +509,7 @@ func debugLogEnable(cmd *cobra.Command, args []string) error {
 }
 
 // debugLogDisable disables debug logging
-func debugLogDisable(cmd *cobra.Command, args []string) error {
+func debugLogDisable(cmd *cli.Command, args []string) error {
 	if err := setDebugLogEnabled(false); err != nil {
 		return err
 	}
@@ -518,7 +518,7 @@ func debugLogDisable(cmd *cobra.Command, args []string) error {
 }
 
 // debugLogStatus shows the current status
-func debugLogStatus(cmd *cobra.Command, args []string) error {
+func debugLogStatus(cmd *cli.Command, args []string) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err

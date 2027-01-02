@@ -5,25 +5,25 @@ import (
 	"fmt"
 	appchat "github.com/term-llm/term-llm/internal/app/chat"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/termhost"
 )
 
 var lifecycleStatusJSON bool
 
-var lifecycleCmd = &cobra.Command{
+var lifecycleCmd = &cli.Command{
 	Use:   "lifecycle",
 	Short: "Inspect terminal-host lifecycle integration",
 }
 
-var lifecycleStatusCmd = &cobra.Command{
+var lifecycleStatusCmd = &cli.Command{
 	Use:   "status",
 	Short: "Explain detected and enabled lifecycle adapters",
 	Long: `Report terminal-host lifecycle discovery without publishing live state.
 
 The command does not invoke configured sinks or mutate host status.`,
-	Args: cobra.NoArgs,
+	Args: cli.NoArgs,
 	RunE: runLifecycleStatus,
 }
 
@@ -33,7 +33,7 @@ func init() {
 	lifecycleStatusCmd.Flags().BoolVar(&lifecycleStatusJSON, "json", false, "Output as JSON")
 }
 
-func runLifecycleStatus(cmd *cobra.Command, _ []string) error {
+func runLifecycleStatus(cmd *cli.Command, _ []string) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err

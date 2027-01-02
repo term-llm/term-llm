@@ -3,8 +3,8 @@ package cmd
 import (
 	"time"
 
-	"github.com/spf13/cobra"
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
+	"github.com/term-llm/term-llm/internal/cli"
 	memorydb "github.com/term-llm/term-llm/internal/memory"
 )
 
@@ -18,7 +18,7 @@ var (
 	memoryConsolidateSkipDecay      bool
 )
 
-var memoryConsolidateCmd = &cobra.Command{
+var memoryConsolidateCmd = &cli.Command{
 	Use:   "consolidate",
 	Short: "Safely consolidate changed memory into recent.md",
 	Long: `Safely consolidate changed memory fragments into the agent's current-state
@@ -41,7 +41,7 @@ func init() {
 	memoryConsolidateCmd.Flags().BoolVar(&memoryConsolidateSkipDecay, "no-decay-preview", false, "Skip the non-destructive decay preview")
 }
 
-func runMemoryConsolidate(cmd *cobra.Command, args []string) error {
+func runMemoryConsolidate(cmd *cli.Command, args []string) error {
 	return appmemory.Consolidate(appmemory.ConsolidateOptions{
 		Env:            memoryEnv(),
 		Apply:          memoryConsolidateApply,

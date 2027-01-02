@@ -13,9 +13,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/classify"
 	"github.com/term-llm/term-llm/internal/classify/backends"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/terminaltext"
 	"gopkg.in/yaml.v3"
@@ -28,7 +28,7 @@ type classifyDeps struct {
 	// newBackend constructs the selected provider's backend; nil uses
 	// backends.New.
 	newBackend backends.Factory
-	stdinData  func(*cobra.Command) bool
+	stdinData  func(*cli.Command) bool
 }
 
 type classifyOptions struct {
@@ -57,7 +57,7 @@ func init() {
 	rootCmd.AddCommand(newClassifyCmd(classifyDeps{}))
 }
 
-func newClassifyCmd(deps classifyDeps) *cobra.Command {
+func newClassifyCmd(deps classifyDeps) *cli.Command {
 	if deps.loadConfig == nil {
 		deps.loadConfig = config.Load
 	}
@@ -65,7 +65,7 @@ func newClassifyCmd(deps classifyDeps) *cobra.Command {
 		deps.stdinData = defaultClassifyStdinData
 	}
 	opts := &classifyOptions{sugarName: "result", format: "json"}
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "classify [state]",
 		Short: "Classify state with a classification provider",
 		Long: `Evaluate text, structured JSON, or images with a classification provider
@@ -83,18 +83,18 @@ a single choice, score, or noul. State and questions are sent to the configured 
   term-llm classify -p openai --image product.png --type noul --question "Is the product damaged?"
   term-llm classify -p cloudflare --model clef-flash "Checkout is down" --type noul --question "Is this urgent?"
   term-llm classify models`,
-		Args: cobra.ArbitraryArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Args: cli.ArbitraryArgs,
+		RunE: func(cmd *cli.Command, args []string) error {
 			return runClassify(cmd, args, opts, deps)
 		},
 	}
 	addClassifyFlags(cmd, opts)
 	modelsOpts := &classifyOptions{format: "table"}
-	modelsCmd := &cobra.Command{
+	modelsCmd := &cli.Command{
 		Use:   "models",
 		Short: "List models for the selected classification provider",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Args:  cli.NoArgs,
+		RunE: func(cmd *cli.Command, args []string) error {
 			return runClassifyModels(cmd, modelsOpts, deps)
 		},
 	}
@@ -103,7 +103,7 @@ a single choice, score, or noul. State and questions are sent to the configured 
 	return cmd
 }
 
-func addClassifyFlags(cmd *cobra.Command, opts *classifyOptions) {
+func addClassifyFlags(cmd *cli.Command, opts *classifyOptions) {
 	cmd.Flags().StringVarP(&opts.stateFile, "file", "f", "", "Read state from file ('-' for stdin)")
 	cmd.Flags().BoolVar(&opts.stateJSON, "state-json", false, "Treat state input as JSON instead of a JSON string")
 	cmd.Flags().StringVarP(&opts.questionsFile, "questions", "q", "", "Questions JSON/YAML file ('-' for stdin when state is not stdin)")
@@ -125,7 +125,7 @@ func addClassifyFlags(cmd *cobra.Command, opts *classifyOptions) {
 	addClassifyConnectionOutputFlags(cmd, opts, true)
 }
 
-func addClassifyConnectionOutputFlags(cmd *cobra.Command, opts *classifyOptions, valueFormat bool) {
+func addClassifyConnectionOutputFlags(cmd *cli.Command, opts *classifyOptions, valueFormat bool) {
 	cmd.Flags().StringVarP(&opts.provider, "provider", "p", "", "Classification provider (defaults to classify.default_provider)")
 	registerClassifyCompletion(cmd, "provider", classifyProviderCompletion)
 	if valueFormat {
@@ -147,7 +147,7 @@ func addClassifyConnectionOutputFlags(cmd *cobra.Command, opts *classifyOptions,
 	}
 }
 
-func runClassify(cmd *cobra.Command, args []string, opts *classifyOptions, deps classifyDeps) error {
+func runClassify(cmd *cli.Command, args []string, opts *classifyOptions, deps classifyDeps) error {
 	if err := validateClassifyFormat(opts.format, true); err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func runClassify(cmd *cobra.Command, args []string, opts *classifyOptions, deps 
 	return writeClassifyOutput(cmd, opts.output, out)
 }
 
-func runClassifyModels(cmd *cobra.Command, opts *classifyOptions, deps classifyDeps) error {
+func runClassifyModels(cmd *cli.Command, opts *classifyOptions, deps classifyDeps) error {
 	if err := validateClassifyFormat(opts.format, false); err != nil {
 		return err
 	}
@@ -245,7 +245,7 @@ func openClassifyBackend(cfg *config.Config, opts *classifyOptions, factory back
 	return backends.Open(provider, backends.Overrides{BaseURL: opts.baseURL, Timeout: opts.timeout}, factory)
 }
 
-func validateClassifyEarlyFlags(cmd *cobra.Command, opts *classifyOptions) error {
+func validateClassifyEarlyFlags(cmd *cli.Command, opts *classifyOptions) error {
 	if cmd.Flags().Changed("timeout") && opts.timeout <= 0 {
 		return errors.New("--timeout must be greater than 0")
 	}
@@ -264,7 +264,7 @@ func validateClassifyEarlyFlags(cmd *cobra.Command, opts *classifyOptions) error
 	return nil
 }
 
-func classifyState(cmd *cobra.Command, args []string, opts *classifyOptions, deps classifyDeps) (json.RawMessage, bool, error) {
+func classifyState(cmd *cli.Command, args []string, opts *classifyOptions, deps classifyDeps) (json.RawMessage, bool, error) {
 	positional := strings.TrimSpace(strings.Join(args, " ")) != ""
 	file := cmd.Flags().Changed("file")
 	stdinReservedForQuestions := cmd.Flags().Changed("questions") && opts.questionsFile == "-"
@@ -340,7 +340,7 @@ func encodeClassifyState(data []byte, stateJSON bool) (json.RawMessage, error) {
 	return encoded, nil
 }
 
-func classifyQuestions(cmd *cobra.Command, opts *classifyOptions, stateFromStdin bool) (map[string]classify.Question, error) {
+func classifyQuestions(cmd *cli.Command, opts *classifyOptions, stateFromStdin bool) (map[string]classify.Question, error) {
 	questionsChanged := cmd.Flags().Changed("questions")
 	sugarChanged := classifySugarChanged(cmd)
 	if questionsChanged && sugarChanged {
@@ -365,7 +365,7 @@ func classifyQuestions(cmd *cobra.Command, opts *classifyOptions, stateFromStdin
 	return nil, errors.New("questions are required via --questions or single-question flags")
 }
 
-func classifySugarChanged(cmd *cobra.Command) bool {
+func classifySugarChanged(cmd *cli.Command) bool {
 	for _, name := range []string{"type", "question", "name", "option", "level", "true-description", "false-description"} {
 		if cmd.Flags().Changed(name) {
 			return true
@@ -374,7 +374,7 @@ func classifySugarChanged(cmd *cobra.Command) bool {
 	return false
 }
 
-func buildSugarQuestion(cmd *cobra.Command, opts *classifyOptions) (map[string]classify.Question, error) {
+func buildSugarQuestion(cmd *cli.Command, opts *classifyOptions) (map[string]classify.Question, error) {
 	if !cmd.Flags().Changed("type") || strings.TrimSpace(opts.sugarType) == "" {
 		return nil, errors.New("--type is required for single-question mode")
 	}
@@ -404,7 +404,7 @@ func buildSugarQuestion(cmd *cobra.Command, opts *classifyOptions) (map[string]c
 	return map[string]classify.Question{opts.sugarName: q}, nil
 }
 
-func buildSugarChoice(cmd *cobra.Command, opts *classifyOptions, q *classify.Question) error {
+func buildSugarChoice(cmd *cli.Command, opts *classifyOptions, q *classify.Question) error {
 	if len(opts.sugarOptions) == 0 {
 		return errors.New("--type choice requires at least one --option")
 	}
@@ -431,7 +431,7 @@ func buildSugarChoice(cmd *cobra.Command, opts *classifyOptions, q *classify.Que
 	return nil
 }
 
-func buildSugarScore(cmd *cobra.Command, opts *classifyOptions, q *classify.Question) error {
+func buildSugarScore(cmd *cli.Command, opts *classifyOptions, q *classify.Question) error {
 	if len(opts.sugarLevels) < 2 {
 		return errors.New("--type score requires at least two --level values")
 	}
@@ -442,7 +442,7 @@ func buildSugarScore(cmd *cobra.Command, opts *classifyOptions, q *classify.Ques
 	return nil
 }
 
-func buildSugarNoul(cmd *cobra.Command, opts *classifyOptions, q *classify.Question) error {
+func buildSugarNoul(cmd *cli.Command, opts *classifyOptions, q *classify.Question) error {
 	if cmd.Flags().Changed("option") || cmd.Flags().Changed("level") {
 		return errors.New("noul questions do not accept --option or --level")
 	}
@@ -563,7 +563,7 @@ func yamlNodeToJSONValue(node *yaml.Node, depth int) (any, error) {
 	}
 }
 
-func readClassifyFileOrStdin(cmd *cobra.Command, path string) ([]byte, error) {
+func readClassifyFileOrStdin(cmd *cli.Command, path string) ([]byte, error) {
 	if path == "-" {
 		return readClassifyLimited(cmd.InOrStdin())
 	}
@@ -711,7 +711,7 @@ func classifyTableCell(s string) string {
 	return clean
 }
 
-func writeClassifyOutput(cmd *cobra.Command, path string, data []byte) error {
+func writeClassifyOutput(cmd *cli.Command, path string, data []byte) error {
 	if path != "" {
 		return os.WriteFile(path, data, 0600)
 	}
@@ -719,7 +719,7 @@ func writeClassifyOutput(cmd *cobra.Command, path string, data []byte) error {
 	return err
 }
 
-func defaultClassifyStdinData(cmd *cobra.Command) bool {
+func defaultClassifyStdinData(cmd *cli.Command) bool {
 	if cmd.InOrStdin() != os.Stdin {
 		return true
 	}
@@ -736,36 +736,36 @@ var (
 	classifyModelsFormats = []string{"json", "table"}
 )
 
-func registerClassifyCompletion(cmd *cobra.Command, flag string, fn func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective)) {
+func registerClassifyCompletion(cmd *cli.Command, flag string, fn func(*cli.Command, []string, string) ([]string, cli.ShellCompDirective)) {
 	if err := cmd.RegisterFlagCompletionFunc(flag, fn); err != nil {
 		panic("failed to register classify " + flag + " completion: " + err.Error())
 	}
 }
 
-func classifyStaticCompletion(values []string) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return func(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
-		return filterPrefix(values, prefix), cobra.ShellCompDirectiveNoFileComp
+func classifyStaticCompletion(values []string) func(*cli.Command, []string, string) ([]string, cli.ShellCompDirective) {
+	return func(_ *cli.Command, _ []string, prefix string) ([]string, cli.ShellCompDirective) {
+		return filterPrefix(values, prefix), cli.ShellCompDirectiveNoFileComp
 	}
 }
 
-func classifyNoCompletion(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return nil, cobra.ShellCompDirectiveNoFileComp
+func classifyNoCompletion(*cli.Command, []string, string) ([]string, cli.ShellCompDirective) {
+	return nil, cli.ShellCompDirectiveNoFileComp
 }
 
-func classifyProviderCompletion(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+func classifyProviderCompletion(_ *cli.Command, _ []string, prefix string) ([]string, cli.ShellCompDirective) {
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
-	return filterPrefix(cfg.Classify.ProviderNames(), prefix), cobra.ShellCompDirectiveNoFileComp
+	return filterPrefix(cfg.Classify.ProviderNames(), prefix), cli.ShellCompDirectiveNoFileComp
 }
 
 // classifyModelCompletion offers the models reachable without a network call:
 // the selected provider's configured model plus the built-in default.
-func classifyModelCompletion(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+func classifyModelCompletion(cmd *cli.Command, _ []string, prefix string) ([]string, cli.ShellCompDirective) {
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 	models := []string{config.DefaultTypeSafeModel}
 	selected, _ := cmd.Flags().GetString("provider")
@@ -775,10 +775,10 @@ func classifyModelCompletion(cmd *cobra.Command, _ []string, prefix string) ([]s
 			models = append(models, model)
 		}
 	}
-	return filterPrefix(sortedUniqueStrings(models), prefix), cobra.ShellCompDirectiveNoFileComp
+	return filterPrefix(sortedUniqueStrings(models), prefix), cli.ShellCompDirectiveNoFileComp
 }
 
-func classifyBaseURLCompletion(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+func classifyBaseURLCompletion(cmd *cli.Command, _ []string, prefix string) ([]string, cli.ShellCompDirective) {
 	urls := []string{config.DefaultTypeSafeBaseURL}
 	if cfg, err := config.Load(); err == nil {
 		selected, _ := cmd.Flags().GetString("provider")
@@ -789,31 +789,31 @@ func classifyBaseURLCompletion(cmd *cobra.Command, _ []string, prefix string) ([
 			}
 		}
 	}
-	return filterPrefix(sortedUniqueStrings(urls), prefix), cobra.ShellCompDirectiveNoFileComp
+	return filterPrefix(sortedUniqueStrings(urls), prefix), cli.ShellCompDirectiveNoFileComp
 }
 
 // classifyAnswerCompletion suggests the ids that the current flags request:
 // the question map from --questions, or the single --name id. Once --questions
 // is present it is the only source of answer ids, because --name cannot be
 // combined with it.
-func classifyAnswerCompletion(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+func classifyAnswerCompletion(cmd *cli.Command, _ []string, prefix string) ([]string, cli.ShellCompDirective) {
 	if cmd.Flags().Changed("questions") {
 		path, _ := cmd.Flags().GetString("questions")
 		questions, err := readCompletionQuestions(path)
 		if err != nil {
-			return nil, cobra.ShellCompDirectiveNoFileComp
+			return nil, cli.ShellCompDirectiveNoFileComp
 		}
 		ids := make([]string, 0, len(questions))
 		for id := range questions {
 			ids = append(ids, id)
 		}
-		return filterPrefix(sortedUniqueStrings(ids), prefix), cobra.ShellCompDirectiveNoFileComp
+		return filterPrefix(sortedUniqueStrings(ids), prefix), cli.ShellCompDirectiveNoFileComp
 	}
 	name, _ := cmd.Flags().GetString("name")
 	if strings.TrimSpace(name) == "" {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
-	return filterPrefix([]string{name}, prefix), cobra.ShellCompDirectiveNoFileComp
+	return filterPrefix([]string{name}, prefix), cli.ShellCompDirectiveNoFileComp
 }
 
 // readCompletionQuestions parses a questions file for shell completion. Unlike

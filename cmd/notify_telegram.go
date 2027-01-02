@@ -3,15 +3,15 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/spf13/cobra"
 	appnotify "github.com/term-llm/term-llm/internal/app/notify"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
-var notifyTelegramCmd = &cobra.Command{
+var notifyTelegramCmd = &cli.Command{
 	Use:               "telegram --chat-id <id> <message>",
 	Short:             "Send a Telegram message and log it to the session store",
 	Args:              validateNotifyMessage,
-	ValidArgsFunction: cobra.NoFileCompletions,
+	ValidArgsFunction: cli.NoFileCompletions,
 	RunE:              runNotifyTelegram,
 }
 
@@ -27,7 +27,7 @@ func init() {
 	notifyCmd.AddCommand(notifyTelegramCmd)
 }
 
-func runNotifyTelegram(cmd *cobra.Command, args []string) error {
+func runNotifyTelegram(cmd *cli.Command, args []string) error {
 	return appnotify.RunTelegram(cmd.Context(), notifyDeps(), appnotify.TelegramOptions{
 		Message:   args[0],
 		ChatID:    notifyTelegramChatID,

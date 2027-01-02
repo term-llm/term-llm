@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 	"github.com/term-llm/term-llm/internal/userservice"
 )
@@ -76,7 +76,7 @@ func TestRegisterOnly(t *testing.T) {
 					return nil, nil
 				}
 			}
-			cmd := &cobra.Command{}
+			cmd := &cli.Command{}
 			cmd.SetContext(t.Context())
 			var out strings.Builder
 			cmd.SetOut(&out)

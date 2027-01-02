@@ -65,4 +65,19 @@ func TestRootHelpShowsExamplesAtBottom(t *testing.T) {
 	if !strings.HasSuffix(help, examplesHeading+rootExamples+"\n") {
 		t.Fatalf("Examples are not the final help section\nhelp:\n%s", help)
 	}
+	for _, section := range []string{
+		"Core Commands:\n",
+		"Media Commands:\n",
+		"Agents, Skills & Memory:\n",
+		"Serve, Containers & Automation:\n",
+		"Providers, Auth & Config:\n",
+		"Diagnostics & Maintenance:\n",
+	} {
+		if !strings.Contains(help, section) {
+			t.Fatalf("root help missing grouped section %q\nhelp:\n%s", section, help)
+		}
+	}
+	if strings.Contains(help, "Additional Commands:\n") {
+		t.Fatalf("root help has ungrouped commands:\n%s", help)
+	}
 }

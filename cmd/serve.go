@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	appserve "github.com/term-llm/term-llm/internal/app/serve"
+	"github.com/term-llm/term-llm/internal/cli"
 	platform "github.com/term-llm/term-llm/internal/serve"
 )
 
-var serveCmd = &cobra.Command{
+var serveCmd = &cli.Command{
 	Use:   "serve <platform> [platform...]",
 	Short: "Run the agent as a server (web, api, jobs, Telegram, or any combination)",
 	Long: `Run term-llm as a server on one or more platforms simultaneously.
@@ -72,7 +72,7 @@ func init() {
 	bindServeFlags(serveCmd, &serveFlags)
 }
 
-func bindServeFlags(cmd *cobra.Command, opts *ServeOptions) {
+func bindServeFlags(cmd *cli.Command, opts *ServeOptions) {
 	cmd.Flags().StringVar(&opts.IdentityHeader, "identity-header", "", "Trusted proxy header containing a stable user ID (display attribution only)")
 	cmd.Flags().StringVar(&opts.IdentityNameHeader, "identity-name-header", "", "Trusted proxy header containing the display name")
 	cmd.Flags().StringVar(&opts.IdentityEmailHeader, "identity-email-header", "", "Trusted proxy header containing the email address")
@@ -146,7 +146,7 @@ func bindServeFlags(cmd *cobra.Command, opts *ServeOptions) {
 		})
 }
 
-func servePlatformCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func servePlatformCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	platforms := []string{
 		"web\tHTTP server with chat UI",
 		"api\tHTTP server with API endpoints only (no UI)",
@@ -166,10 +166,10 @@ func servePlatformCompletion(cmd *cobra.Command, args []string, toComplete strin
 			completions = append(completions, p)
 		}
 	}
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }
 
-func runServe(cmd *cobra.Command, args []string) error {
+func runServe(cmd *cli.Command, args []string) error {
 	if err := validatePasskeySessionFlags(cmd.Flags(), serveFlags.AuthMode); err != nil {
 		return err
 	}

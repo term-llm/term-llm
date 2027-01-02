@@ -9,14 +9,14 @@ import (
 	appserve "github.com/term-llm/term-llm/internal/app/serve"
 	"github.com/term-llm/term-llm/internal/config"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 type serveMCPOptions = appserve.MCPOptions
 
 var serveMCPFlags serveMCPOptions
 
-var serveMCPCmd = &cobra.Command{
+var serveMCPCmd = &cli.Command{
 	Use:   "mcp",
 	Short: "Run an MCP server exposing term-llm tools over HTTP",
 	Long: `Start an MCP (Model Context Protocol) server that exposes term-llm's
@@ -58,7 +58,7 @@ func init() {
 	_ = serveMCPCmd.RegisterFlagCompletionFunc("tools", MCPToolsFlagCompletion)
 }
 
-func resolveServeMCPApprovalMode(cmd *cobra.Command, cfg *config.Config, opts *serveMCPOptions) (resolvedApprovalMode, error) {
+func resolveServeMCPApprovalMode(cmd *cli.Command, cfg *config.Config, opts *serveMCPOptions) (resolvedApprovalMode, error) {
 	childExplicit := cmd != nil && (cmd.Flags().Changed("approval") || cmd.Flags().Changed("auto") || cmd.Flags().Changed("yolo"))
 	// Pre-command normalization rewrites `term-llm --approval auto serve mcp`
 	// to a flag on the parent serve command. Preserve that explicit choice for
@@ -73,7 +73,7 @@ func resolveServeMCPApprovalMode(cmd *cobra.Command, cfg *config.Config, opts *s
 	return resolveCommandApprovalMode(cmd, approvalSurfaceServeMCP, cfg, nil, opts.Approval, opts.Auto, opts.Yolo)
 }
 
-func runServeMCP(cmd *cobra.Command, args []string) error {
+func runServeMCP(cmd *cli.Command, args []string) error {
 	approvalOptions := serveMCPFlags
 	invocation := appserve.MCPInvocation{
 		Stdout: cmd.OutOrStdout(),
@@ -86,7 +86,7 @@ func runServeMCP(cmd *cobra.Command, args []string) error {
 }
 
 // MCPToolsFlagCompletion provides completions for the --tools flag on serve mcp.
-func MCPToolsFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func MCPToolsFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	allTools := appserve.MCPAllToolNames()
 	sort.Strings(allTools)
 
@@ -125,5 +125,5 @@ func MCPToolsFlagCompletion(cmd *cobra.Command, args []string, toComplete string
 		}
 	}
 
-	return completions, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
+	return completions, cli.ShellCompDirectiveNoFileComp | cli.ShellCompDirectiveNoSpace
 }

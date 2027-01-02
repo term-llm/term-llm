@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/proxyclient"
 	"github.com/term-llm/term-llm/internal/testutil/must"
@@ -146,7 +146,7 @@ func TestUsageCLIRoutesNamedBoundAgyAlias(t *testing.T) {
 		}
 		return safeUsageFixture, nil
 	})
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	opts := NewOptions()

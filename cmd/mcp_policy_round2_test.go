@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/mcp"
 	"github.com/term-llm/term-llm/internal/testutil/mcptest"
@@ -95,7 +95,7 @@ func TestMCPPolicyLoopFiltersImplicitAgentDefaults(t *testing.T) {
 	})
 	loopAgent, loopMCP, loopDone, loopDoneFile, loopTools = "foo", "", "", marker+":COMPLETE", "read_file"
 	loopApproval, loopYolo, loopAuto = "", false, false
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var warnings bytes.Buffer
 	cmd.SetOut(&warnings)
 	cmd.SetErr(&warnings)

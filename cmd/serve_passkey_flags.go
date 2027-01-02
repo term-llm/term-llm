@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/passkeyauth"
 )
 
@@ -18,13 +18,13 @@ func init() {
 	f.StringSliceVar(&serveFlags.PasskeyTrustedProxies, "passkey-trusted-proxy", nil, "Trusted proxy IP/CIDR for passkey and CSP report rate limits (repeatable; never determines the public origin)")
 }
 
-func bindPasskeySessionFlags(f *pflag.FlagSet, idle, maxAge *time.Duration) {
+func bindPasskeySessionFlags(f *cli.FlagSet, idle, maxAge *time.Duration) {
 	f.DurationVar(idle, "passkey-session-idle", 0, "Passkey session timeout without requests (default 12h; min 1m; cannot exceed --passkey-session-max-age)")
 	f.DurationVar(maxAge, "passkey-session-max-age", 0, "Maximum passkey session age since login, regardless of activity (default 168h; max 9600h)")
 }
 
 // Explicit zero is invalid; only omitted flags should select the store defaults.
-func validatePasskeySessionFlags(f *pflag.FlagSet, mode string) error {
+func validatePasskeySessionFlags(f *cli.FlagSet, mode string) error {
 	idleSet, maxSet := f.Changed("passkey-session-idle"), f.Changed("passkey-session-max-age")
 	if !idleSet && !maxSet {
 		return nil

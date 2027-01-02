@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/ask"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -22,7 +22,7 @@ func TestCaptureAskInvocationFreezesInputs(t *testing.T) {
 	})
 	askFiles, askTools, askSearch = []string{"before"}, "", false
 	sessionDBPath, noSession, debugRaw, showStats = "captured.db", true, true, true
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	for _, name := range []string{"resume", "tools", "system-message", "mcp"} {
 		command.Flags().String(name, "", "")
 		_ = command.Flags().Set(name, "")
@@ -51,7 +51,7 @@ func TestCaptureAskInvocationFreezesInputs(t *testing.T) {
 }
 
 func TestAskStartupPrecedence(t *testing.T) {
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	command.Flags().Bool("auto", false, "")
 	_ = command.Flags().Set("auto", "false")
 	opts, deps := captureAskInvocation(command)
@@ -79,7 +79,7 @@ func TestAskPersistentExplicitFlag(t *testing.T) {
 	old := askPersistent
 	defer func() { askPersistent = old }()
 	must.NoErr(t, flag.Value.Set("true"))
-	opts, deps := captureAskInvocation(&cobra.Command{})
+	opts, deps := captureAskInvocation(&cli.Command{})
 	if !opts.Persistent {
 		t.Fatal("flag was not captured")
 	}

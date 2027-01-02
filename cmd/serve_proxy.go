@@ -3,17 +3,17 @@ package cmd
 import (
 	"time"
 
-	"github.com/spf13/cobra"
 	appproxy "github.com/term-llm/term-llm/internal/app/proxy"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 func init() { serveCmd.AddCommand(newServeProxyCommand()) }
-func proxyPreRun(cmd *cobra.Command, args []string) error {
+func proxyPreRun(cmd *cli.Command, args []string) error {
 	return appproxy.ValidateProfiling(debugRaw, cpuProfile, memProfile, pprofFlag)
 }
-func newServeProxyCommand() *cobra.Command {
+func newServeProxyCommand() *cli.Command {
 	opts := appproxy.Options{}
-	c := &cobra.Command{Use: "proxy", Short: "Run a standalone configuration-driven credential proxy", Args: cobra.NoArgs, Annotations: map[string]string{"isolated-startup": "true"}, PersistentPreRunE: proxyPreRun, RunE: func(c *cobra.Command, _ []string) error { return appproxy.Run(c.Context(), opts, c.OutOrStdout()) }}
+	c := &cli.Command{Use: "proxy", Short: "Run a standalone configuration-driven credential proxy", Args: cli.NoArgs, Annotations: map[string]string{"isolated-startup": "true"}, PersistentPreRunE: proxyPreRun, RunE: func(c *cli.Command, _ []string) error { return appproxy.Run(c.Context(), opts, c.OutOrStdout()) }}
 	c.Flags().StringVar(&opts.StateDir, "state-dir", "", "Private proxy state directory (default: user config directory/term-llm/proxy; separate from agent state)")
 	c.Flags().StringVar(&opts.DebugPayloadDir, "debug-payload-dir", "", "Start raw payload capture in this private directory (also controllable in the Debug UI)")
 	c.Flags().Int64Var(&opts.DebugPayloadMaxBytes, "debug-payload-max-bytes", 4<<20, "Maximum bytes per captured body or WebSocket direction")
@@ -32,7 +32,7 @@ func newServeProxyCommand() *cobra.Command {
 	c.Flags().IntVar(&opts.RetentionDays, "retention-days", 30, "Request metadata retention in days (batched deletion)")
 	var host string
 	var port int
-	health := &cobra.Command{Use: "health", Short: "Probe local proxy/store readiness without contacting upstreams", Args: cobra.NoArgs, Annotations: map[string]string{"isolated-startup": "true"}, RunE: func(c *cobra.Command, _ []string) error { return appproxy.Health(c.Context(), host, port) }}
+	health := &cli.Command{Use: "health", Short: "Probe local proxy/store readiness without contacting upstreams", Args: cli.NoArgs, Annotations: map[string]string{"isolated-startup": "true"}, RunE: func(c *cli.Command, _ []string) error { return appproxy.Health(c.Context(), host, port) }}
 	health.Flags().StringVar(&host, "host", "127.0.0.1", "Loopback readiness host")
 	health.Flags().IntVar(&port, "port", 8082, "Readiness port")
 	c.AddCommand(health)

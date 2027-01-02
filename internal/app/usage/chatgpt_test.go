@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/providerusage"
 	"github.com/term-llm/term-llm/internal/testutil/must"
@@ -41,7 +41,7 @@ func TestRunDirectProviderUsageWritesChatGPTPlanLimits(t *testing.T) {
 
 	o := NewOptions()
 	var out bytes.Buffer
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	command.SetOut(&out)
 	must.NoErr(t, o.runDirectProviderUsage(command, "chatgpt"), "runDirectProviderUsage")
 	for _, want := range []string{"ChatGPT Codex", "Plus plan", "5 hour window\n  ██████░░░░░░░░░░░░░░░░  25% used"} {
@@ -74,7 +74,7 @@ func TestRunUsageRoutesGrokToOAuthUsageFetcher(t *testing.T) {
 	o := NewOptions()
 	o.Provider = "grok"
 	var out bytes.Buffer
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	command.SetOut(&out)
 	must.NoErr(t, o.Run(command, nil), "runUsage")
 	for _, want := range []string{"Grok", "Weekly limit", "1 week window", "42% used"} {
@@ -88,7 +88,7 @@ func TestRunUsageRejectsLocalFiltersForGrok(t *testing.T) {
 	o := NewOptions()
 	o.Provider = "grok"
 	o.Since = "20260801"
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	if err := o.Run(command, nil); err == nil || !strings.Contains(err.Error(), "live grok usage does not support") {
 		t.Fatalf("error = %v", err)
 	}
@@ -126,7 +126,7 @@ func TestRunDirectProviderUsageOpenCodeGoUsesConfiguredKey(t *testing.T) {
 
 	o := NewOptions()
 	var out bytes.Buffer
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	command.SetOut(&out)
 	must.NoErr(t, o.runDirectProviderUsage(command, "opencode-go"), "runDirectProviderUsage")
 	if loads != 1 {

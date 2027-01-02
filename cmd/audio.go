@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/audio"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/signal"
 )
@@ -49,7 +49,7 @@ var (
 	audioDebug                          bool
 )
 
-var audioCmd = &cobra.Command{
+var audioCmd = &cli.Command{
 	Use:   "audio <text>",
 	Short: "Generate speech audio",
 	Long: `Generate speech audio using a configured text-to-speech provider.
@@ -69,7 +69,7 @@ Examples:
   term-llm audio "TTS the following conversation between Joe and Jane: Joe: Hi. Jane: Hi." --provider gemini --speaker1 Joe --voice1 Kore --speaker2 Jane --voice2 Puck
   echo "pipe me" | term-llm audio --voice af_bella -o - > out.mp3
   term-llm audio "machine readable" --json`,
-	Args: cobra.ArbitraryArgs,
+	Args: cli.ArbitraryArgs,
 	RunE: runAudio,
 }
 
@@ -117,7 +117,7 @@ func init() {
 	rootCmd.AddCommand(audioCmd)
 }
 
-func runAudio(cmd *cobra.Command, args []string) error {
+func runAudio(cmd *cli.Command, args []string) error {
 	if err := audio.ValidateSpeed(audioSpeed); err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func runAudio(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("unsupported audio provider %q (allowed: venice, gemini, elevenlabs)", providerName)
 	}
 }
-func runVeniceAudio(cmd *cobra.Command, cfg *config.Config, text string, temperature, topP *float64) error {
+func runVeniceAudio(cmd *cli.Command, cfg *config.Config, text string, temperature, topP *float64) error {
 	apiKey, err := config.ResolveFirstCredential(cfg.Audio.VeniceKey(), cfg.Image.VeniceKey())
 	if err != nil {
 		return fmt.Errorf("venice audio credentials: %w", err)
@@ -199,7 +199,7 @@ func runVeniceAudio(cmd *cobra.Command, cfg *config.Config, text string, tempera
 	return writeAudioResult(cmd, cfg.Audio.OutputDir, "venice", text, model, voice, format, result)
 }
 
-func runGeminiAudio(cmd *cobra.Command, cfg *config.Config, text string, temperature, topP *float64) error {
+func runGeminiAudio(cmd *cli.Command, cfg *config.Config, text string, temperature, topP *float64) error {
 	apiKey, err := config.ResolveFirstCredential(cfg.Audio.GeminiKey(), cfg.Image.GeminiKey())
 	if err != nil {
 		return fmt.Errorf("gemini audio credentials: %w", err)
@@ -256,7 +256,7 @@ func runGeminiAudio(cmd *cobra.Command, cfg *config.Config, text string, tempera
 	return writeAudioResult(cmd, cfg.Audio.OutputDir, "gemini", text, model, voice, format, result)
 }
 
-func runElevenLabsAudio(cmd *cobra.Command, cfg *config.Config, text string) error {
+func runElevenLabsAudio(cmd *cli.Command, cfg *config.Config, text string) error {
 	apiKey, err := cfg.Audio.ElevenLabsKey().Resolve()
 	if err != nil {
 		return fmt.Errorf("elevenlabs audio credentials: %w", err)
@@ -324,7 +324,7 @@ func runElevenLabsAudio(cmd *cobra.Command, cfg *config.Config, text string) err
 	return writeAudioResult(cmd, cfg.Audio.OutputDir, "elevenlabs", text, model, voice, format, result)
 }
 
-func writeAudioResult(cmd *cobra.Command, outputDir, providerName, text, model, voice, format string, result *audio.Result) error {
+func writeAudioResult(cmd *cli.Command, outputDir, providerName, text, model, voice, format string, result *audio.Result) error {
 	if audioOutput == "-" {
 		if _, err := cmd.OutOrStdout().Write(result.Data); err != nil {
 			return fmt.Errorf("write audio to stdout: %w", err)
@@ -358,7 +358,7 @@ func writeAudioResult(cmd *cobra.Command, outputDir, providerName, text, model, 
 	})
 }
 
-func resolveAudioText(cmd *cobra.Command, args []string) (string, error) {
+func resolveAudioText(cmd *cli.Command, args []string) (string, error) {
 	if len(args) > 0 {
 		text := strings.TrimSpace(strings.Join(args, " "))
 		if text == "" {
@@ -469,7 +469,7 @@ type audioJSONOutput struct {
 	Bytes    int    `json:"bytes"`
 }
 
-func emitAudioJSON(cmd *cobra.Command, result audioJSONResult) error {
+func emitAudioJSON(cmd *cli.Command, result audioJSONResult) error {
 	if !audioJSON {
 		return nil
 	}
@@ -478,50 +478,50 @@ func emitAudioJSON(cmd *cobra.Command, result audioJSONResult) error {
 	return encoder.Encode(result)
 }
 
-func staticCompletion(values ...string) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return values, cobra.ShellCompDirectiveNoFileComp
+func staticCompletion(values ...string) func(*cli.Command, []string, string) ([]string, cli.ShellCompDirective) {
+	return func(*cli.Command, []string, string) ([]string, cli.ShellCompDirective) {
+		return values, cli.ShellCompDirectiveNoFileComp
 	}
 }
 
-func audioModelCompletion(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+func audioModelCompletion(cmd *cli.Command, _ []string, _ string) ([]string, cli.ShellCompDirective) {
 	provider := completionProvider(cmd)
 	if provider == "gemini" {
-		return audio.GeminiModels, cobra.ShellCompDirectiveNoFileComp
+		return audio.GeminiModels, cli.ShellCompDirectiveNoFileComp
 	}
 	if provider == "elevenlabs" {
-		return audio.ElevenLabsModels, cobra.ShellCompDirectiveNoFileComp
+		return audio.ElevenLabsModels, cli.ShellCompDirectiveNoFileComp
 	}
-	return audio.VeniceModels, cobra.ShellCompDirectiveNoFileComp
+	return audio.VeniceModels, cli.ShellCompDirectiveNoFileComp
 }
 
-func audioVoiceCompletion(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+func audioVoiceCompletion(cmd *cli.Command, _ []string, _ string) ([]string, cli.ShellCompDirective) {
 	provider := completionProvider(cmd)
 	if provider == "gemini" {
-		return audio.GeminiVoices, cobra.ShellCompDirectiveNoFileComp
+		return audio.GeminiVoices, cli.ShellCompDirectiveNoFileComp
 	}
 	if provider == "elevenlabs" {
-		return audio.ElevenLabsVoices, cobra.ShellCompDirectiveNoFileComp
+		return audio.ElevenLabsVoices, cli.ShellCompDirectiveNoFileComp
 	}
-	return audio.VeniceVoices, cobra.ShellCompDirectiveNoFileComp
+	return audio.VeniceVoices, cli.ShellCompDirectiveNoFileComp
 }
 
-func audioGeminiVoiceCompletion(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return audio.GeminiVoices, cobra.ShellCompDirectiveNoFileComp
+func audioGeminiVoiceCompletion(*cli.Command, []string, string) ([]string, cli.ShellCompDirective) {
+	return audio.GeminiVoices, cli.ShellCompDirectiveNoFileComp
 }
 
-func audioFormatCompletion(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+func audioFormatCompletion(cmd *cli.Command, _ []string, _ string) ([]string, cli.ShellCompDirective) {
 	provider := completionProvider(cmd)
 	if provider == "gemini" {
-		return audio.GeminiFormats, cobra.ShellCompDirectiveNoFileComp
+		return audio.GeminiFormats, cli.ShellCompDirectiveNoFileComp
 	}
 	if provider == "elevenlabs" {
-		return audio.ElevenLabsFormats, cobra.ShellCompDirectiveNoFileComp
+		return audio.ElevenLabsFormats, cli.ShellCompDirectiveNoFileComp
 	}
-	return audio.VeniceFormats, cobra.ShellCompDirectiveNoFileComp
+	return audio.VeniceFormats, cli.ShellCompDirectiveNoFileComp
 }
 
-func completionProvider(cmd *cobra.Command) string {
+func completionProvider(cmd *cli.Command) string {
 	provider, _ := cmd.Flags().GetString("provider")
 	if strings.TrimSpace(provider) != "" {
 		return strings.TrimSpace(provider)

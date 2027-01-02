@@ -1,11 +1,11 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	authapp "github.com/term-llm/term-llm/internal/app/auth"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
-var authCmd = &cobra.Command{
+var authCmd = &cli.Command{
 	Use:   "auth",
 	Short: "Sign in to OAuth providers (ChatGPT, Grok, GitHub Copilot)",
 	Long: `Manage OAuth credentials for providers that require interactive sign-in.
@@ -21,16 +21,16 @@ Examples:
   term-llm auth logout copilot`,
 }
 
-var authLoginCmd = &cobra.Command{
+var authLoginCmd = &cli.Command{
 	Use:   "login [provider]",
 	Short: "Sign in to an OAuth provider",
-	Args: func(cmd *cobra.Command, args []string) error {
+	Args: func(cmd *cli.Command, args []string) error {
 		if enabled, _ := cmd.Flags().GetBool("json"); enabled {
 			return nil // JSON mode reports invalid provider arguments as an event.
 		}
-		return cobra.MaximumNArgs(1)(cmd, args)
+		return cli.MaximumNArgs(1)(cmd, args)
 	},
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		if enabled, _ := cmd.Flags().GetBool("json"); enabled {
 			return authapp.RunLoginJSON(cmd, args)
 		}
@@ -40,17 +40,17 @@ var authLoginCmd = &cobra.Command{
 	ValidArgsFunction: authapp.ProviderCompletion,
 }
 
-var authStatusCmd = &cobra.Command{
+var authStatusCmd = &cli.Command{
 	Use:   "status",
 	Short: "Show authentication status for OAuth providers",
-	Args:  cobra.NoArgs,
+	Args:  cli.NoArgs,
 	RunE:  authapp.RunStatus,
 }
 
-var authLogoutCmd = &cobra.Command{
+var authLogoutCmd = &cli.Command{
 	Use:               "logout [provider]",
 	Short:             "Clear stored credentials for an OAuth provider",
-	Args:              cobra.MaximumNArgs(1),
+	Args:              cli.MaximumNArgs(1),
 	RunE:              authapp.RunLogout,
 	ValidArgsFunction: authapp.ProviderCompletion,
 }

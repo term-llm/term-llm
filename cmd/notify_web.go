@@ -1,15 +1,15 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	appnotify "github.com/term-llm/term-llm/internal/app/notify"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
-var notifyWebCmd = &cobra.Command{
+var notifyWebCmd = &cli.Command{
 	Use:               "web <message>",
 	Short:             "Send a Web Push notification to all subscribed browsers",
 	Args:              validateNotifyMessage,
-	ValidArgsFunction: cobra.NoFileCompletions,
+	ValidArgsFunction: cli.NoFileCompletions,
 	RunE:              runNotifyWeb,
 }
 
@@ -17,7 +17,7 @@ func init() {
 	notifyCmd.AddCommand(notifyWebCmd)
 }
 
-func runNotifyWeb(cmd *cobra.Command, args []string) error {
+func runNotifyWeb(cmd *cli.Command, args []string) error {
 	return appnotify.RunWeb(cmd.Context(), notifyDeps(), appnotify.WebOptions{
 		Message: args[0],
 		Stderr:  cmd.ErrOrStderr(),

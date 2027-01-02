@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"github.com/term-llm/term-llm/internal/app/reload"
 	"io"
 	"log"
 	"os"
@@ -13,7 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/app/reload"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/exitcode"
 	pprofserver "github.com/term-llm/term-llm/internal/pprof"
 	"github.com/term-llm/term-llm/internal/process"
@@ -26,10 +26,19 @@ import (
 func init() {
 	update.SetupUpdateChecks(rootCmd, Version)
 	rootCmd.Version = versionString()
-	// cobra's default version output is "<name> version <version>\n". Do not
-	// call SetVersionTemplate: it pulls text/template into the binary.
+	rootCmd.AddGroup(
+		&cli.Group{ID: "core", Title: "Core Commands:"},
+		&cli.Group{ID: "media", Title: "Media Commands:"},
+		&cli.Group{ID: "agents", Title: "Agents, Skills & Memory:"},
+		&cli.Group{ID: "ops", Title: "Serve, Containers & Automation:"},
+		&cli.Group{ID: "config", Title: "Providers, Auth & Config:"},
+		&cli.Group{ID: "diag", Title: "Diagnostics & Maintenance:"},
+	)
 	defaultHelpFunc := rootCmd.HelpFunc()
-	rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+	rootCmd.SetHelpFunc(func(cmd *cli.Command, args []string) {
+		if cmd == rootCmd {
+			assignRootCommandGroups()
+		}
 		defaultHelpFunc(cmd, args)
 		if cmd == rootCmd {
 			fmt.Fprintf(cmd.OutOrStdout(), "\nExamples:\n%s\n", rootExamples)
@@ -47,6 +56,23 @@ func init() {
 	rootCmd.AddCommand(memoryCmd)
 }
 
+var rootCommandGroups = map[string]string{
+	"chat": "core", "ask": "core", "exec": "core", "edit": "core", "loop": "core", "swarm": "core", "classify": "core", "embed": "core",
+	"image": "media", "audio": "media", "music": "media", "video": "media", "transcribe": "media",
+	"agents": "agents", "skills": "agents", "mcp": "agents", "memory": "agents", "sessions": "agents",
+	"serve": "ops", "service": "ops", "contain": "ops", "jobs": "ops", "extensions": "ops", "notify": "ops", "proxy": "ops",
+	"config": "config", "providers": "config", "models": "config", "auth": "config", "agy-login": "config", "setup": "config", "usage": "config",
+	"doctor": "diag", "process": "diag", "debug-log": "diag", "lifecycle": "diag", "live": "diag", "benchmark": "diag", "pprof": "diag", "upgrade": "diag", "version": "diag",
+}
+
+func assignRootCommandGroups() {
+	for _, sub := range rootCmd.Commands() {
+		if sub.GroupID == "" {
+			sub.GroupID = rootCommandGroups[sub.Name()]
+		}
+	}
+}
+
 const rootExamples = `  term-llm chat @developer                    # agentic coding
   term-llm serve web --agent developer        # launch the web UI
   term-llm ask @commit-message                # generate commit message
@@ -58,42 +84,31 @@ const rootExamples = `  term-llm chat @developer                    # agentic co
   term-llm config                             # view configuration
   term-llm config completion fish             # Fish shell completions`
 
-type shellCompletionExecutionKey struct{}
-
-var rootCmd = &cobra.Command{
+var rootCmd = &cli.Command{
 	Use:   "term-llm",
 	Short: "Your AI toolkit, from terminal to web",
 	Long: `Chat with models, delegate work to agents, generate commands, edit code,
 create media, and automate recurring work—from your terminal or browser.`,
-	CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
-	SilenceErrors:     true,
-	SilenceUsage:      true,
-	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+	SilenceErrors: true,
+	SilenceUsage:  true,
+	PersistentPreRunE: func(cmd *cli.Command, args []string) error {
 		process.State(cmd.CommandPath(), "deferred", "invocation is not yet reloadable; never replayed")
-		if shellCompletionExecution(cmd) {
+		if cmd.SkipsProfiling() {
 			return nil
 		}
 		return startProfiling()
 	},
-	PersistentPostRunE: func(cmd *cobra.Command, args []string) error {
-		if shellCompletionExecution(cmd) {
+	PersistentPostRunE: func(cmd *cli.Command, args []string) error {
+		if cmd.SkipsProfiling() {
 			return nil
 		}
 		return stopProfiling()
 	},
 }
 
-// ReferenceCommand returns the registered Cobra tree for reference generation.
+// ReferenceCommand returns the registered CLI command tree for reference generation.
 // Callers must not execute or modify the returned command.
-func ReferenceCommand() *cobra.Command { return rootCmd }
-
-func shellCompletionExecution(cmd *cobra.Command) bool {
-	if cmd == nil || cmd.Context() == nil {
-		return false
-	}
-	enabled, _ := cmd.Context().Value(shellCompletionExecutionKey{}).(bool)
-	return enabled
-}
+func ReferenceCommand() *cli.Command { return rootCmd }
 
 var debugRaw bool
 var showStats bool
@@ -194,27 +209,7 @@ func executeWithArgs(args []string) error {
 	if handlePreCommandCompletion(args) {
 		return nil
 	}
-	if len(args) > 0 && isShellCompletionRequest(args[0]) {
-		// Completion runs as a nested term-llm process. It must not inherit
-		// profiling servers or output files owned by the parent process.
-		previousContext := rootCmd.Context()
-		parentContext := previousContext
-		if parentContext == nil {
-			parentContext = context.Background()
-		}
-		rootCmd.SetContext(context.WithValue(parentContext, shellCompletionExecutionKey{}, true))
-		defer rootCmd.SetContext(previousContext)
-	}
 	normalized := normalizeShellCompletionArgs(args)
-	if target, _, err := rootCmd.Find(normalized); err == nil && target.Annotations["isolated-startup"] == "true" {
-		previous := rootCmd.Context()
-		ctx := previous
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		rootCmd.SetContext(update.WithoutChecks(ctx))
-		defer rootCmd.SetContext(previous)
-	}
 	rootCmd.SetArgs(normalized)
 	return rootCmd.Execute()
 }

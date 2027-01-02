@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/filelock"
 	"github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
 	"github.com/term-llm/term-llm/internal/oauth"
@@ -24,7 +24,7 @@ import (
 func TestLoginJSONRequiresExplicitSupportedProvider(t *testing.T) {
 	for _, args := range [][]string{nil, {"copilot"}, {"grok", "chatgpt"}, {"sensitive-input"}} {
 		var out bytes.Buffer
-		cmd := &cobra.Command{}
+		cmd := &cli.Command{}
 		cmd.SetOut(&out)
 		err := RunLoginJSON(cmd, args)
 		assertLoginError(t, out.String(), err, "invalid_provider")

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 	"github.com/term-llm/term-llm/internal/userservice"
 )
@@ -18,7 +18,7 @@ func TestServiceDebugFailure(t *testing.T) {
 	for _, platform := range []string{"linux", "darwin"} {
 		t.Run(platform, func(t *testing.T) {
 			var out bytes.Buffer
-			cmd := &cobra.Command{}
+			cmd := &cli.Command{}
 			cmd.SetContext(context.Background())
 			cmd.Flags().Bool("debug", true, "")
 			cmd.SetErr(&out)
@@ -55,7 +55,7 @@ func TestServiceDebugFailure(t *testing.T) {
 
 func TestServiceDebugOptIn(t *testing.T) {
 	var out bytes.Buffer
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetErr(&out)
 	serviceDebug(cmd, "hidden")
 	if out.Len() != 0 {

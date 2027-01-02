@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/audio"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
@@ -41,7 +41,7 @@ func TestAudioOutputWriteFailurePreservesExistingFile(t *testing.T) {
 	must.NoErr(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit))
 
 	audioOutput = path
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	err := writeAudioResult(cmd, dir, "venice", "text", "model", "voice", "mp3", &audio.Result{Data: make([]byte, 2048)})

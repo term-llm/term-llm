@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	appchat "github.com/term-llm/term-llm/internal/app/chat"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/signal"
 )
 
@@ -41,7 +41,7 @@ var (
 	chatTextMode bool
 )
 
-var chatCmd = &cobra.Command{
+var chatCmd = &cli.Command{
 	Use:   "chat [@agent]",
 	Short: "Start an interactive chat session",
 	Long: `Start an interactive TUI chat session with the LLM.
@@ -154,7 +154,7 @@ func init() {
 	rootCmd.AddCommand(chatCmd)
 }
 
-func runChat(cmd *cobra.Command, args []string) error {
+func runChat(cmd *cli.Command, args []string) error {
 	ctx, stop := signal.NotifyContext()
 	defer stop()
 	opts, deps := captureChatInvocation(cmd)

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -35,7 +35,7 @@ func TestLiveDecisionsDoesNotCreateDatabaseWhenAbsent(t *testing.T) {
 	liveDecisionsSince = ""
 	t.Cleanup(func() { liveDecisionsSince = oldSince })
 	var out bytes.Buffer
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetOut(&out)
 	must.NoErr(t, runLiveDecisions(cmd, nil))
 	if !strings.Contains(out.String(), "No decisions recorded") {

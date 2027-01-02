@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
 	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
 	"github.com/term-llm/term-llm/internal/app/runtime/mcpstart"
 	appserve "github.com/term-llm/term-llm/internal/app/serve"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/diagnostics"
 	"github.com/term-llm/term-llm/internal/edit"
@@ -51,7 +51,7 @@ var (
 	editSkills string
 )
 
-var editCmd = &cobra.Command{
+var editCmd = &cli.Command{
 	Use:   "edit <request>",
 	Short: "Edit files using AI assistance",
 	Long: `Edit files based on natural language instructions.
@@ -74,7 +74,7 @@ Line range syntax:
 Context files:
   Use --context/-c to include read-only reference files that inform the edit
   but won't be modified themselves.`,
-	Args:         cobra.MinimumNArgs(1),
+	Args:         cli.MinimumNArgs(1),
 	SilenceUsage: true,
 	RunE:         runEdit,
 }
@@ -138,7 +138,7 @@ func absPath(path string) string {
 	return abs
 }
 
-func runEdit(cmd *cobra.Command, args []string) error {
+func runEdit(cmd *cli.Command, args []string) error {
 	request := strings.Join(args, " ")
 	ctx, stop := signal.NotifyContext()
 	defer stop()
@@ -262,7 +262,7 @@ func runEdit(cmd *cobra.Command, args []string) error {
 	return runStreamEdit(ctx, cfg, provider, request, files, specs, contextFiles, stdinContent)
 }
 
-func enableEditMCP(ctx context.Context, cmd *cobra.Command, cfg *config.Config, selection string, overlay *mcp.ConfigOverlay, provider core.Provider, resolvedYolo bool) (*mcp.Manager, error) {
+func enableEditMCP(ctx context.Context, cmd *cli.Command, cfg *config.Config, selection string, overlay *mcp.ConfigOverlay, provider core.Provider, resolvedYolo bool) (*mcp.Manager, error) {
 	if selection == "" && overlay == nil {
 		return nil, nil
 	}

@@ -5,18 +5,18 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/swarm"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
 // Run the real command without loading config or running an agent.
 func executeSwarmOptions(args ...string) (*swarm.Options, error) {
-	root := &cobra.Command{Use: "term-llm", SilenceErrors: true, SilenceUsage: true}
+	root := &cli.Command{Use: "term-llm", SilenceErrors: true, SilenceUsage: true}
 	root.SetOut(io.Discard)
 	root.SetErr(io.Discard)
 	var opts *swarm.Options
-	root.AddCommand(newSwarmCommand(func(_ *cobra.Command, parsed swarm.Options) error {
+	root.AddCommand(newSwarmCommand(func(_ *cli.Command, parsed swarm.Options) error {
 		opts = &parsed
 		return nil
 	}))

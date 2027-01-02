@@ -1,13 +1,13 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/providers"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var providersOptions providers.Options
 
-var providersCmd = &cobra.Command{
+var providersCmd = &cli.Command{
 	Use:   "providers [name]",
 	Short: "List available LLM providers",
 	Long: `List available LLM providers and their configuration details.
@@ -21,7 +21,7 @@ Examples:
   term-llm providers --builtin          # only built-in providers
   term-llm providers --configured       # only configured providers
   term-llm providers anthropic          # details for specific provider`,
-	Args: cobra.MaximumNArgs(1),
+	Args: cli.MaximumNArgs(1),
 	RunE: runProviders,
 }
 
@@ -32,6 +32,6 @@ func init() {
 	providersCmd.Flags().BoolVar(&providersOptions.Builtin, "builtin", false, "Show only built-in providers")
 }
 
-func runProviders(_ *cobra.Command, args []string) error {
+func runProviders(_ *cli.Command, args []string) error {
 	return providers.Run(providersOptions, args)
 }

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/contain"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -117,7 +117,7 @@ func TestContainNewStartPromptDefaultYesStartsWorkspace(t *testing.T) {
 		containNewNoInput = oldNoInput
 	})
 
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var stdout, stderr bytes.Buffer
 	cmd.SetIn(strings.NewReader("\n"))
 	cmd.SetOut(&stdout)
@@ -152,7 +152,7 @@ func TestContainNewStartPromptNoSkipsStart(t *testing.T) {
 		containNewNoInput = oldNoInput
 	})
 
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	var stdout bytes.Buffer
 	cmd.SetIn(strings.NewReader("n\n"))
 	cmd.SetOut(&stdout)
@@ -175,7 +175,7 @@ func TestContainWorkspaceNameCompletion(t *testing.T) {
 	must.NoErr(t, must.ErrOf(contain.CreateWorkspace("alpha", contain.CreateOptions{Template: "basic", CWD: t.TempDir()})))
 	must.NoErr(t, must.ErrOf(contain.CreateWorkspace("beta", contain.CreateOptions{Template: "basic", CWD: t.TempDir()})))
 	comps, directive := containWorkspaceNameCompletion(containStartCmd, nil, "a")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
+	if directive != cli.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %v", directive)
 	}
 	joined := strings.Join(comps, "\n")
@@ -192,7 +192,7 @@ func TestContainWorkspaceNameCompletion(t *testing.T) {
 
 func TestContainTemplateFlagCompletion(t *testing.T) {
 	comps, directive := containTemplateFlagCompletion(containNewCmd, nil, "a")
-	if directive != cobra.ShellCompDirectiveDefault {
+	if directive != cli.ShellCompDirectiveDefault {
 		t.Fatalf("directive = %v", directive)
 	}
 	joined := strings.Join(comps, "\n")
@@ -383,7 +383,7 @@ services:
 	must.NoErr(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(compose), 0o644))
 
 	comps, directive := containExecArgCompletion(containExecCmd, []string{"anton"}, "a")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
+	if directive != cli.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %v", directive)
 	}
 	joined := strings.Join(comps, "\n")
@@ -396,7 +396,7 @@ func TestContainExecFirstArgCompletesWorkspaces(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	must.NoErr(t, must.ErrOf(contain.CreateWorkspace("anton", contain.CreateOptions{Template: "basic", CWD: t.TempDir()})))
 	comps, directive := containExecArgCompletion(containExecCmd, nil, "an")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
+	if directive != cli.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %v", directive)
 	}
 	if joined := strings.Join(comps, "\n"); !strings.Contains(joined, "anton") {
@@ -406,7 +406,7 @@ func TestContainExecFirstArgCompletesWorkspaces(t *testing.T) {
 
 func TestContainExecRecipeCompletionStopsAfterRecipe(t *testing.T) {
 	comps, directive := containExecArgCompletion(containExecCmd, []string{"anton", "agent"}, "")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
+	if directive != cli.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %v", directive)
 	}
 	if len(comps) != 0 {

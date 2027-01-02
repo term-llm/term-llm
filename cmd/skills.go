@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/skills"
 	"github.com/term-llm/term-llm/internal/terminalpolicy"
 	skillsTui "github.com/term-llm/term-llm/internal/tui/skills"
@@ -28,7 +28,7 @@ var (
 	skillsBrowseAI  bool
 )
 
-var skillsCmd = &cobra.Command{
+var skillsCmd = &cli.Command{
 	Use:   "skills",
 	Short: "Manage skills (portable instruction bundles)",
 	Long: `List and manage Agent Skills for term-llm.
@@ -56,7 +56,7 @@ Examples:
 	RunE: runSkillsList,
 }
 
-var skillsNewCmd = &cobra.Command{
+var skillsNewCmd = &cli.Command{
 	Use:   "new <name>",
 	Short: "Create a new skill from template",
 	Long: `Create a new skill directory with template files.
@@ -68,27 +68,27 @@ current project's .skills/ directory.
 Examples:
   term-llm skills new my-skill        # Create in user config
   term-llm skills new my-skill --local # Create in project`,
-	Args: cobra.ExactArgs(1),
+	Args: cli.ExactArgs(1),
 	RunE: runSkillsNew,
 }
 
-var skillsShowCmd = &cobra.Command{
+var skillsShowCmd = &cli.Command{
 	Use:               "show <name>",
 	Short:             "Display skill details",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runSkillsShow,
 	ValidArgsFunction: skillNameCompletion,
 }
 
-var skillsEditCmd = &cobra.Command{
+var skillsEditCmd = &cli.Command{
 	Use:               "edit <name>",
 	Short:             "Open skill in $EDITOR",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runSkillsEdit,
 	ValidArgsFunction: skillNameCompletion,
 }
 
-var skillsCopyCmd = &cobra.Command{
+var skillsCopyCmd = &cli.Command{
 	Use:   "copy <source> <dest>",
 	Short: "Copy a skill for customization",
 	Long: `Copy an existing skill to create a customized version.
@@ -98,11 +98,11 @@ This is useful for creating modified versions of ecosystem skills.
 Examples:
   term-llm skills copy commit-message my-commit
   term-llm skills copy code-review my-review`,
-	Args: cobra.ExactArgs(2),
+	Args: cli.ExactArgs(2),
 	RunE: runSkillsCopy,
 }
 
-var skillsPathCmd = &cobra.Command{
+var skillsPathCmd = &cli.Command{
 	Use:   "path [name]",
 	Short: "Print skill directory path",
 	Long: `Print skill directories or the path to a specific skill.
@@ -110,11 +110,11 @@ var skillsPathCmd = &cobra.Command{
 Examples:
   term-llm skills path              # List all search paths
   term-llm skills path commit-message  # Print path to specific skill`,
-	Args: cobra.MaximumNArgs(1),
+	Args: cli.MaximumNArgs(1),
 	RunE: runSkillsPath,
 }
 
-var skillsValidateCmd = &cobra.Command{
+var skillsValidateCmd = &cli.Command{
 	Use:   "validate [path]",
 	Short: "Validate a skill",
 	Long: `Validate a skill's SKILL.md file for correctness.
@@ -124,11 +124,11 @@ If no path is provided, validates all discovered skills.
 Examples:
   term-llm skills validate ./my-skill
   term-llm skills validate --all`,
-	Args: cobra.MaximumNArgs(1),
+	Args: cli.MaximumNArgs(1),
 	RunE: runSkillsValidate,
 }
 
-var skillsBrowseCmd = &cobra.Command{
+var skillsBrowseCmd = &cli.Command{
 	Use:   "browse [search]",
 	Short: "Browse the Skills marketplace",
 	Long: `Search and browse SkillsMP.com for community skills.
@@ -146,7 +146,7 @@ Set SKILLSMP_API_KEY environment variable for API access.`,
 	RunE: runSkillsBrowse,
 }
 
-var skillsUpdateCmd = &cobra.Command{
+var skillsUpdateCmd = &cli.Command{
 	Use:   "update [name]",
 	Short: "Update skills from their remote sources",
 	Long: `Update installed skills that have provenance metadata.
@@ -179,7 +179,7 @@ var skillsAddBranch string
 var skillsAddPath string
 var skillsAddAll bool
 
-var skillsAddCmd = &cobra.Command{
+var skillsAddCmd = &cli.Command{
 	Use:   "add <github-repo>",
 	Short: "Add skills from a GitHub repository",
 	Long: `Download and install skills from a GitHub repository.
@@ -197,7 +197,7 @@ Examples:
 
 GitHub rate limits: Set GITHUB_TOKEN environment variable for higher limits
 (60 req/hr without, 5000 req/hr with token).`,
-	Args: cobra.ExactArgs(1),
+	Args: cli.ExactArgs(1),
 	RunE: runSkillsAdd,
 }
 
@@ -246,7 +246,7 @@ func getSkillsRegistry() (*skills.Registry, error) {
 	})
 }
 
-func runSkillsList(cmd *cobra.Command, args []string) error {
+func runSkillsList(cmd *cli.Command, args []string) error {
 	registry, err := getSkillsRegistry()
 	if err != nil {
 		return fmt.Errorf("create registry: %w", err)
@@ -360,7 +360,7 @@ func parseSkillSource(s string) skills.SkillSource {
 	}
 }
 
-func runSkillsNew(cmd *cobra.Command, args []string) error {
+func runSkillsNew(cmd *cli.Command, args []string) error {
 	name := args[0]
 
 	// Validate name
@@ -400,7 +400,7 @@ func runSkillsNew(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runSkillsShow(cmd *cobra.Command, args []string) error {
+func runSkillsShow(cmd *cli.Command, args []string) error {
 	name := args[0]
 
 	registry, err := getSkillsRegistry()
@@ -470,7 +470,7 @@ func runSkillsShow(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runSkillsEdit(cmd *cobra.Command, args []string) error {
+func runSkillsEdit(cmd *cli.Command, args []string) error {
 	name := args[0]
 
 	registry, err := getSkillsRegistry()
@@ -504,7 +504,7 @@ func runSkillsEdit(cmd *cobra.Command, args []string) error {
 	return editCmd.Run()
 }
 
-func runSkillsCopy(cmd *cobra.Command, args []string) error {
+func runSkillsCopy(cmd *cli.Command, args []string) error {
 	srcName := args[0]
 	destName := args[1]
 
@@ -552,7 +552,7 @@ func runSkillsCopy(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runSkillsPath(cmd *cobra.Command, args []string) error {
+func runSkillsPath(cmd *cli.Command, args []string) error {
 	if len(args) == 1 {
 		// Print path to specific skill
 		registry, err := getSkillsRegistry()
@@ -598,7 +598,7 @@ func runSkillsPath(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runSkillsValidate(cmd *cobra.Command, args []string) error {
+func runSkillsValidate(cmd *cli.Command, args []string) error {
 	if len(args) == 1 {
 		// Validate specific skill path
 		path := args[0]
@@ -658,19 +658,19 @@ func runSkillsValidate(cmd *cobra.Command, args []string) error {
 }
 
 // skillNameCompletion provides shell completion for skill names.
-func skillNameCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func skillNameCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) > 0 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 
 	registry, err := getSkillsRegistry()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	skillList, err := registry.List()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	var names []string
@@ -680,15 +680,15 @@ func skillNameCompletion(cmd *cobra.Command, args []string, toComplete string) (
 		}
 	}
 
-	return names, cobra.ShellCompDirectiveNoFileComp
+	return names, cli.ShellCompDirectiveNoFileComp
 }
 
 // SkillFlagCompletion provides shell completion for skill-related flags.
-func SkillFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func SkillFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	return skillNameCompletion(cmd, nil, toComplete)
 }
 
-func runSkillsBrowse(cmd *cobra.Command, args []string) error {
+func runSkillsBrowse(cmd *cli.Command, args []string) error {
 	query := ""
 	if len(args) > 0 {
 		query = strings.Join(args, " ")
@@ -793,7 +793,7 @@ func runSkillsBrowse(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runSkillsAdd(cmd *cobra.Command, args []string) error {
+func runSkillsAdd(cmd *cli.Command, args []string) error {
 	repoRef := args[0]
 
 	// Parse repo reference
@@ -894,7 +894,7 @@ func runSkillsAddCLI(ref skills.GitHubRepoRef) error {
 	return nil
 }
 
-func runSkillsUpdate(cmd *cobra.Command, args []string) error {
+func runSkillsUpdate(cmd *cli.Command, args []string) error {
 	registry, err := getSkillsRegistry()
 	if err != nil {
 		return fmt.Errorf("create registry: %w", err)

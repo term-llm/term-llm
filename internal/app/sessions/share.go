@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	internalreasoning "github.com/term-llm/term-llm/internal/reasoning"
 	"github.com/term-llm/term-llm/internal/session"
@@ -26,7 +26,7 @@ type ShareOutput struct {
 	Updated    bool                `json:"updated"`
 }
 
-func (a App) Share(cmd *cobra.Command, args []string) error {
+func (a App) Share(cmd *cli.Command, args []string) error {
 	cfg, err := a.LoadConfig()
 	if err != nil {
 		return err
@@ -147,7 +147,7 @@ func (a App) Share(cmd *cobra.Command, args []string) error {
 	})
 }
 
-func (a App) prepareShareProvider(ctx context.Context, cmd *cobra.Command, cfg config.ShareConfig, previous *session.ShareState, requested sharepkg.Visibility) (sharepkg.Publisher, sharepkg.Capabilities, sharepkg.Visibility, error) {
+func (a App) prepareShareProvider(ctx context.Context, cmd *cli.Command, cfg config.ShareConfig, previous *session.ShareState, requested sharepkg.Visibility) (sharepkg.Publisher, sharepkg.Capabilities, sharepkg.Visibility, error) {
 	publisher, err := a.newSharePublisher()(cfg)
 	if err != nil {
 		return nil, sharepkg.Capabilities{}, "", err
@@ -185,7 +185,7 @@ func isSessionShareFor(state *session.ShareState, provider sharepkg.ProviderID) 
 	return state != nil && state.Provider == string(provider) && state.Scope == session.ShareScopeSession
 }
 
-func (a App) writeShareOutput(cmd *cobra.Command, providerName string, requestedVisibility sharepkg.Visibility, output ShareOutput) error {
+func (a App) writeShareOutput(cmd *cli.Command, providerName string, requestedVisibility sharepkg.Visibility, output ShareOutput) error {
 	if a.ShareJSON {
 		encoder := json.NewEncoder(cmd.OutOrStdout())
 		encoder.SetIndent("", "  ")
@@ -230,7 +230,7 @@ func ShareExportOptions(cfg *config.Config, sess *session.Session, includeRaw bo
 	return opts, nil
 }
 
-func reportAudioOmissions(cmd *cobra.Command, result export.Result) {
+func reportAudioOmissions(cmd *cli.Command, result export.Result) {
 	if result.AudioOmitted > 0 {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Note: %d audio recording(s) omitted (unavailable, invalid, or over the 2 MiB audio export budget).\n", result.AudioOmitted)
 	}
@@ -250,7 +250,7 @@ func (a App) shareExclusions(previous *session.ShareState, update bool) (bool, b
 	return excludeTools || previous.ExcludeTools, excludeImages || previous.ExcludeImages, nil
 }
 
-func reportRemovedShareAudio(cmd *cobra.Command, previous *session.ShareState, updated bool, result export.Result) {
+func reportRemovedShareAudio(cmd *cli.Command, previous *session.ShareState, updated bool, result export.Result) {
 	if updated && previous.IncludedAudio && result.AudioEmbedded == 0 {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Note: audio recordings were removed from the existing share; consent is never inherited from an earlier share.")
 	}

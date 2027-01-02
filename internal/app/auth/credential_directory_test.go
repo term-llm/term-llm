@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/credentials"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -24,7 +24,7 @@ func TestAuthCredentialDirectory(t *testing.T) {
 	configPath := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "term-llm", "config.yaml")
 	must.NoErr(t, os.WriteFile(configPath, []byte(fmt.Sprintf("credentials_dir: %q\n", custom)), 0o600))
 	var output bytes.Buffer
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetOut(&output)
 	cmd.SetErr(&output)
 	must.NoErr(t, RunStatus(cmd, nil))

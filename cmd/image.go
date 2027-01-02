@@ -11,8 +11,8 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/spf13/cobra"
 	imageapp "github.com/term-llm/term-llm/internal/app/image"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/image"
 	"github.com/term-llm/term-llm/internal/input"
 	"github.com/term-llm/term-llm/internal/mediautil"
@@ -50,7 +50,7 @@ var (
 	imageLoadConfig = loadConfigWithSetup
 )
 
-var imageCmd = &cobra.Command{
+var imageCmd = &cli.Command{
 	Use:   "image <prompt>",
 	Short: "Generate, edit or process images using AI",
 	Long: `Generate images from text prompts or edit existing images.
@@ -81,7 +81,7 @@ Editing: --edit-model overrides configured editor; Venice accepts HTTP(S) inputs
 Local processing: --operation, with upscale-only --scale/--enhance/--enhance-prompt/
 --enhance-creativity/--replication. Processing accepts one local file, no prompt.
 --timeout is provider-neutral; cancellation does not roll back remote work.`,
-	Args: cobra.ArbitraryArgs,
+	Args: cli.ArbitraryArgs,
 	RunE: runImage,
 }
 
@@ -118,16 +118,16 @@ func init() {
 	imageCmd.Flags().StringVar(&imageEnhancePrompt, "enhance-prompt", "", "Upscale enhancement prompt")
 	imageCmd.Flags().Float64Var(&imageCreativity, "enhance-creativity", 0, "Upscale enhancement creativity (finite)")
 	imageCmd.Flags().Float64Var(&imageReplication, "replication", 0, "Upscale replication (finite)")
-	imageCmd.RegisterFlagCompletionFunc("size", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return []string{"1K", "2K", "4K", "native"}, cobra.ShellCompDirectiveNoFileComp
+	imageCmd.RegisterFlagCompletionFunc("size", func(*cli.Command, []string, string) ([]string, cli.ShellCompDirective) {
+		return []string{"1K", "2K", "4K", "native"}, cli.ShellCompDirectiveNoFileComp
 	})
-	imageCmd.RegisterFlagCompletionFunc("operation", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return []string{"upscale", "background-remove"}, cobra.ShellCompDirectiveNoFileComp
+	imageCmd.RegisterFlagCompletionFunc("operation", func(*cli.Command, []string, string) ([]string, cli.ShellCompDirective) {
+		return []string{"upscale", "background-remove"}, cli.ShellCompDirectiveNoFileComp
 	})
 	rootCmd.AddCommand(imageCmd)
 }
 
-func runImage(cmd *cobra.Command, args []string) error {
+func runImage(cmd *cli.Command, args []string) error {
 	options := captureImageOptions(cmd)
 	if err := options.Validate(len(args) > 0); err != nil {
 		return err

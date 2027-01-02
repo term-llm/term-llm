@@ -1,9 +1,9 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/memory"
 	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/image"
 	memorydb "github.com/term-llm/term-llm/internal/memory"
@@ -17,7 +17,7 @@ var (
 	defaultMemoryDBPath string
 )
 
-var memoryCmd = &cobra.Command{
+var memoryCmd = &cli.Command{
 	Use:   "memory",
 	Short: "Mine and query long-term memory fragments",
 	Long: `Manage long-term memory fragments mined from past sessions.
@@ -28,7 +28,7 @@ Examples:
   term-llm memory consolidate --dry-run
   term-llm memory status
   term-llm memory fragments list`,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		return cmd.Help()
 	},
 }

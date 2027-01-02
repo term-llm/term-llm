@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/music"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -201,7 +201,7 @@ func TestMusicChatGPTFlagsCompletionsAndPrivateContinuation(t *testing.T) {
 		musicOutput = wavPath
 		musicJSON = true
 		var stdout, stderr bytes.Buffer
-		cmd := &cobra.Command{}
+		cmd := &cli.Command{}
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
 

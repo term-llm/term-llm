@@ -12,16 +12,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/mcpauth"
 	"github.com/term-llm/term-llm/internal/app/runtime/mcpstart"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/mcp"
 	"github.com/term-llm/term-llm/internal/testutil/mcptest"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
 func TestMCPConfigFlagsRegistration(t *testing.T) {
-	supported := []*cobra.Command{askCmd, chatCmd, execCmd, loopCmd, editCmd, mcpLoginCmd, mcpLogoutCmd}
+	supported := []*cli.Command{askCmd, chatCmd, execCmd, loopCmd, editCmd, mcpLoginCmd, mcpLogoutCmd}
 	for _, c := range supported {
 		for _, flagName := range []string{"mcp-config", "strict-mcp-config"} {
 			if c.Flags().Lookup(flagName) == nil {
@@ -31,8 +31,8 @@ func TestMCPConfigFlagsRegistration(t *testing.T) {
 	}
 
 	// serve and all serve subcommands must not expose --mcp-config or --strict-mcp-config.
-	var checkAbsent func(*cobra.Command)
-	checkAbsent = func(c *cobra.Command) {
+	var checkAbsent func(*cli.Command)
+	checkAbsent = func(c *cli.Command) {
 		for _, flagName := range []string{"mcp-config", "strict-mcp-config"} {
 			if c.Flags().Lookup(flagName) != nil || c.PersistentFlags().Lookup(flagName) != nil {
 				t.Errorf("command %q must not expose --%s", c.CommandPath(), flagName)
@@ -113,7 +113,7 @@ func TestMCPLoginAndLogoutResolveOverlayServer(t *testing.T) {
 		mcpLoginMCPConfigs = []string{overlayPath}
 		mcpLoginStrictMCPConfig = false
 		mcpLoginNoBrowser = true
-		c := &cobra.Command{}
+		c := &cli.Command{}
 		c.SetContext(context.Background())
 		var out, errBuf bytes.Buffer
 		c.SetOut(&out)
@@ -128,7 +128,7 @@ func TestMCPLoginAndLogoutResolveOverlayServer(t *testing.T) {
 		mcpLoginMCPConfigs = []string{overlayPath}
 		mcpLoginStrictMCPConfig = true
 		mcpLoginNoBrowser = true
-		c := &cobra.Command{}
+		c := &cli.Command{}
 		c.SetContext(context.Background())
 		var out, errBuf bytes.Buffer
 		c.SetOut(&out)
@@ -143,7 +143,7 @@ func TestMCPLoginAndLogoutResolveOverlayServer(t *testing.T) {
 		mcpLogoutMCPConfigs = []string{overlayPath}
 		mcpLogoutStrictMCPConfig = true
 		mcpLogoutLocal = true
-		c := &cobra.Command{}
+		c := &cli.Command{}
 		c.SetContext(context.Background())
 		var out bytes.Buffer
 		c.SetOut(&out)

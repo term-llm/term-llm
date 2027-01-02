@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	appchat "github.com/term-llm/term-llm/internal/app/chat"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/testutil/must"
@@ -25,7 +25,7 @@ func TestCaptureChatInvocationFreezesInputsAndDefersApproval(t *testing.T) {
 	})
 	chatAutoSend, chatReadDirs, chatProvider = []string{"send"}, []string{"read"}, "debug"
 	sessionDBPath, noSession = "chat-captured.db", true
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	for _, name := range []string{"resume", "tools", "system-message"} {
 		command.Flags().String(name, "", "")
 		_ = command.Flags().Set(name, "")
@@ -59,7 +59,7 @@ func TestCaptureChatInvocationFreezesInputsAndDefersApproval(t *testing.T) {
 }
 
 func TestChatStartupPrecedence(t *testing.T) {
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	command.Flags().Bool("auto", false, "")
 	_ = command.Flags().Set("auto", "false")
 	opts, deps := captureChatInvocation(command)

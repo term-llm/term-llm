@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/providerhttp"
 	"github.com/term-llm/term-llm/internal/runtimeoutput"
@@ -36,11 +36,11 @@ type ReleaseInfo struct {
 }
 
 // UpdateCheckCmd is the hidden command for background update checks
-var UpdateCheckCmd = &cobra.Command{
+var UpdateCheckCmd = &cli.Command{
 	Use:    updateCheckCommandArg,
 	Short:  "internal update check",
 	Hidden: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		if os.Getenv(SkipUpdateEnvVar) == "" {
 			os.Setenv(SkipUpdateEnvVar, "1")
 		}
@@ -48,22 +48,11 @@ var UpdateCheckCmd = &cobra.Command{
 	},
 }
 
-type checksDisabledKey struct{}
-
-// WithoutChecks marks a standalone command that must not read update state or start network work.
-func WithoutChecks(ctx context.Context) context.Context {
-	return context.WithValue(ctx, checksDisabledKey{}, true)
-}
-
-func checksDisabled(ctx context.Context) bool {
-	return ctx != nil && ctx.Value(checksDisabledKey{}) == true
-}
-
 // SetupUpdateChecks initializes update checking on CLI startup
-func SetupUpdateChecks(rootCmd *cobra.Command, version string) {
+func SetupUpdateChecks(rootCmd *cli.Command, version string) {
 	rootCmd.AddCommand(UpdateCheckCmd)
-	cobra.OnInitialize(func() {
-		if os.Getenv(SkipUpdateEnvVar) != "" || checksDisabled(rootCmd.Context()) {
+	rootCmd.SetPreExecuteHook(func(target *cli.Command) {
+		if os.Getenv(SkipUpdateEnvVar) != "" || target.HasIsolatedStartup() {
 			return
 		}
 		if version == "dev" {

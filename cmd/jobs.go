@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	servejobs "github.com/term-llm/term-llm/internal/app/serve/jobs"
+	"github.com/term-llm/term-llm/internal/cli"
 	"gopkg.in/yaml.v3"
 )
 
@@ -37,7 +37,7 @@ var (
 	jobsEventsOffset       int
 )
 
-var jobsCmd = &cobra.Command{
+var jobsCmd = &cli.Command{
 	Use:   "jobs",
 	Short: "Manage jobs v2 (definitions, runs, and events)",
 	Long: `Manage the jobs runner over the serve API.
@@ -46,26 +46,26 @@ By default this talks to http://127.0.0.1:8080.
 You can override with --server / --token or env vars:
   TERM_LLM_JOBS_SERVER
   TERM_LLM_JOBS_TOKEN`,
-	Args: cobra.NoArgs,
+	Args: cli.NoArgs,
 	RunE: runJobsList,
 }
 
-var jobsListCmd = &cobra.Command{
+var jobsListCmd = &cli.Command{
 	Use:   "list",
 	Short: "List job definitions",
-	Args:  cobra.NoArgs,
+	Args:  cli.NoArgs,
 	RunE:  runJobsList,
 }
 
-var jobsGetCmd = &cobra.Command{
+var jobsGetCmd = &cli.Command{
 	Use:               "get <job-id-or-name>",
 	Short:             "Get job definition",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runJobsGet,
 	ValidArgsFunction: jobsArgCompletion,
 }
 
-var jobsCreateCmd = &cobra.Command{
+var jobsCreateCmd = &cli.Command{
 	Use:   "create",
 	Short: "Create a job definition",
 	Long: `Create from JSON/YAML via --file or --data.
@@ -73,90 +73,90 @@ var jobsCreateCmd = &cobra.Command{
 Examples:
   term-llm jobs create --file job.yaml
   term-llm jobs create --data '{"name":"nightly",...}'`,
-	Args: cobra.NoArgs,
+	Args: cli.NoArgs,
 	RunE: runJobsCreate,
 }
 
-var jobsUpdateCmd = &cobra.Command{
+var jobsUpdateCmd = &cli.Command{
 	Use:               "update <job-id-or-name>",
 	Short:             "Update a job definition",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runJobsUpdate,
 	ValidArgsFunction: jobsArgCompletion,
 }
 
-var jobsDeleteCmd = &cobra.Command{
+var jobsDeleteCmd = &cli.Command{
 	Use:               "delete <job-id-or-name>",
 	Short:             "Delete a job definition",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runJobsDelete,
 	ValidArgsFunction: jobsArgCompletion,
 }
 
-var jobsTriggerCmd = &cobra.Command{
+var jobsTriggerCmd = &cli.Command{
 	Use:               "trigger <job-id-or-name>",
 	Short:             "Trigger a manual run",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runJobsTrigger,
 	ValidArgsFunction: jobsArgCompletion,
 }
 
-var jobsPauseCmd = &cobra.Command{
+var jobsPauseCmd = &cli.Command{
 	Use:               "pause <job-id-or-name>",
 	Short:             "Pause a job definition",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runJobsPause,
 	ValidArgsFunction: jobsArgCompletion,
 }
 
-var jobsResumeCmd = &cobra.Command{
+var jobsResumeCmd = &cli.Command{
 	Use:               "resume <job-id-or-name>",
 	Short:             "Resume a job definition",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runJobsResume,
 	ValidArgsFunction: jobsArgCompletion,
 }
 
-var jobsRunsCmd = &cobra.Command{
+var jobsRunsCmd = &cli.Command{
 	Use:               "runs [job-id-or-name]",
 	Short:             "List runs (optionally filtered by job)",
-	Args:              cobra.RangeArgs(0, 1),
+	Args:              cli.RangeArgs(0, 1),
 	RunE:              runJobsRuns,
 	ValidArgsFunction: jobsArgCompletion,
 }
 
-var jobsActiveCmd = &cobra.Command{
+var jobsActiveCmd = &cli.Command{
 	Use:   "active",
 	Short: "List active runs across all jobs",
-	Args:  cobra.NoArgs,
+	Args:  cli.NoArgs,
 	RunE:  runJobsActive,
 }
 
-var jobsRunCmd = &cobra.Command{
+var jobsRunCmd = &cli.Command{
 	Use:   "run",
 	Short: "Run operations",
 }
 
-var jobsRunGetCmd = &cobra.Command{
+var jobsRunGetCmd = &cli.Command{
 	Use:               "get <run-id>",
 	Short:             "Get run details",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runJobsRunGet,
 	ValidArgsFunction: runsArgCompletion,
 }
 
-var jobsRunCancelCmd = &cobra.Command{
+var jobsRunCancelCmd = &cli.Command{
 	Use:               "cancel <run-id>",
 	Short:             "Cancel a run",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runJobsRunCancel,
 	ValidArgsFunction: runsArgCompletion,
 }
 
-var jobsRunEventsCmd = &cobra.Command{
+var jobsRunEventsCmd = &cli.Command{
 	Use:               "events <run-id>",
 	Short:             "List run events",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runJobsRunEvents,
 	ValidArgsFunction: runsArgCompletion,
 }
@@ -492,7 +492,7 @@ func printJSON(v any) error {
 	return enc.Encode(v)
 }
 
-func runJobsList(cmd *cobra.Command, args []string) error {
+func runJobsList(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -653,7 +653,7 @@ func shortRunStatus(s servejobs.RunStatus) string {
 	}
 }
 
-func runJobsGet(cmd *cobra.Command, args []string) error {
+func runJobsGet(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -669,7 +669,7 @@ func runJobsGet(cmd *cobra.Command, args []string) error {
 	return printJSON(job)
 }
 
-func runJobsCreate(cmd *cobra.Command, args []string) error {
+func runJobsCreate(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -685,7 +685,7 @@ func runJobsCreate(cmd *cobra.Command, args []string) error {
 	return printJSON(job)
 }
 
-func runJobsUpdate(cmd *cobra.Command, args []string) error {
+func runJobsUpdate(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -705,7 +705,7 @@ func runJobsUpdate(cmd *cobra.Command, args []string) error {
 	return printJSON(job)
 }
 
-func runJobsDelete(cmd *cobra.Command, args []string) error {
+func runJobsDelete(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -725,7 +725,7 @@ func runJobsDelete(cmd *cobra.Command, args []string) error {
 	return printJSON(resp)
 }
 
-func runJobsTrigger(cmd *cobra.Command, args []string) error {
+func runJobsTrigger(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -741,7 +741,7 @@ func runJobsTrigger(cmd *cobra.Command, args []string) error {
 	return printJSON(run)
 }
 
-func runJobsPause(cmd *cobra.Command, args []string) error {
+func runJobsPause(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -757,7 +757,7 @@ func runJobsPause(cmd *cobra.Command, args []string) error {
 	return printJSON(job)
 }
 
-func runJobsResume(cmd *cobra.Command, args []string) error {
+func runJobsResume(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -773,7 +773,7 @@ func runJobsResume(cmd *cobra.Command, args []string) error {
 	return printJSON(job)
 }
 
-func runJobsActive(cmd *cobra.Command, args []string) error {
+func runJobsActive(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -816,7 +816,7 @@ func runJobsActive(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runJobsRuns(cmd *cobra.Command, args []string) error {
+func runJobsRuns(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -851,7 +851,7 @@ func runJobsRuns(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runJobsRunGet(cmd *cobra.Command, args []string) error {
+func runJobsRunGet(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -863,7 +863,7 @@ func runJobsRunGet(cmd *cobra.Command, args []string) error {
 	return printJSON(run)
 }
 
-func runJobsRunCancel(cmd *cobra.Command, args []string) error {
+func runJobsRunCancel(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -875,7 +875,7 @@ func runJobsRunCancel(cmd *cobra.Command, args []string) error {
 	return printJSON(run)
 }
 
-func runJobsRunEvents(cmd *cobra.Command, args []string) error {
+func runJobsRunEvents(cmd *cli.Command, args []string) error {
 	client, err := newJobsClient()
 	if err != nil {
 		return err
@@ -903,16 +903,16 @@ func runJobsRunEvents(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func jobsArgCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func jobsArgCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	client, err := newJobsClient()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 	jobs, err := client.listJobs(ctx)
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 	prefix := strings.ToLower(toComplete)
 	completions := make([]string, 0)
@@ -925,19 +925,19 @@ func jobsArgCompletion(cmd *cobra.Command, args []string, toComplete string) ([]
 		}
 	}
 	sort.Strings(completions)
-	return uniqueStrings(completions), cobra.ShellCompDirectiveNoFileComp
+	return uniqueStrings(completions), cli.ShellCompDirectiveNoFileComp
 }
 
-func runsArgCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func runsArgCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	client, err := newJobsClient()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 	runs, err := client.listRunSummaries(ctx, "", 200, 0)
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 	prefix := strings.ToLower(toComplete)
 	completions := make([]string, 0)
@@ -947,7 +947,7 @@ func runsArgCompletion(cmd *cobra.Command, args []string, toComplete string) ([]
 		}
 	}
 	sort.Strings(completions)
-	return uniqueStrings(completions), cobra.ShellCompDirectiveNoFileComp
+	return uniqueStrings(completions), cli.ShellCompDirectiveNoFileComp
 }
 
 func truncateCell(s string, max int) string {

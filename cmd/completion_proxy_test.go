@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/spf13/cobra"
 	modelsapp "github.com/term-llm/term-llm/internal/app/models"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/testutil/must"
@@ -89,7 +89,7 @@ proxy:
 	check := func(prefix, want string) {
 		t.Helper()
 		out.Reset()
-		must.NoErr(t, executeWithArgs([]string{cobra.ShellCompRequestCmd, "ask", "-p", prefix}))
+		must.NoErr(t, executeWithArgs([]string{cli.ShellCompRequestCmd, "ask", "-p", prefix}))
 		if got := strings.TrimSpace(out.String()); got != want {
 			t.Errorf("completion for %q = %q, want %q", prefix, got, want)
 		}

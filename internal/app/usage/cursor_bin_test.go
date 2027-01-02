@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/llm/providerusage"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -223,7 +223,7 @@ func TestRunCursorBinUsageJSON(t *testing.T) {
 }
 
 func TestValidateCursorBinUsageFlags(t *testing.T) {
-	command := &cobra.Command{}
+	command := &cli.Command{}
 	command.Flags().String("provider", "", "")
 	command.Flags().Bool("json", false, "")
 	command.Flags().String("since", "", "")

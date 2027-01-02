@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 	usagedata "github.com/term-llm/term-llm/internal/usage"
 )
 
-func openRouterTestCommand(t *testing.T) (*cobra.Command, *Options) {
+func openRouterTestCommand(t *testing.T) (*cli.Command, *Options) {
 	t.Helper()
 	o := NewOptions()
-	c := &cobra.Command{}
+	c := &cli.Command{}
 	c.Flags().IntVar(&o.Days, "days", 30, "")
 	c.Flags().BoolVar(&o.Daily, "daily", false, "")
 	c.Flags().StringVar(&o.Since, "since", "", "")

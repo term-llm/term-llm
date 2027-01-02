@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/benchmark"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -54,9 +54,9 @@ func init() {
 	rootCmd.AddCommand(newBenchmarkCommand())
 }
 
-func newBenchmarkCommand() *cobra.Command {
+func newBenchmarkCommand() *cli.Command {
 	flags := benchmarkFlags{}
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "benchmark",
 		Short: "Measure client-observed LLM streaming and input-processing performance",
 		Long: `Benchmark provider inference without the agent engine, tools, sessions, or search.
@@ -65,8 +65,8 @@ Timings are measured at the llm.Provider/llm.Stream boundary. They include clien
 network, queueing, tokenization, and transport overhead and are not server telemetry.
 Cold-prefix token fits use provider-reported counts; unsupported cache or decode
 metrics remain explicitly unavailable rather than being inferred from stream chunks.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Args: cli.NoArgs,
+		RunE: func(cmd *cli.Command, _ []string) error {
 			return runBenchmark(cmd, flags)
 		},
 	}
@@ -96,7 +96,7 @@ metrics remain explicitly unavailable rather than being inferred from stream chu
 	return cmd
 }
 
-func runBenchmark(cmd *cobra.Command, flags benchmarkFlags) error {
+func runBenchmark(cmd *cli.Command, flags benchmarkFlags) error {
 	if flags.cache != "cold" {
 		return fmt.Errorf("benchmark cache mode %q is not implemented; schema version 1 keeps warm-cache workloads separate", flags.cache)
 	}

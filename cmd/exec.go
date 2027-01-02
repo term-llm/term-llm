@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/runtime/mcpstart"
 	appserve "github.com/term-llm/term-llm/internal/app/serve"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/input"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -55,7 +55,7 @@ var (
 
 const allowAutoRunEnv = "TERM_LLM_ALLOW_AUTORUN"
 
-var execCmd = &cobra.Command{
+var execCmd = &cli.Command{
 	Use:   "exec <request>",
 	Short: "Translate natural language to CLI commands",
 	Long: `Get command suggestions from AI and execute one.
@@ -75,7 +75,7 @@ Examples:
   term-llm exec -f log.txt "find errors"       # with file context
   term-llm exec -f clipboard "explain this"    # from clipboard
   git diff | term-llm exec "commit message"    # from stdin`,
-	Args: cobra.MinimumNArgs(1),
+	Args: cli.MinimumNArgs(1),
 	RunE: runExec,
 }
 
@@ -116,7 +116,7 @@ func init() {
 	rootCmd.AddCommand(execCmd)
 }
 
-func runExec(cmd *cobra.Command, args []string) error {
+func runExec(cmd *cli.Command, args []string) error {
 	userInput := strings.Join(args, " ")
 	ctx, stop := signal.NotifyContext()
 	defer stop()

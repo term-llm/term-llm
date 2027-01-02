@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 func TestRun(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetOut(&out)
 	options := Options{Version: "v1", Commit: "abc", Date: "today"}
 	options.Run(cmd, nil)

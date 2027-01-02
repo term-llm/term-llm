@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/ask"
 	appchat "github.com/term-llm/term-llm/internal/app/chat"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
 func TestCLIUserFlagsCaptureAndValidate(t *testing.T) {
-	for _, command := range []*cobra.Command{askCmd, chatCmd} {
+	for _, command := range []*cli.Command{askCmd, chatCmd} {
 		t.Run(command.Name(), func(t *testing.T) {
 			flag := command.Flags().Lookup("user")
 			if flag == nil || flag.Shorthand != "" {

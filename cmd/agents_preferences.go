@@ -6,13 +6,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/agents"
 	appagent "github.com/term-llm/term-llm/internal/app/agent"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 )
 
-func runAgentsPrefGet(cmd *cobra.Command, args []string) error {
+func runAgentsPrefGet(cmd *cli.Command, args []string) error {
 	agentName := args[0]
 
 	pref, found := config.GetAgentPreference(agentName)
@@ -26,11 +26,11 @@ func runAgentsPrefGet(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runAgentsPrefClear(cmd *cobra.Command, args []string) error {
+func runAgentsPrefClear(cmd *cli.Command, args []string) error {
 	return appagent.ClearPreferences(os.Stdout, args[0], args[1:]...)
 }
 
-func agentPrefClearCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func agentPrefClearCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) == 0 {
 		return agentNameCompletion(cmd, args, toComplete)
 	}
@@ -41,7 +41,7 @@ func agentPrefClearCompletion(cmd *cobra.Command, args []string, toComplete stri
 		}
 	}
 	slices.Sort(keys)
-	return keys, cobra.ShellCompDirectiveNoFileComp
+	return keys, cli.ShellCompDirectiveNoFileComp
 }
 
 func showAgentMCP(agent *agents.Agent) {

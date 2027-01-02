@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/userservice"
 )
 
-func serviceDebug(cmd *cobra.Command, format string, args ...any) {
+func serviceDebug(cmd *cli.Command, format string, args ...any) {
 	enabled, _ := cmd.Flags().GetBool("debug")
 	if enabled {
 		fmt.Fprintf(cmd.ErrOrStderr(), "[service debug] "+format+"\n", args...)
@@ -18,7 +18,7 @@ func serviceDebug(cmd *cobra.Command, format string, args ...any) {
 }
 
 // Diagnostics are best effort and must never replace the original startup error.
-func reportServiceDebugFailure(cmd *cobra.Command, e serviceEnvironment, kind string) {
+func reportServiceDebugFailure(cmd *cli.Command, e serviceEnvironment, kind string) {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
 	defer cancel()
 	serviceDebug(cmd, "Startup failed; collecting native status and recent logs (logs may contain sensitive data; review before sharing)")

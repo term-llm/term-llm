@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/filelock"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 	"github.com/term-llm/term-llm/internal/userservice"
@@ -53,7 +53,7 @@ func TestServiceInstallWithJobsPersists(t *testing.T) {
 		{name: "enable with saved external routing rejected", choice: jobsChoice(true), wantErr: "--jobs-server"},
 		{name: "disabled stays off"},
 	} {
-		cmd := &cobra.Command{}
+		cmd := &cli.Command{}
 		cmd.SetContext(t.Context())
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.SetErr(&bytes.Buffer{})
@@ -122,7 +122,7 @@ func TestServiceWithJobsPreviewAndStatus(t *testing.T) {
 		if enabled {
 			want = "enabled (configured; launches serve web jobs)\n"
 		}
-		cmd := &cobra.Command{}
+		cmd := &cli.Command{}
 		cmd.SetContext(t.Context())
 		var preview, status bytes.Buffer
 		cmd.SetOut(&preview)
@@ -144,7 +144,7 @@ func TestServiceWithJobsRefusesOwnedDatabase(t *testing.T) {
 		config := filepath.Join(home, "config")
 		e := serviceEnvironment{root: filepath.Join(config, "term-llm", "services"), home: home, native: userservice.Native{OS: "linux", Home: home, ConfigHome: config, UID: 501}}
 		install := func(opts InstallOptions, args ...string) error {
-			cmd := &cobra.Command{}
+			cmd := &cli.Command{}
 			cmd.SetContext(t.Context())
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
@@ -189,7 +189,7 @@ func TestServiceWithJobsRefusesOwnedDatabase(t *testing.T) {
 
 func TestServiceWithJobsRefreshEnvRefusesOwnedDatabase(t *testing.T) {
 	e, _ := statusFixture(t, "linux")
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetContext(t.Context())
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})

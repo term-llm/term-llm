@@ -9,14 +9,14 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/terminalpolicy"
 	"github.com/term-llm/term-llm/internal/ui"
 	"gopkg.in/yaml.v3"
 )
 
-var configThemeCmd = &cobra.Command{
+var configThemeCmd = &cli.Command{
 	Use:   "theme",
 	Short: "Select a UI color theme",
 	Long: `Interactively select from predefined color themes.
@@ -32,7 +32,7 @@ func init() {
 	configCmd.AddCommand(configThemeCmd)
 }
 
-func configTheme(cmd *cobra.Command, args []string) error {
+func configTheme(cmd *cli.Command, args []string) error {
 	if !terminalpolicy.Interactive(os.Stdin, os.Stdout) {
 		return fmt.Errorf("config theme requires an interactive terminal; use config set for non-interactive configuration")
 	}

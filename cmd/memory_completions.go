@@ -5,20 +5,20 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	memorydb "github.com/term-llm/term-llm/internal/memory"
 )
 
-func memoryAgentCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func memoryAgentCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	store, err := openMemoryStore()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 	defer store.Close()
 
 	agents, err := store.ListAgents(context.Background())
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	var completions []string
@@ -28,17 +28,17 @@ func memoryAgentCompletion(cmd *cobra.Command, args []string, toComplete string)
 		}
 	}
 
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }
 
-func memoryFragmentPathCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func memoryFragmentPathCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) > 0 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 
 	store, err := openMemoryStore()
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 	defer store.Close()
 
@@ -52,7 +52,7 @@ func memoryFragmentPathCompletion(cmd *cobra.Command, args []string, toComplete 
 
 	fragments, err := store.ListFragments(context.Background(), memorydb.ListOptions{Agent: agent})
 	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
+		return nil, cli.ShellCompDirectiveError
 	}
 
 	seen := make(map[string]struct{})
@@ -68,5 +68,5 @@ func memoryFragmentPathCompletion(cmd *cobra.Command, args []string, toComplete 
 	}
 
 	sort.Strings(completions)
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }

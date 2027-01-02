@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var (
@@ -13,7 +13,7 @@ var (
 	memoryUpdateRecentFile          string
 )
 
-var memoryUpdateRecentCmd = &cobra.Command{
+var memoryUpdateRecentCmd = &cli.Command{
 	Use:   "update-recent",
 	Short: "Update recent.md items from new session activity",
 	RunE:  runMemoryUpdateRecent,
@@ -27,7 +27,7 @@ func init() {
 	memoryUpdateRecentCmd.Flags().IntVar(&memoryUpdateRecentFragmentChars, "fragment-chars", appmemory.DefaultUpdateRecentFragmentChars, "Max chars of recent memory fragments to include in the prompt")
 }
 
-func runMemoryUpdateRecent(cmd *cobra.Command, args []string) error {
+func runMemoryUpdateRecent(cmd *cli.Command, args []string) error {
 	return appmemory.UpdateRecent(appmemory.UpdateRecentOptions{
 		Env:           memoryEnv(),
 		MaxInputChars: memoryUpdateRecentMaxInputChars,

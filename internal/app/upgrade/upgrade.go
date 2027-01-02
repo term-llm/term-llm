@@ -1,7 +1,7 @@
 package upgrade
 
 import (
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/update"
 )
 
@@ -11,6 +11,6 @@ type Options struct {
 	CurrentVersion string
 }
 
-func (o Options) Run(cmd *cobra.Command, _ []string) error {
+func (o Options) Run(cmd *cli.Command, _ []string) error {
 	return update.RunUpgrade(cmd.Context(), o.CurrentVersion, o.Version, cmd.OutOrStdout(), cmd.ErrOrStderr())
 }

@@ -1,13 +1,13 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	upgradeapp "github.com/term-llm/term-llm/internal/app/upgrade"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var upgradeOptions upgradeapp.Options
 
-var upgradeCmd = &cobra.Command{
+var upgradeCmd = &cli.Command{
 	Use:   "upgrade",
 	Short: "Upgrade term-llm to the latest release",
 	Long: `Upgrade term-llm to the latest release from GitHub.
@@ -21,7 +21,7 @@ Examples:
 An executable owned by a desktop installer (a "<executable>.managed.json"
 sidecar beside the resolved binary) refuses self-upgrade. Update it through that
 installer instead.`,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		options := upgradeOptions
 		options.CurrentVersion = Version
 		return options.Run(cmd, args)

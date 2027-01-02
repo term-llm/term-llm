@@ -5,21 +5,21 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/proxyconnect"
 	"github.com/term-llm/term-llm/internal/app/proxyrun"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/exitcode"
 	"github.com/term-llm/term-llm/internal/signal"
 )
 
 func init() { rootCmd.AddCommand(newProxyCommand()) }
 
-func newProxyCommand() *cobra.Command {
-	root := &cobra.Command{
+func newProxyCommand() *cli.Command {
+	root := &cli.Command{
 		Use: "proxy", Short: "Run native clients with credentials held by a proxy",
 		PersistentPreRunE: proxyPreRun, Annotations: map[string]string{"isolated-startup": "true"},
 	}
-	run := &cobra.Command{Use: "run", Short: "Run a native client with process-local proxy settings"}
+	run := &cli.Command{Use: "run", Short: "Run a native client with process-local proxy settings"}
 	run.AddCommand(newProxyRunClient("claude", "Claude Code", "Claude", "claude-bin", `Run Claude Code with a process-local proxy environment and an isolated
 term-managed Claude profile. Your normal ~/.claude login and settings are untouched.
 
@@ -33,11 +33,11 @@ Antigravity login and settings are not used. Put native arguments after --:
   term-llm proxy run agy -- acp --login`, proxyrun.RunAgy))
 	run.AddCommand(newProxyRunColabCommand())
 	run.AddCommand(newProxyRunGHCommand())
-	disconnect := &cobra.Command{Use: "disconnect", Short: "Undo a legacy connector's Claude-only gateway settings"}
-	undo := &cobra.Command{
+	disconnect := &cli.Command{Use: "disconnect", Short: "Undo a legacy connector's Claude-only gateway settings"}
+	undo := &cli.Command{
 		Use: "claude", Short: "Restore legacy connector-owned Claude settings without overwriting unrelated settings",
-		Args: cobra.NoArgs, Annotations: map[string]string{"isolated-startup": "true"},
-		RunE: func(c *cobra.Command, _ []string) error {
+		Args: cli.NoArgs, Annotations: map[string]string{"isolated-startup": "true"},
+		RunE: func(c *cli.Command, _ []string) error {
 			return proxyconnect.Disconnect(proxyconnect.Options{Out: c.OutOrStdout()})
 		},
 	}
@@ -46,12 +46,12 @@ Antigravity login and settings are not used. Put native arguments after --:
 	return root
 }
 
-func newProxyRunClient(executable, display, subject, provider, long string, run func(context.Context, proxyrun.Options) error) *cobra.Command {
+func newProxyRunClient(executable, display, subject, provider, long string, run func(context.Context, proxyrun.Options) error) *cli.Command {
 	var opts proxyrun.Options
-	client := &cobra.Command{
+	client := &cli.Command{
 		Use: executable + " [-- native args...]", Short: "Run " + display + " behind the credential proxy", Long: long,
-		Args: cobra.ArbitraryArgs, Annotations: map[string]string{"isolated-startup": "true"},
-		RunE: func(c *cobra.Command, args []string) error {
+		Args: cli.ArbitraryArgs, Annotations: map[string]string{"isolated-startup": "true"},
+		RunE: func(c *cli.Command, args []string) error {
 			opts.Args = args
 			opts.In, opts.Out, opts.Err = c.InOrStdin(), c.OutOrStdout(), c.ErrOrStderr()
 			err := run(c.Context(), opts)
@@ -72,9 +72,9 @@ func newProxyRunClient(executable, display, subject, provider, long string, run 
 	return client
 }
 
-func newProxyRunColabCommand() *cobra.Command {
+func newProxyRunColabCommand() *cli.Command {
 	var opts proxyrun.ColabOptions
-	client := &cobra.Command{
+	client := &cli.Command{
 		Use:   "colab [-- colab args...]",
 		Short: "Run Google Colab CLI behind the credential proxy",
 		Long: `Run official google-colab-cli (0.7.4 / 0.8.1) with Colab control requests
@@ -92,9 +92,9 @@ Avoid passing raw tokens on the command line; prefer environment variables or
   term-llm proxy run colab -- exec -s s1 -f script.py
   echo "print(1 + 1)" | term-llm proxy run colab -- exec -s s1
   term-llm proxy run colab -- stop -s s1`,
-		Args:        cobra.ArbitraryArgs,
+		Args:        cli.ArbitraryArgs,
 		Annotations: map[string]string{"isolated-startup": "true"},
-		RunE: func(c *cobra.Command, args []string) error {
+		RunE: func(c *cli.Command, args []string) error {
 			opts.Args = args
 			opts.In, opts.Out, opts.Err = c.InOrStdin(), c.OutOrStdout(), c.ErrOrStderr()
 			err := proxyrun.RunColab(c.Context(), opts)
@@ -116,9 +116,9 @@ Avoid passing raw tokens on the command line; prefer environment variables or
 	return client
 }
 
-func newProxyRunGHCommand() *cobra.Command {
+func newProxyRunGHCommand() *cli.Command {
 	var opts proxyrun.GHOptions
-	client := &cobra.Command{
+	client := &cli.Command{
 		Use:   "gh [-- gh args...]",
 		Short: "Run GitHub CLI (gh) behind the credential proxy",
 		Long: `Run the installed GitHub CLI (gh) against github.com through a scoped term-llm
@@ -130,9 +130,9 @@ Prefer environment variables or --token-file over raw tokens on the command line
   export TERM_LLM_GH_PROXY_TOKEN_FILE=/run/secrets/gh-proxy-token
   term-llm proxy run gh -- pr list
   term-llm proxy run gh pr view 123 --json title`,
-		Args:        cobra.ArbitraryArgs,
+		Args:        cli.ArbitraryArgs,
 		Annotations: map[string]string{"isolated-startup": "true"},
-		RunE: func(c *cobra.Command, args []string) error {
+		RunE: func(c *cli.Command, args []string) error {
 			ctx, stop := signal.NotifyContextWithParent(c.Context())
 			defer stop()
 			opts.Args = args

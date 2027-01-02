@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
 	servejobs "github.com/term-llm/term-llm/internal/app/serve/jobs"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
@@ -143,7 +143,7 @@ func TestRunJobsActive_JSONFiltersActiveRunsAndUsesPagedRequests(t *testing.T) {
 		jobsJSON = oldJSON
 	})
 
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetContext(context.Background())
 
 	var runErr error
@@ -212,7 +212,7 @@ func TestRunJobsActive_TableOutput(t *testing.T) {
 		jobsJSON = oldJSON
 	})
 
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetContext(context.Background())
 
 	var runErr error
@@ -306,7 +306,7 @@ func runJobsListHelper(t *testing.T, srv *httptest.Server, all bool) string {
 		jobsListAll = oldAll
 	})
 
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetContext(context.Background())
 
 	var runErr error

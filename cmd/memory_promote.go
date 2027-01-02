@@ -3,8 +3,8 @@ package cmd
 import (
 	"time"
 
-	"github.com/spf13/cobra"
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var (
@@ -13,7 +13,7 @@ var (
 	memoryPromoteModel          string
 )
 
-var memoryPromoteCmd = &cobra.Command{
+var memoryPromoteCmd = &cli.Command{
 	Use:   "promote",
 	Short: "Promote recently changed fragments into recent.md",
 	RunE:  runMemoryPromote,
@@ -25,7 +25,7 @@ func init() {
 	memoryPromoteCmd.Flags().StringVar(&memoryPromoteModel, "model", "", "Override model used for promote")
 }
 
-func runMemoryPromote(cmd *cobra.Command, args []string) error {
+func runMemoryPromote(cmd *cli.Command, args []string) error {
 	return appmemory.Promote(appmemory.PromoteOptions{
 		Env:            memoryEnv(),
 		Since:          memoryPromoteSince,

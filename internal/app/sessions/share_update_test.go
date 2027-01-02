@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/session"
 	sharepkg "github.com/term-llm/term-llm/internal/share"
@@ -32,7 +32,7 @@ func TestSessionShareFailedUpdateDoesNotRepublish(t *testing.T) {
 		SessionStoreConfig: func(*config.Config) session.Config { return session.Config{Enabled: true, Path: path} },
 		NewSharePublisher:  func(config.ShareConfig) (sharepkg.Publisher, error) { return publisher, nil },
 	}}
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetContext(ctx)
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)

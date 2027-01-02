@@ -3,7 +3,7 @@ package cmd
 import (
 	"strings"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/mcp"
 	toolspkg "github.com/term-llm/term-llm/internal/tools"
@@ -121,7 +121,7 @@ func (s CommonFlagSet) has(bit CommonFlagSet) bool {
 
 // AddCommonFlags adds a set of reusable flags to cmd and records the command's
 // flag capabilities for pre-command flag normalization.
-func AddCommonFlags(cmd *cobra.Command, set CommonFlagSet, b CommonFlagBindings) {
+func AddCommonFlags(cmd *cli.Command, set CommonFlagSet, b CommonFlagBindings) {
 	commandCommonFlagSets[cmd.Name()] |= set
 
 	if set.has(CommonProvider) {
@@ -225,7 +225,7 @@ func requireStringSliceFlagBinding(name string, ptr *[]string) {
 }
 
 // AddProviderFlag adds the --provider/-p flag with completion
-func AddProviderFlag(cmd *cobra.Command, dest *string) {
+func AddProviderFlag(cmd *cli.Command, dest *string) {
 	cmd.Flags().StringVarP(dest, "provider", "p", "", "Override provider, optionally with model (e.g., openai:gpt-4o)")
 	if err := cmd.RegisterFlagCompletionFunc("provider", ProviderFlagCompletion); err != nil {
 		panic("failed to register provider completion: " + err.Error())
@@ -233,29 +233,29 @@ func AddProviderFlag(cmd *cobra.Command, dest *string) {
 }
 
 // AddDebugFlag adds the --debug/-d flag
-func AddDebugFlag(cmd *cobra.Command, dest *bool) {
+func AddDebugFlag(cmd *cli.Command, dest *bool) {
 	cmd.Flags().BoolVarP(dest, "debug", "d", false, "Show debug information")
 }
 
 // AddSearchFlags adds the --search/-s and --no-search flags.
-func AddSearchFlags(cmd *cobra.Command, search, noSearch *bool) {
+func AddSearchFlags(cmd *cli.Command, search, noSearch *bool) {
 	cmd.Flags().BoolVarP(search, "search", "s", false, "Enable web search for current information")
 	cmd.Flags().BoolVar(noSearch, "no-search", false, "Disable web search and web fetch tools (overrides agent defaults)")
 }
 
 // AddNativeSearchFlags adds --native-search and --no-native-search flags
-func AddNativeSearchFlags(cmd *cobra.Command, native, noNative *bool) {
+func AddNativeSearchFlags(cmd *cli.Command, native, noNative *bool) {
 	cmd.Flags().BoolVar(native, "native-search", false, "Use provider's native search (override config)")
 	cmd.Flags().BoolVar(noNative, "no-native-search", false, "Use external search tools instead of provider's native search")
 }
 
 // AddNoWebFetchFlag adds --no-web-fetch to disable external read_url injection.
-func AddNoWebFetchFlag(cmd *cobra.Command, dest *bool) {
+func AddNoWebFetchFlag(cmd *cli.Command, dest *bool) {
 	cmd.Flags().BoolVar(dest, "no-web-fetch", false, "Disable external URL fetching (read_url) when search is enabled")
 }
 
 // AddMCPFlag adds the --mcp flag with completion
-func AddMCPFlag(cmd *cobra.Command, dest *string) {
+func AddMCPFlag(cmd *cli.Command, dest *string) {
 	cmd.Flags().StringVar(dest, "mcp", "", "Enable MCP server(s), comma-separated (e.g., playwright,filesystem)")
 	if err := cmd.RegisterFlagCompletionFunc("mcp", MCPFlagCompletion); err != nil {
 		panic("failed to register mcp completion: " + err.Error())
@@ -264,7 +264,7 @@ func AddMCPFlag(cmd *cobra.Command, dest *string) {
 
 // AddMCPConfigFlags adds the repeatable --mcp-config flag (with JSON file
 // completion) and the --strict-mcp-config flag.
-func AddMCPConfigFlags(cmd *cobra.Command, configs *[]string, strict *bool) {
+func AddMCPConfigFlags(cmd *cli.Command, configs *[]string, strict *bool) {
 	cmd.Flags().StringArrayVar(configs, "mcp-config", nil, "Load MCP server definitions from a JSON file or inline JSON (repeatable)")
 	cmd.Flags().BoolVar(strict, "strict-mcp-config", false, "Only use MCP servers from --mcp-config, ignoring global mcp.json")
 	if err := cmd.MarkFlagFilename("mcp-config", "json"); err != nil {
@@ -285,20 +285,22 @@ func loadConfigWithMCPOverlay(configs []string, strict bool) (*config.Config, *m
 }
 
 // AddMaxTurnsFlag adds the --max-turns flag
-func AddMaxTurnsFlag(cmd *cobra.Command, dest *int, defaultValue int) {
+func AddMaxTurnsFlag(cmd *cli.Command, dest *int, defaultValue int) {
 	cmd.Flags().IntVar(dest, "max-turns", defaultValue, "Max agentic turns for tool execution")
 }
 
 // AddMaxOutputTokensFlag adds the --max-output-tokens flag
-func AddMaxOutputTokensFlag(cmd *cobra.Command, dest *int) {
+func AddMaxOutputTokensFlag(cmd *cli.Command, dest *int) {
 	cmd.Flags().IntVar(dest, "max-output-tokens", 0, "Maximum output tokens (0 = provider default)")
 }
 
 // AddToolFlags adds tool-related flags (--tools, --read-dir, --write-dir, --shell-allow)
-func AddToolFlags(cmd *cobra.Command, tools *string, readDirs, writeDirs, shellAllow *[]string) {
+func AddToolFlags(cmd *cli.Command, tools *string, readDirs, writeDirs, shellAllow *[]string) {
 	cmd.Flags().StringVar(tools, "tools", "", toolspkg.ToolFlagHelp())
 	cmd.Flags().StringArrayVar(readDirs, "read-dir", nil, "Directories for read_file/grep/glob/view_image tools (repeatable)")
+	cmd.Flags().Lookup("read-dir").DirOnly = true
 	cmd.Flags().StringArrayVar(writeDirs, "write-dir", nil, "Directories for write_file/edit_file tools (repeatable)")
+	cmd.Flags().Lookup("write-dir").DirOnly = true
 	cmd.Flags().StringArrayVar(shellAllow, "shell-allow", nil, "Shell command patterns to allow (repeatable, glob syntax)")
 	if err := cmd.RegisterFlagCompletionFunc("tools", ToolsFlagCompletion); err != nil {
 		panic("failed to register tools completion: " + err.Error())
@@ -306,17 +308,17 @@ func AddToolFlags(cmd *cobra.Command, tools *string, readDirs, writeDirs, shellA
 }
 
 // AddSystemMessageFlag adds the --system-message/-m flag
-func AddSystemMessageFlag(cmd *cobra.Command, dest *string) {
+func AddSystemMessageFlag(cmd *cli.Command, dest *string) {
 	cmd.Flags().StringVarP(dest, "system-message", "m", "", "System message/instructions for the LLM (overrides config)")
 }
 
 // AddFileFlag adds the --file/-f flag
-func AddFileFlag(cmd *cobra.Command, dest *[]string, description string) {
+func AddFileFlag(cmd *cli.Command, dest *[]string, description string) {
 	cmd.Flags().StringArrayVarP(dest, "file", "f", nil, description)
 }
 
 // AddAgentFlag adds the --agent/-a flag with completion
-func AddAgentFlag(cmd *cobra.Command, dest *string) {
+func AddAgentFlag(cmd *cli.Command, dest *string) {
 	cmd.Flags().StringVarP(dest, "agent", "a", "", "Use an agent (name or path to agent directory)")
 	if err := cmd.RegisterFlagCompletionFunc("agent", AgentFlagCompletionWithPaths); err != nil {
 		panic("failed to register agent completion: " + err.Error())
@@ -346,37 +348,41 @@ func (v approvalFlagValue) Set(value string) error {
 
 func (approvalFlagValue) Type() string { return "approval" }
 
+func (approvalFlagValue) CloneDetached() cli.Value {
+	return approvalFlagValue{dest: new(string)}
+}
+
 // AddApprovalFlag adds the canonical approval mode flag.
-func AddApprovalFlag(cmd *cobra.Command, dest *string) {
+func AddApprovalFlag(cmd *cli.Command, dest *string) {
 	cmd.Flags().Var(approvalFlagValue{dest: dest}, "approval", "Approval mode: prompt, auto (guardian-reviewed), or yolo")
 	if err := cmd.RegisterFlagCompletionFunc("approval", approvalFlagCompletion); err != nil {
 		panic("failed to register approval completion: " + err.Error())
 	}
 }
 
-func approvalFlagCompletion(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func approvalFlagCompletion(_ *cli.Command, _ []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	var matches []string
 	for _, value := range cliApprovalModeNames {
 		if strings.HasPrefix(value, toComplete) {
 			matches = append(matches, value)
 		}
 	}
-	return matches, cobra.ShellCompDirectiveNoFileComp
+	return matches, cli.ShellCompDirectiveNoFileComp
 }
 
 // AddYoloFlag adds the --yolo flag for auto-approving all tool operations
-func AddYoloFlag(cmd *cobra.Command, dest *bool) {
+func AddYoloFlag(cmd *cli.Command, dest *bool) {
 	cmd.Flags().BoolVar(dest, "yolo", false, "Auto-approve all tool operations (for CI/container use, bypasses all prompts)")
 }
 
 // AddAutoFlag adds the --auto flag for Guardian-reviewed automatic approvals.
-func AddAutoFlag(cmd *cobra.Command, dest *bool) {
+func AddAutoFlag(cmd *cli.Command, dest *bool) {
 	cmd.Flags().BoolVar(dest, "auto", false, "Use guardian LLM review for unmatched shell and file approvals instead of prompting when safe")
 }
 
 // AddSkillsFlag adds the --skills flag with completion
 // Values: "all" or "*" for discovery, "none" to disable, names to preload, or name,+ to preload with discovery.
-func AddSkillsFlag(cmd *cobra.Command, dest *string) {
+func AddSkillsFlag(cmd *cli.Command, dest *string) {
 	cmd.Flags().StringVar(dest, "skills", "", "Skills: names to preload, 'name,+' to preload with discovery, 'all'/'*' for discovery, or 'none' to disable")
 	if err := cmd.RegisterFlagCompletionFunc("skills", SkillsFlagCompletion); err != nil {
 		panic("failed to register skills completion: " + err.Error())
@@ -384,7 +390,7 @@ func AddSkillsFlag(cmd *cobra.Command, dest *string) {
 }
 
 // SkillsFlagCompletion provides shell completion for the --skills flag.
-func SkillsFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func SkillsFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	// Return special values first
 	completions := []string{"all", "none"}
 

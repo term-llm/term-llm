@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/spf13/cobra"
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var (
@@ -32,7 +32,7 @@ var (
 	memoryMineUseFastModel      bool
 )
 
-var memoryMineCmd = &cobra.Command{
+var memoryMineCmd = &cli.Command{
 	Use:   "mine",
 	Short: "Mine sessions into memory fragments",
 	RunE:  runMemoryMine,
@@ -64,7 +64,7 @@ func init() {
 	memoryMineCmd.RegisterFlagCompletionFunc("embed-provider", EmbedProviderFlagCompletion)
 }
 
-func runMemoryMine(cmd *cobra.Command, args []string) error {
+func runMemoryMine(cmd *cli.Command, args []string) error {
 	since, err := parseMemoryMessageTime("message-since", memoryMineMessageSince)
 	if err != nil {
 		return err

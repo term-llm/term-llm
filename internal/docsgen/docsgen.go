@@ -10,8 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/providerspec"
 	"github.com/term-llm/term-llm/internal/secrettext"
@@ -24,8 +23,8 @@ type Page struct {
 }
 
 // Pages returns the generated content, independent of the current contents of
-// the Markdown files. root is the registered Cobra command tree.
-func Pages(root *cobra.Command) []Page {
+// the Markdown files. root is the registered CLI command tree.
+func Pages(root *cli.Command) []Page {
 	return []Page{
 		{"configuration.md", "configuration", configTable()},
 		{"configuration.md", "memory-detectors", memoryDetectorTable()},
@@ -198,10 +197,10 @@ func setupTable() string {
 	return b.String()
 }
 
-func commandTree(root *cobra.Command) string {
+func commandTree(root *cli.Command) string {
 	var b strings.Builder
-	var walk func(*cobra.Command)
-	walk = func(c *cobra.Command) {
+	var walk func(*cli.Command)
+	walk = func(c *cli.Command) {
 		if c.Hidden || !c.IsAvailableCommand() && c != root {
 			return
 		}
@@ -211,7 +210,7 @@ func commandTree(root *cobra.Command) string {
 			b.WriteString("Global flags (inherited by subcommands):\n\n")
 		}
 		var rows []string
-		addFlag := func(f *pflag.Flag) {
+		addFlag := func(f *cli.Flag) {
 			if f.Hidden || f.Name == "help" {
 				return
 			}

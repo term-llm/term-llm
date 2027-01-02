@@ -5,15 +5,15 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/swarm"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 // New builds the CLI with the root command's provider and agent completion helpers.
-func New(run func(*cobra.Command, swarm.Options) error, addProvider func(*cobra.Command, *string), complete cobra.CompletionFunc) *cobra.Command {
+func New(run func(*cli.Command, swarm.Options) error, addProvider func(*cli.Command, *string), complete cli.CompletionFunc) *cli.Command {
 	var flags swarm.Options
 	var tools string
-	cmd := &cobra.Command{
+	cmd := &cli.Command{
 		Use:   "swarm [@agent] <prompt>",
 		Short: "Run multiple agents with shared coordination tools",
 		Long: `Run parallel workers with a shared prompt (default agent: @developer),
@@ -24,7 +24,7 @@ Use -- before a prompt that would otherwise look like an agent or manifest.`,
   term-llm swarm swarm.js`,
 		Annotations:       map[string]string{"isolated-startup": "true"},
 		ValidArgsFunction: complete,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cli.Command, args []string) error {
 			opts := flags
 			if err := parseSwarmArgs(cmd, args, tools, &opts); err != nil {
 				return err
@@ -44,7 +44,7 @@ Use -- before a prompt that would otherwise look like an agent or manifest.`,
 	return cmd
 }
 
-func parseSwarmArgs(cmd *cobra.Command, args []string, tools string, opts *swarm.Options) error {
+func parseSwarmArgs(cmd *cli.Command, args []string, tools string, opts *swarm.Options) error {
 	countSet := cmd.Flags().Changed("count")
 	if countSet && opts.Count == 0 {
 		return fmt.Errorf("--count must be positive")

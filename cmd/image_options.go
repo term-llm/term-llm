@@ -1,11 +1,11 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	imageapp "github.com/term-llm/term-llm/internal/app/image"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
-func captureImageOptions(cmd *cobra.Command) imageapp.Options {
+func captureImageOptions(cmd *cli.Command) imageapp.Options {
 	o := imageapp.Options{Operation: imageOperation, EditModel: imageEditModel, Timeout: imageTimeout, TimeoutExplicit: cmd.Flags().Changed("timeout"), Inputs: imageInputs, Size: imageSize, AspectRatio: imageAspectRatio, Quality: imageQuality, Background: imageBackground, Debug: imageDebug, DebugRaw: debugRaw}
 	o.GIF = imageGIF
 	if cmd.Flags().Changed("frame-count") {

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -53,7 +53,7 @@ func SupportedModelListProviderTypes() []string {
 	return types
 }
 
-func (o *Options) Run(cmd *cobra.Command, args []string) error {
+func (o *Options) Run(cmd *cli.Command, args []string) error {
 	load := o.LoadConfig
 	if load == nil {
 		load = config.Load

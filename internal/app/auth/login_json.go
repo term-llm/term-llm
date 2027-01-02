@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/credentials"
 	"github.com/term-llm/term-llm/internal/filelock"
 	"github.com/term-llm/term-llm/internal/fileprivacy"
@@ -34,7 +34,7 @@ type loginEvent struct {
 type loginFlow func(context.Context, func(responsesproviders.DeviceCodeEvent) error, func(string) error) error
 
 // RunLoginJSON drives a single login with no terminal or browser interaction.
-func RunLoginJSON(cmd *cobra.Command, args []string) error {
+func RunLoginJSON(cmd *cli.Command, args []string) error {
 	var login loginFlow
 	if len(args) == 1 {
 		switch strings.ToLower(args[0]) {

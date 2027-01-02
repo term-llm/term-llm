@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/mcpauth"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var (
@@ -15,26 +15,26 @@ var (
 	mcpLogoutStrictMCPConfig bool
 )
 
-var mcpLoginCmd = &cobra.Command{
+var mcpLoginCmd = &cli.Command{
 	Use:               "login <name>",
 	Short:             "Sign in to a remote MCP server",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	ValidArgsFunction: MCPServerArgCompletion,
 	RunE:              mcpLogin,
 }
 
-var mcpStatusCmd = &cobra.Command{
+var mcpStatusCmd = &cli.Command{
 	Use:               "status [name]",
 	Short:             "Show MCP transport and authentication status",
-	Args:              cobra.MaximumNArgs(1),
+	Args:              cli.MaximumNArgs(1),
 	ValidArgsFunction: MCPServerArgCompletion,
 	RunE:              mcpStatus,
 }
 
-var mcpLogoutCmd = &cobra.Command{
+var mcpLogoutCmd = &cli.Command{
 	Use:               "logout <name>",
 	Short:             "Revoke and remove an MCP OAuth grant",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	ValidArgsFunction: MCPServerArgCompletion,
 	RunE:              mcpLogout,
 }
@@ -48,7 +48,7 @@ func init() {
 	mcpCmd.AddCommand(mcpLoginCmd, mcpStatusCmd, mcpLogoutCmd)
 }
 
-func mcpLogin(cmd *cobra.Command, args []string) error {
+func mcpLogin(cmd *cli.Command, args []string) error {
 	return mcpauth.Login(cmd.Context(), args[0], mcpauth.LoginOptions{
 		Force:           mcpLoginForce,
 		NoBrowser:       mcpLoginNoBrowser,
@@ -57,7 +57,7 @@ func mcpLogin(cmd *cobra.Command, args []string) error {
 	}, cmd.OutOrStdout(), cmd.ErrOrStderr())
 }
 
-func mcpStatus(cmd *cobra.Command, args []string) error {
+func mcpStatus(cmd *cli.Command, args []string) error {
 	name := ""
 	if len(args) == 1 {
 		name = args[0]
@@ -65,7 +65,7 @@ func mcpStatus(cmd *cobra.Command, args []string) error {
 	return mcpauth.Status(name, cmd.OutOrStdout())
 }
 
-func mcpLogout(cmd *cobra.Command, args []string) error {
+func mcpLogout(cmd *cli.Command, args []string) error {
 	return mcpauth.Logout(cmd.Context(), args[0], mcpauth.LogoutOptions{
 		LocalOnly:       mcpLogoutLocal,
 		MCPConfigs:      append([]string(nil), mcpLogoutMCPConfigs...),

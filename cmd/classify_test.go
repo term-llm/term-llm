@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/classify"
 	"github.com/term-llm/term-llm/internal/classify/backends"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -77,7 +77,7 @@ func executeClassifyTest(t *testing.T, args []string, in string, stdinData bool,
 		newBackend: func(opts backends.Connection) (classify.Backend, error) {
 			return backends.New(opts)
 		},
-		stdinData: func(*cobra.Command) bool { return stdinData },
+		stdinData: func(*cli.Command) bool { return stdinData },
 	})
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -163,7 +163,7 @@ func TestClassifyRejectsAmbiguousStateBeforeConfigOrNetwork(t *testing.T) {
 	cmd := newClassifyCmd(classifyDeps{
 		loadConfig: func() (*config.Config, error) { calledConfig = true; return nil, nil },
 		newBackend: func(backends.Connection) (classify.Backend, error) { calledClient = true; return nil, nil },
-		stdinData:  func(*cobra.Command) bool { return true },
+		stdinData:  func(*cli.Command) bool { return true },
 	})
 	cmd.SetIn(strings.NewReader("stdin"))
 	cmd.SetArgs([]string{"positional", "--type", "choice", "--question", "Pick", "--option", "yes", "--option", "no"})
@@ -189,7 +189,7 @@ func TestClassifyRejectsMutuallyExclusiveQuestionFlagsBeforeConfigOrNetwork(t *t
 				t.Fatal("client should not be created")
 				return nil, nil
 			},
-			stdinData: func(*cobra.Command) bool { return false },
+			stdinData: func(*cli.Command) bool { return false },
 		})
 		cmd.SetArgs(args)
 		if err := cmd.Execute(); err == nil {
@@ -298,7 +298,7 @@ func TestClassifyTimeoutFromConfigAndFlags(t *testing.T) {
 			got = append(got, opts.Timeout)
 			return fakeClassifyClient{}, nil
 		},
-		stdinData: func(*cobra.Command) bool { return false },
+		stdinData: func(*cli.Command) bool { return false },
 	})
 	cmd.SetArgs([]string{"state", "--type", "choice", "--question", "Pick", "--option", "yes", "--option", "no", "--timeout", "250ms"})
 	cmd.SetOut(&bytes.Buffer{})
@@ -331,7 +331,7 @@ func TestClassifyRejectsInvalidFlagsBeforeReadingStdinOrConfig(t *testing.T) {
 					t.Fatal("client should not be created")
 					return nil, nil
 				},
-				stdinData: func(*cobra.Command) bool { return false },
+				stdinData: func(*cli.Command) bool { return false },
 			})
 			cmd.SetIn(errorReader{})
 			cmd.SetArgs(tt.args)
@@ -363,7 +363,7 @@ func TestClassifyRejectsAnswerBeforeNetwork(t *testing.T) {
 					t.Fatal("client should not be created")
 					return nil, nil
 				},
-				stdinData: func(*cobra.Command) bool { return false },
+				stdinData: func(*cli.Command) bool { return false },
 			})
 			cmd.SetArgs(tt.args)
 			err := cmd.Execute()
@@ -380,7 +380,7 @@ func TestClassifyRejectsAnswerBeforeNetwork(t *testing.T) {
 func TestClassifyRejectsDuplicateOptions(t *testing.T) {
 	cmd := newClassifyCmd(classifyDeps{
 		loadConfig: func() (*config.Config, error) { t.Fatal("config should not be loaded"); return nil, nil },
-		stdinData:  func(*cobra.Command) bool { return false },
+		stdinData:  func(*cli.Command) bool { return false },
 	})
 	cmd.SetArgs([]string{"state", "--type", "choice", "--question", "Pick", "--option", "yes", "--option", "yes=again"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "duplicate --option") {
@@ -414,7 +414,7 @@ func TestClassifyQuestionParsingStrictness(t *testing.T) {
 			questions := writeTemp(t, "questions.yaml", tt.body)
 			cmd := newClassifyCmd(classifyDeps{
 				loadConfig: func() (*config.Config, error) { t.Fatal("config should not be loaded"); return nil, nil },
-				stdinData:  func(*cobra.Command) bool { return false },
+				stdinData:  func(*cli.Command) bool { return false },
 			})
 			cmd.SetArgs([]string{"state", "--questions", questions})
 			err := cmd.Execute()
@@ -456,7 +456,7 @@ func TestClassifyRejectsNegativeConfigTimeout(t *testing.T) {
 			t.Fatal("client should not be created")
 			return nil, nil
 		},
-		stdinData: func(*cobra.Command) bool { return false },
+		stdinData: func(*cli.Command) bool { return false },
 	})
 	cmd.SetArgs([]string{"state", "--type", "choice", "--question", "Pick", "--option", "yes"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "timeout_seconds") {
@@ -660,7 +660,7 @@ func TestClassifyEnvironmentOnlyAndUnsupportedProviders(t *testing.T) {
 					t.Fatalf("options: %#v", o)
 				}
 				return fakeClassifyClient{}, nil
-			}, stdinData: func(*cobra.Command) bool { return false }})
+			}, stdinData: func(*cli.Command) bool { return false }})
 			args := []string{"state", "--type", "choice", "--question", "Pick", "--option", "yes"}
 			if models {
 				args = []string{"models"}
@@ -684,12 +684,12 @@ func TestClassifyEnvironmentOnlyAndUnsupportedProviders(t *testing.T) {
 // command tree so registration gaps surface the way <TAB> would show them.
 func classifyCompletions(t *testing.T, args ...string) ([]string, string) {
 	t.Helper()
-	root := &cobra.Command{Use: "term-llm"}
+	root := &cli.Command{Use: "term-llm"}
 	root.AddCommand(newClassifyCmd(classifyDeps{}))
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&bytes.Buffer{})
-	root.SetArgs(append([]string{cobra.ShellCompNoDescRequestCmd}, args...))
+	root.SetArgs(append([]string{cli.ShellCompNoDescRequestCmd}, args...))
 	must.NoErr(t, root.Execute(), "completion request failed")
 	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
 	if len(lines) == 0 {
@@ -711,7 +711,7 @@ func assertClassifyCompletions(t *testing.T, got []string, directive string, wan
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("completions = %v, want %v", got, want)
 	}
-	if wantDirective := fmt.Sprintf(":%d", cobra.ShellCompDirectiveNoFileComp); directive != wantDirective {
+	if wantDirective := fmt.Sprintf(":%d", cli.ShellCompDirectiveNoFileComp); directive != wantDirective {
 		t.Fatalf("directive = %q, want %q", directive, wantDirective)
 	}
 }
@@ -816,7 +816,7 @@ func TestClassifyOpenAIProviderSendsImages(t *testing.T) {
 					}
 					return client, nil
 				},
-				stdinData: func(*cobra.Command) bool { return false },
+				stdinData: func(*cli.Command) bool { return false },
 			})
 			c.SetArgs(append(tc.args, "-p", "openai", "--type", "noul", "--question", "Is it red?", "--format", "value"))
 			var out bytes.Buffer
@@ -850,7 +850,7 @@ func TestClassifySystemOneProviderWithImagesSendsImages(t *testing.T) {
 			}
 			return client, nil
 		},
-		stdinData: func(*cobra.Command) bool { return false },
+		stdinData: func(*cli.Command) bool { return false },
 	})
 	c.SetArgs([]string{"--image", "data:image/png;base64,iVBO", "-p", "self", "--type", "noul", "--question", "Is it red?", "--format", "value"})
 	c.SetOut(&bytes.Buffer{})
@@ -873,7 +873,7 @@ func TestClassifyTypeSafeDefaultsToAssetImages(t *testing.T) {
 			}
 			return client, nil
 		},
-		stdinData: func(*cobra.Command) bool { return false },
+		stdinData: func(*cli.Command) bool { return false },
 	})
 	c.SetArgs([]string{"--image", "data:image/png;base64,iVBO", "--type", "noul", "--question", "Is it red?", "--format", "value"})
 	c.SetOut(&bytes.Buffer{})
@@ -903,7 +903,7 @@ func TestClassifyImageRejections(t *testing.T) {
 					t.Fatal("client must not be built")
 					return nil, nil
 				},
-				stdinData: func(*cobra.Command) bool { return false },
+				stdinData: func(*cli.Command) bool { return false },
 			})
 			c.SetArgs([]string{"--image", tc.image, "-p", tc.provider, "--type", "noul", "--question", "?"})
 			c.SetOut(&bytes.Buffer{})
@@ -950,7 +950,7 @@ func TestClassifyCloudflareProviderAcceptsImages(t *testing.T) {
 			}
 			return client, nil
 		},
-		stdinData: func(*cobra.Command) bool { return false },
+		stdinData: func(*cli.Command) bool { return false },
 	})
 	c.SetArgs([]string{"--image", "data:image/png;base64,iVBORw0KGgo=", "-p", "cloudflare", "--type", "noul", "--question", "Is it red?", "--format", "value"})
 	c.SetOut(&bytes.Buffer{})

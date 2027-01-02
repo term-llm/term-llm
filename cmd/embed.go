@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/embedding"
 	"github.com/term-llm/term-llm/internal/input"
@@ -23,7 +23,7 @@ var (
 	embedSimilarity bool
 )
 
-var embedCmd = &cobra.Command{
+var embedCmd = &cli.Command{
 	Use:   "embed [text ...]",
 	Short: "Generate text embeddings using AI",
 	Long: `Generate text embeddings (vector representations) from text input.
@@ -53,7 +53,7 @@ Examples:
   term-llm embed --similarity "king" "queen"
   term-llm embed "hello" --format array
   term-llm embed "hello" -o embeddings.json`,
-	Args: cobra.ArbitraryArgs,
+	Args: cli.ArbitraryArgs,
 	RunE: runEmbed,
 }
 
@@ -67,10 +67,10 @@ func init() {
 	embedCmd.Flags().BoolVar(&embedSimilarity, "similarity", false, "Compare texts by cosine similarity instead of outputting vectors")
 
 	embedCmd.RegisterFlagCompletionFunc("provider", EmbedProviderFlagCompletion)
-	embedCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return []string{"json", "array", "plain"}, cobra.ShellCompDirectiveNoFileComp
+	embedCmd.RegisterFlagCompletionFunc("format", func(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
+		return []string{"json", "array", "plain"}, cli.ShellCompDirectiveNoFileComp
 	})
-	embedCmd.RegisterFlagCompletionFunc("task-type", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	embedCmd.RegisterFlagCompletionFunc("task-type", func(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 		return []string{
 			"RETRIEVAL_QUERY",
 			"RETRIEVAL_DOCUMENT",
@@ -80,14 +80,14 @@ func init() {
 			"CODE_RETRIEVAL_QUERY",
 			"QUESTION_ANSWERING",
 			"FACT_VERIFICATION",
-		}, cobra.ShellCompDirectiveNoFileComp
+		}, cli.ShellCompDirectiveNoFileComp
 	})
 
 	rootCmd.AddCommand(embedCmd)
 }
 
 // EmbedProviderFlagCompletion handles --provider flag completion for embed commands
-func EmbedProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func EmbedProviderFlagCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	cfg, _ := loadConfig()
 	if cfg == nil {
 		cfg = &config.Config{}
@@ -95,12 +95,12 @@ func EmbedProviderFlagCompletion(cmd *cobra.Command, args []string, toComplete s
 	completions := filterPrefix(cfg.Embed.ProviderNames(), toComplete)
 
 	if !strings.Contains(toComplete, ":") {
-		return completions, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
+		return completions, cli.ShellCompDirectiveNoFileComp | cli.ShellCompDirectiveNoSpace
 	}
-	return completions, cobra.ShellCompDirectiveNoFileComp
+	return completions, cli.ShellCompDirectiveNoFileComp
 }
 
-func runEmbed(cmd *cobra.Command, args []string) error {
+func runEmbed(cmd *cli.Command, args []string) error {
 	// Collect input texts
 	var texts []string
 

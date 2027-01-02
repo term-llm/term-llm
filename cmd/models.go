@@ -3,13 +3,13 @@ package cmd
 import (
 	"strings"
 
-	"github.com/spf13/cobra"
 	modelsapp "github.com/term-llm/term-llm/internal/app/models"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var modelsOptions = modelsapp.Options{LoadConfig: loadConfigWithSetup}
 
-var modelsCmd = &cobra.Command{
+var modelsCmd = &cli.Command{
 	Use:   "models",
 	Short: "List available models from a provider",
 	Long: `List available models from a provider.
@@ -44,8 +44,8 @@ func init() {
 	modelsCmd.MarkFlagsMutuallyExclusive("stale", "refresh")
 	modelsCmd.Flags().StringVar(&modelsOptions.Type, "type", "", "Venice media catalog: image, inpaint, video (uses image.venice credentials/root)")
 	modelsCmd.MarkFlagsMutuallyExclusive("stale", "type")
-	modelsCmd.RegisterFlagCompletionFunc("type", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return []string{"image", "inpaint", "video"}, cobra.ShellCompDirectiveNoFileComp
+	modelsCmd.RegisterFlagCompletionFunc("type", func(*cli.Command, []string, string) ([]string, cli.ShellCompDirective) {
+		return []string{"image", "inpaint", "video"}, cli.ShellCompDirectiveNoFileComp
 	})
 	modelsCmd.RegisterFlagCompletionFunc("provider", ProviderFlagCompletion)
 }

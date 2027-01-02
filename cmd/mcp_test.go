@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/mcp"
 	"github.com/term-llm/term-llm/internal/testutil/must"
@@ -22,7 +22,7 @@ func TestMCPStatusReportsStaticAuthWithoutSecrets(t *testing.T) {
 	}}
 	must.NoErr(t, cfg.Save())
 	var output bytes.Buffer
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetOut(&output)
 	must.NoErr(t, mcpStatus(cmd, []string{"static"}))
 	got := output.String()
@@ -51,8 +51,8 @@ func TestMCPRunArgCompletionDoesNotStartServerOnCacheMiss(t *testing.T) {
 	if len(completions) != 0 {
 		t.Fatalf("expected no completions on cache miss, got %v", completions)
 	}
-	if directive != cobra.ShellCompDirectiveNoFileComp {
-		t.Fatalf("directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
+	if directive != cli.ShellCompDirectiveNoFileComp {
+		t.Fatalf("directive = %v, want %v", directive, cli.ShellCompDirectiveNoFileComp)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		must.NoErr(t, err, "stat marker")
@@ -88,7 +88,7 @@ func TestMCPRunArgCompletionUsesCachedTools(t *testing.T) {
 			t.Fatalf("completions[%d] = %q, want %q (all=%v)", i, completions[i], want[i], completions)
 		}
 	}
-	wantDirective := cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
+	wantDirective := cli.ShellCompDirectiveNoFileComp | cli.ShellCompDirectiveNoSpace
 	if directive != wantDirective {
 		t.Fatalf("directive = %v, want %v", directive, wantDirective)
 	}
@@ -210,8 +210,8 @@ func TestFormatSchemaParams(t *testing.T) {
 	}
 }
 
-func newMCPAddTestCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: mcpAddCmd.Use, Args: mcpAddCmd.Args, RunE: mcpAddCmd.RunE}
+func newMCPAddTestCommand() *cli.Command {
+	cmd := &cli.Command{Use: mcpAddCmd.Use, Args: mcpAddCmd.Args, RunE: mcpAddCmd.RunE}
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	return cmd
@@ -261,7 +261,7 @@ func TestMCPAddArgs(t *testing.T) {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			cmd := newMCPAddTestCommand()
 			// Exercise Cobra parsing and validation without registry/network access.
-			cmd.RunE = func(*cobra.Command, []string) error { return nil }
+			cmd.RunE = func(*cli.Command, []string) error { return nil }
 			cmd.SetArgs(tt.args)
 			err := cmd.Execute()
 			if (err == nil) != tt.valid {

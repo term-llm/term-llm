@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/mcp"
 	"github.com/term-llm/term-llm/internal/testutil/mcptest"
@@ -68,7 +68,7 @@ func TestMCPPolicyStatusIncludesRestrictedServers(t *testing.T) {
 	mcptest.WriteConfig(t, map[string]mcp.ServerConfig{"restricted": {Command: "must-not-start"}, "open": {Command: "must-not-start"}})
 	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "term-llm", "config.yaml")
 	must.NoErr(t, os.WriteFile(path, []byte("mcp: {servers: {restricted: {agents: []}}}"), 0600))
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetContext(context.Background())
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -133,7 +133,7 @@ func TestMCPPolicyLoopUsesAgentIdentity(t *testing.T) {
 	for _, selected := range []string{"foo", dir, ""} {
 		loopAgent, loopMCP, loopDone, loopDoneFile, loopTools = selected, "restricted", "", marker+":COMPLETE", "read_file"
 		loopApproval, loopYolo, loopAuto = "", false, false
-		cmd := &cobra.Command{}
+		cmd := &cli.Command{}
 		cmd.Flags().String("mcp", "", "")
 		must.NoErr(t, cmd.Flags().Set("mcp", "restricted"))
 		var out bytes.Buffer

@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 var (
@@ -11,24 +11,24 @@ var (
 	memoryImagesJSON   bool
 )
 
-var memoryImagesCmd = &cobra.Command{
+var memoryImagesCmd = &cli.Command{
 	Use:   "images",
 	Short: "Browse and search generated images",
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cli.Command, args []string) error {
 		return cmd.Help()
 	},
 }
 
-var memoryImagesListCmd = &cobra.Command{
+var memoryImagesListCmd = &cli.Command{
 	Use:   "list",
 	Short: "List generated images (newest first)",
 	RunE:  runMemoryImagesList,
 }
 
-var memoryImagesSearchCmd = &cobra.Command{
+var memoryImagesSearchCmd = &cli.Command{
 	Use:   "search <query>",
 	Short: "Search generated images by prompt",
-	Args:  cobra.MinimumNArgs(1),
+	Args:  cli.MinimumNArgs(1),
 	RunE:  runMemoryImagesSearch,
 }
 
@@ -53,10 +53,10 @@ func memoryImagesOptions() appmemory.ImagesOptions {
 	}
 }
 
-func runMemoryImagesList(cmd *cobra.Command, args []string) error {
+func runMemoryImagesList(cmd *cli.Command, args []string) error {
 	return appmemory.ImagesList(memoryImagesOptions())
 }
 
-func runMemoryImagesSearch(cmd *cobra.Command, args []string) error {
+func runMemoryImagesSearch(cmd *cli.Command, args []string) error {
 	return appmemory.ImagesSearch(memoryImagesOptions(), args)
 }

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"charm.land/huh/v2"
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	githubcopilot "github.com/term-llm/term-llm/internal/copilot"
 	"github.com/term-llm/term-llm/internal/credentials"
 	"github.com/term-llm/term-llm/internal/llm/providers/responsesproviders"
@@ -67,7 +67,7 @@ func authProviders() []authProvider {
 	}
 }
 
-func RunLogin(cmd *cobra.Command, args []string) error {
+func RunLogin(cmd *cli.Command, args []string) error {
 	if _, err := credentials.Dir(); err != nil {
 		return err
 	}
@@ -81,7 +81,7 @@ func RunLogin(cmd *cobra.Command, args []string) error {
 	return p.login()
 }
 
-func RunLogout(cmd *cobra.Command, args []string) error {
+func RunLogout(cmd *cli.Command, args []string) error {
 	if _, err := credentials.Dir(); err != nil {
 		return err
 	}
@@ -114,7 +114,7 @@ func RunLogout(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func RunStatus(cmd *cobra.Command, args []string) error {
+func RunStatus(cmd *cli.Command, args []string) error {
 	if _, err := credentials.Dir(); err != nil {
 		return err
 	}
@@ -200,16 +200,16 @@ func providerIDsCSV(providers []authProvider) string {
 	return strings.Join(ids, ", ")
 }
 
-func ProviderCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func ProviderCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) >= 1 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
 	providers := authProviders()
 	ids := make([]string, 0, len(providers))
 	for _, p := range providers {
 		ids = append(ids, p.id)
 	}
-	return ids, cobra.ShellCompDirectiveNoFileComp
+	return ids, cli.ShellCompDirectiveNoFileComp
 }
 
 func chatgptAuthStatus() (string, error) {

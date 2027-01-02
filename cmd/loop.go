@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/agents"
 	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
 	"github.com/term-llm/term-llm/internal/app/runtime/mcpstart"
 	appserve "github.com/term-llm/term-llm/internal/app/serve"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/core"
@@ -58,7 +58,7 @@ var (
 	loopHistory  int    // Number of iteration summaries to inject
 )
 
-var loopCmd = &cobra.Command{
+var loopCmd = &cli.Command{
 	Use:   "loop [@agent] <prompt>",
 	Short: "Run an autonomous agent loop until completion",
 	Long: `Run an agent in a loop until a completion condition is met.
@@ -93,7 +93,7 @@ Examples:
   # Using an agent
   term-llm loop @developer --done "make build" --max 20 \
     "Implement the feature described in {{SPEC.md}}"`,
-	Args:              cobra.MinimumNArgs(1),
+	Args:              cli.MinimumNArgs(1),
 	RunE:              runLoop,
 	ValidArgsFunction: AtAgentCompletion,
 }
@@ -242,7 +242,7 @@ func loopWorkspaceApprovalTransport(mode tools.ApprovalMode) func(string) (tools
 	return tools.RunWorkspaceApprovalUI
 }
 
-func runLoop(cmd *cobra.Command, args []string) error {
+func runLoop(cmd *cli.Command, args []string) error {
 	// Extract @agent from args if present
 	atAgent, filteredArgs := ExtractAgentFromArgs(args)
 	if atAgent != "" && loopAgent == "" {
@@ -477,7 +477,7 @@ func runLoop(cmd *cobra.Command, args []string) error {
 	}
 }
 
-func enableLoopMCP(ctx context.Context, cmd *cobra.Command, cfg *config.Config, agent *agents.Agent, selection string, overlay *mcp.ConfigOverlay, provider core.Provider, eng *engine.Engine, resolvedYolo bool) (*mcp.Manager, error) {
+func enableLoopMCP(ctx context.Context, cmd *cli.Command, cfg *config.Config, agent *agents.Agent, selection string, overlay *mcp.ConfigOverlay, provider core.Provider, eng *engine.Engine, resolvedYolo bool) (*mcp.Manager, error) {
 	if selection == "" && overlay == nil {
 		return nil, nil
 	}

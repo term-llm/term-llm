@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/terminalpolicy"
 )
 
-func (a App) Reset(cmd *cobra.Command, args []string) error {
+func (a App) Reset(cmd *cli.Command, args []string) error {
 	if !a.ResetYes && !terminalpolicy.Interactive(os.Stdin, os.Stdout) {
 		return fmt.Errorf("sessions reset requires an interactive terminal; use --yes to confirm non-interactively")
 	}

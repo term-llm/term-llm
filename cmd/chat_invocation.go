@@ -5,8 +5,8 @@ import (
 	"os"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/spf13/cobra"
 	appchat "github.com/term-llm/term-llm/internal/app/chat"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/process"
 	"github.com/term-llm/term-llm/internal/session"
@@ -15,7 +15,7 @@ import (
 	"golang.org/x/term"
 )
 
-func captureChatInvocation(cmd *cobra.Command) (appchat.Options, appchat.Dependencies) {
+func captureChatInvocation(cmd *cli.Command) (appchat.Options, appchat.Dependencies) {
 	opts := appchat.Options{
 		User:            chatUser,
 		Debug:           chatDebug,
@@ -49,11 +49,11 @@ func captureChatInvocation(cmd *cobra.Command) (appchat.Options, appchat.Depende
 		opts.Changed = appchat.FlagState{User: cmd.Flags().Changed("user"), Resume: cmd.Flags().Changed("resume"), Tools: cmd.Flags().Changed("tools"), System: cmd.Flags().Changed("system-message"), MaxTurns: cmd.Flags().Changed("max-turns"), Search: cmd.Flags().Changed("search"), MCP: cmd.Flags().Changed("mcp")}
 		stderr, stdout = cmd.ErrOrStderr(), cmd.OutOrStdout()
 	}
-	cli, cliErr := approvalModeFromCommand(cmd, opts.Approval, opts.AutoApproval, opts.Yolo)
-	if cliErr == nil && cli != nil {
+	cliMode, cliErr := approvalModeFromCommand(cmd, opts.Approval, opts.AutoApproval, opts.Yolo)
+	if cliErr == nil && cliMode != nil {
 		// Canonicalize aliases too: subsequent runtime builds receive the
 		// invocation's mutable requested policy, not the launch-time booleans.
-		opts.Approval = cli.String()
+		opts.Approval = cliMode.String()
 	}
 	interactive, outputInteractive := terminalpolicy.Interactive, terminalpolicy.OutputInteractive
 	deps := appchat.Dependencies{
@@ -71,7 +71,7 @@ func captureChatInvocation(cmd *cobra.Command) (appchat.Options, appchat.Depende
 			// requested after an operator toggle; session switches still keep
 			// explicit invocation policy ahead of any old handover carry.
 			var selected *tools.ApprovalMode
-			if cli != nil {
+			if cliMode != nil {
 				value, err := parseCLIApprovalMode(requested)
 				if err != nil {
 					return resolvedApprovalMode{}, err

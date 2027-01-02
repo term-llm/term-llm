@@ -13,8 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -31,18 +30,18 @@ func mediaConfig(t *testing.T, root string) {
 	content := fmt.Sprintf("default_provider: venice\nproviders:\n  venice:\n    api_key: inference-must-not-be-used\n    base_url: http://127.0.0.1:1/not-used\nimage:\n  provider: venice\n  venice:\n    api_key: test-only-media\n    base_url: %s/relay/v1\n    edit_model: configured-editor\n", root)
 	must.NoErr(t, os.WriteFile(path, []byte(content), 0600))
 }
-func resetMediaFlags(t *testing.T, cmd *cobra.Command) {
+func resetMediaFlags(t *testing.T, cmd *cli.Command) {
 	t.Helper()
 	type saved struct {
-		f       *pflag.Flag
+		f       *cli.Flag
 		value   string
 		slice   []string
 		changed bool
 	}
 	var old []saved
-	cmd.Flags().VisitAll(func(f *pflag.Flag) {
+	cmd.Flags().VisitAll(func(f *cli.Flag) {
 		s := saved{f: f, value: f.Value.String(), changed: f.Changed}
-		if v, ok := f.Value.(pflag.SliceValue); ok {
+		if v, ok := f.Value.(cli.SliceValue); ok {
 			s.slice = v.GetSlice()
 			v.Replace(nil)
 		} else {
@@ -54,7 +53,7 @@ func resetMediaFlags(t *testing.T, cmd *cobra.Command) {
 	oldOut, oldErr := cmd.OutOrStdout(), cmd.ErrOrStderr()
 	t.Cleanup(func() {
 		for _, s := range old {
-			if v, ok := s.f.Value.(pflag.SliceValue); ok {
+			if v, ok := s.f.Value.(cli.SliceValue); ok {
 				v.Replace(s.slice)
 			} else {
 				s.f.Value.Set(s.value)
@@ -65,7 +64,7 @@ func resetMediaFlags(t *testing.T, cmd *cobra.Command) {
 		cmd.SetErr(oldErr)
 	})
 }
-func runMediaCommand(t *testing.T, cmd *cobra.Command, args ...string) (string, string, error) {
+func runMediaCommand(t *testing.T, cmd *cli.Command, args ...string) (string, string, error) {
 	t.Helper()
 	var out, stderr bytes.Buffer
 	cmd.SetOut(&out)

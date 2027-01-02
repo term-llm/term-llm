@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"github.com/spf13/cobra"
 	servejobs "github.com/term-llm/term-llm/internal/app/serve/jobs"
 	"github.com/term-llm/term-llm/internal/appdata"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/doctor"
 	"github.com/term-llm/term-llm/internal/exitcode"
@@ -44,7 +44,7 @@ var (
 	doctorSkipDeferred bool
 )
 
-var doctorCmd = &cobra.Command{
+var doctorCmd = &cli.Command{
 	Use:   "doctor",
 	Short: "Check this install for broken configuration, credentials, and databases",
 	Long: `Inspect the local term-llm install and report problems.
@@ -70,7 +70,7 @@ func init() {
 	doctorCmd.Flags().BoolVar(&doctorSkipDeferred, "skip-deferred", false, "Skip resolving op://, srv://, file:// and $() config values")
 }
 
-func runDoctor(cmd *cobra.Command, args []string) error {
+func runDoctor(cmd *cli.Command, args []string) error {
 	cfg, configErr := config.Load()
 	checks, err := doctorChecks(cfg)
 	if err != nil {
@@ -346,7 +346,7 @@ func buildAttentionReference(ctx context.Context, path string) error {
 // doctorConfirmer prompts once per repair on a shared reader so buffered input
 // is not lost between questions. The prompt clears any progress line first so
 // the question is not written over the spinner.
-func doctorConfirmer(cmd *cobra.Command, live *doctorLiveRenderer) func(doctor.Finding) bool {
+func doctorConfirmer(cmd *cli.Command, live *doctorLiveRenderer) func(doctor.Finding) bool {
 	reader := bufio.NewReader(cmd.InOrStdin())
 	out := cmd.OutOrStdout()
 	return func(finding doctor.Finding) bool {

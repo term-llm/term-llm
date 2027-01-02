@@ -1,13 +1,13 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 )
 
 // Capture explicitness as well as value: --allow-project-skill-tools=false must
 // override user config, and later flag changes must not affect rebuilt sessions.
-func projectSkillToolsOverride(cmd *cobra.Command) *bool {
+func projectSkillToolsOverride(cmd *cli.Command) *bool {
 	if cmd == nil || !cmd.Flags().Changed("allow-project-skill-tools") {
 		return nil
 	}
@@ -15,7 +15,7 @@ func projectSkillToolsOverride(cmd *cobra.Command) *bool {
 	return &value
 }
 
-func projectSkillToolsConfigLoader(cmd *cobra.Command, load func() (*config.Config, error)) func() (*config.Config, error) {
+func projectSkillToolsConfigLoader(cmd *cli.Command, load func() (*config.Config, error)) func() (*config.Config, error) {
 	override := projectSkillToolsOverride(cmd)
 	return func() (*config.Config, error) {
 		cfg, err := load()

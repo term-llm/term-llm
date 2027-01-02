@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"fmt"
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/process"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 	"reflect"
@@ -186,7 +186,7 @@ func TestProcessRestartPIDCompletion(t *testing.T) {
 				return append([]process.Record(nil), records...), nil
 			}, nil, 20)
 			got, directive := command.ValidArgsFunction(command, tc.args, tc.prefix)
-			if !reflect.DeepEqual(got, tc.want) || directive != cobra.ShellCompDirectiveNoFileComp {
+			if !reflect.DeepEqual(got, tc.want) || directive != cli.ShellCompDirectiveNoFileComp {
 				t.Fatalf("got %q directive=%v want %q", got, directive, tc.want)
 			}
 			if (tc.all || len(tc.args) > 0) && calls != 0 {
@@ -199,8 +199,8 @@ func TestProcessRestartPIDCompletion(t *testing.T) {
 func TestProcessRestartCompletionProtocol(t *testing.T) {
 	for _, noDesc := range []bool{false, true} {
 		t.Run(fmt.Sprint(noDesc), func(t *testing.T) {
-			root := &cobra.Command{Use: "term-llm"}
-			parent := &cobra.Command{Use: "process"}
+			root := &cli.Command{Use: "term-llm"}
+			parent := &cli.Command{Use: "process"}
 			parent.AddCommand(newProcessRestartCommand(false, func() ([]process.Record, error) {
 				return []process.Record{{PID: 123, Mode: "term-llm serve", Phase: "ready", Build: "v1"}}, nil
 			}, nil, 999))
@@ -208,10 +208,10 @@ func TestProcessRestartCompletionProtocol(t *testing.T) {
 			var output bytes.Buffer
 			root.SetOut(&output)
 			root.SetErr(&bytes.Buffer{})
-			request := cobra.ShellCompRequestCmd
+			request := cli.ShellCompRequestCmd
 			want := "123\tterm-llm serve · ready · v1\n:4\n"
 			if noDesc {
-				request = cobra.ShellCompNoDescRequestCmd
+				request = cli.ShellCompNoDescRequestCmd
 				want = "123\n:4\n"
 			}
 			root.SetArgs([]string{request, "process", "restart", "12"})

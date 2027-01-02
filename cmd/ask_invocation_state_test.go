@@ -3,7 +3,7 @@ package cmd
 import (
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 func TestRunAskRestoresInvocationGlobalsOnEarlyFailure(t *testing.T) {
@@ -16,7 +16,7 @@ func TestRunAskRestoresInvocationGlobalsOnEarlyFailure(t *testing.T) {
 	askAgent, askApproval, askYolo, askAuto = "", "prompt", false, false
 	askText, askPorcelain = false, true
 	askProgressive, askStopWhen = true, "not-a-valid-stop-condition"
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	if err := runAsk(cmd, []string{"@temporary", "question"}); err == nil {
 		t.Fatal("expected validation error")
 	}

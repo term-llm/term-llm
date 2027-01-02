@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	videoapp "github.com/term-llm/term-llm/internal/app/video"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/input"
 	"github.com/term-llm/term-llm/internal/mediautil"
 	"github.com/term-llm/term-llm/internal/signal"
@@ -38,7 +38,7 @@ var (
 	videoDebug           bool
 )
 
-var videoCmd = &cobra.Command{
+var videoCmd = &cli.Command{
 	Use:   "video [prompt]",
 	Short: "Generate videos with Venice AI",
 	Long: `Generate videos using Venice AI's native video API.
@@ -64,7 +64,7 @@ Examples:
 Absent resolution/negative prompt use provider defaults, which can change pricing.
 Remote media is kept unless --delete-remote is requested after a durable save.
 Never retry an uncertain queue; use the printed job identifiers to recover.`,
-	Args: cobra.ArbitraryArgs,
+	Args: cli.ArbitraryArgs,
 	RunE: runVideo,
 }
 
@@ -93,7 +93,7 @@ func init() {
 	rootCmd.AddCommand(videoCmd)
 }
 
-func runVideo(cmd *cobra.Command, args []string) error {
+func runVideo(cmd *cli.Command, args []string) error {
 	changed := []string{}
 	for _, name := range []string{"input", "reference", "duration", "aspect-ratio", "resolution", "negative-prompt", "audio", "seedance-consent", "skip-quote", "quote-only"} {
 		if cmd.Flags().Changed(name) {
@@ -214,7 +214,7 @@ func resolveVideoPrompt(args []string) (string, error) {
 	return prompt, nil
 }
 
-func loadVideoInput(cmd *cobra.Command, path string) ([]byte, error) {
+func loadVideoInput(cmd *cli.Command, path string) ([]byte, error) {
 	if path == "-" {
 		data, err := io.ReadAll(cmd.InOrStdin())
 		if err != nil {
@@ -228,7 +228,7 @@ func loadVideoInput(cmd *cobra.Command, path string) ([]byte, error) {
 	return video.LoadInputImage(path)
 }
 
-func loadVideoReferences(cmd *cobra.Command, paths []string) ([]video.InputImage, error) {
+func loadVideoReferences(cmd *cli.Command, paths []string) ([]video.InputImage, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -282,7 +282,7 @@ func countStdinReferences(paths []string) int {
 
 type videoJSONResult = videoapp.Result
 
-func emitVideoJSON(cmd *cobra.Command, result videoJSONResult) error {
+func emitVideoJSON(cmd *cli.Command, result videoJSONResult) error {
 	result.AspectRatio = strings.TrimSpace(videoAspectRatio)
 	if !videoJSON {
 		return nil

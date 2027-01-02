@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/spf13/cobra"
 	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
 	sessionsapp "github.com/term-llm/term-llm/internal/app/sessions"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/session"
 )
 
-var sessionsCmd = &cobra.Command{
+var sessionsCmd = &cli.Command{
 	Use:   "sessions",
 	Short: "Manage chat sessions",
 	Long: `List, search, show, delete, and export chat sessions.
@@ -31,41 +31,41 @@ Examples:
 	RunE: runSessionsList, // Default to list
 }
 
-var sessionsListCmd = &cobra.Command{
+var sessionsListCmd = &cli.Command{
 	Use:   "list",
 	Short: "List sessions",
 	RunE:  runSessionsList,
 }
 
-var sessionsSearchCmd = &cobra.Command{
+var sessionsSearchCmd = &cli.Command{
 	Use:   "search <query>",
 	Short: "Search sessions",
-	Args:  cobra.MinimumNArgs(1),
+	Args:  cli.MinimumNArgs(1),
 	RunE:  runSessionsSearch,
 }
 
-var sessionsShowCmd = &cobra.Command{
+var sessionsShowCmd = &cli.Command{
 	Use:   "show <number|id>",
 	Short: "Show session details",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runSessionsShow,
 }
 
-var sessionsDeleteCmd = &cobra.Command{
+var sessionsDeleteCmd = &cli.Command{
 	Use:   "delete <number|id>",
 	Short: "Delete a session",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runSessionsDelete,
 }
 
-var sessionsExportCmd = &cobra.Command{
+var sessionsExportCmd = &cli.Command{
 	Use:   "export <number|id> [path]",
 	Short: "Export session as Markdown or HTML (.html output filename)",
-	Args:  cobra.RangeArgs(1, 2),
+	Args:  cli.RangeArgs(1, 2),
 	RunE:  runSessionsExport,
 }
 
-var sessionsShareCmd = &cobra.Command{
+var sessionsShareCmd = &cli.Command{
 	Use:   "share <number|id>",
 	Short: "Share a complete saved session",
 	Long: `Share a complete saved session through the configured provider.
@@ -73,12 +73,12 @@ var sessionsShareCmd = &cobra.Command{
 Raw model reasoning is excluded unless --include-raw-reasoning is explicitly
 supplied. GitHub's default unlisted Gists are not private: anyone with the link
 can view them. GitHub sharing requires an authenticated gh CLI account.`,
-	Args:         cobra.ExactArgs(1),
+	Args:         cli.ExactArgs(1),
 	RunE:         runSessionsShare,
 	SilenceUsage: true,
 }
 
-var sessionsResetCmd = &cobra.Command{
+var sessionsResetCmd = &cli.Command{
 	Use:   "reset",
 	Short: "Delete all sessions (requires confirmation)",
 	Long: `Delete the sessions database entirely. This cannot be undone.
@@ -87,7 +87,7 @@ You must type 'yes' to confirm, or pass --yes for non-interactive use.`,
 	RunE: runSessionsReset,
 }
 
-var sessionsNameCmd = &cobra.Command{
+var sessionsNameCmd = &cli.Command{
 	Use:   "name <number|id> <name>",
 	Short: "Set a custom name for a session",
 	Long: `Set a custom name for a session. The name is displayed instead of
@@ -95,11 +95,11 @@ the auto-generated summary in listings.
 
 Example:
   term-llm sessions name 42 "Auth refactor"`,
-	Args: cobra.ExactArgs(2),
+	Args: cli.ExactArgs(2),
 	RunE: runSessionsName,
 }
 
-var sessionsTagCmd = &cobra.Command{
+var sessionsTagCmd = &cli.Command{
 	Use:   "tag <number|id> <tags...>",
 	Short: "Add tags to a session",
 	Long: `Add one or more tags to a session. Tags can be used to organize
@@ -107,22 +107,22 @@ and filter sessions.
 
 Example:
   term-llm sessions tag 42 bug feature`,
-	Args: cobra.MinimumNArgs(2),
+	Args: cli.MinimumNArgs(2),
 	RunE: runSessionsTag,
 }
 
-var sessionsUntagCmd = &cobra.Command{
+var sessionsUntagCmd = &cli.Command{
 	Use:   "untag <number|id> <tags...>",
 	Short: "Remove tags from a session",
 	Long: `Remove one or more tags from a session.
 
 Example:
   term-llm sessions untag 42 bug`,
-	Args: cobra.MinimumNArgs(2),
+	Args: cli.MinimumNArgs(2),
 	RunE: runSessionsUntag,
 }
 
-var sessionsBrowseCmd = &cobra.Command{
+var sessionsBrowseCmd = &cli.Command{
 	Use:   "browse",
 	Short: "Browse sessions interactively",
 	Long: `Open an interactive TUI for browsing, searching, and inspecting sessions.
@@ -139,7 +139,7 @@ Key bindings:
 	RunE: runSessionsBrowse,
 }
 
-var sessionsExportGistCmd = &cobra.Command{
+var sessionsExportGistCmd = &cli.Command{
 	Use:   "gist <number|id>",
 	Short: "Export session to GitHub Gist",
 	Long: `Export a session to a GitHub Gist for sharing.
@@ -153,7 +153,7 @@ Examples:
   term-llm sessions export gist 42
   term-llm sessions export gist 42 --public
   term-llm sessions export gist 42 --include-system`,
-	Args:         cobra.ExactArgs(1),
+	Args:         cli.ExactArgs(1),
 	RunE:         runSessionsExportGist,
 	SilenceUsage: true,
 }
@@ -292,37 +292,37 @@ func resumeChatSession(sessionID string) error {
 	return runChat(chatCmd, nil)
 }
 
-func runSessionsList(cmd *cobra.Command, args []string) error {
+func runSessionsList(cmd *cli.Command, args []string) error {
 	return sessionsApp().List(cmd, args)
 }
-func runSessionsSearch(cmd *cobra.Command, args []string) error {
+func runSessionsSearch(cmd *cli.Command, args []string) error {
 	return sessionsApp().Search(cmd, args)
 }
-func runSessionsShow(cmd *cobra.Command, args []string) error {
+func runSessionsShow(cmd *cli.Command, args []string) error {
 	return sessionsApp().Show(cmd, args)
 }
-func runSessionsDelete(cmd *cobra.Command, args []string) error {
+func runSessionsDelete(cmd *cli.Command, args []string) error {
 	return sessionsApp().Delete(cmd, args)
 }
-func runSessionsExport(cmd *cobra.Command, args []string) error {
+func runSessionsExport(cmd *cli.Command, args []string) error {
 	return sessionsApp().Export(cmd, args)
 }
-func runSessionsReset(cmd *cobra.Command, args []string) error {
+func runSessionsReset(cmd *cli.Command, args []string) error {
 	return sessionsApp().Reset(cmd, args)
 }
-func runSessionsName(cmd *cobra.Command, args []string) error {
+func runSessionsName(cmd *cli.Command, args []string) error {
 	return sessionsApp().Name(cmd, args)
 }
-func runSessionsTag(cmd *cobra.Command, args []string) error {
+func runSessionsTag(cmd *cli.Command, args []string) error {
 	return sessionsApp().Tag(cmd, args)
 }
-func runSessionsUntag(cmd *cobra.Command, args []string) error {
+func runSessionsUntag(cmd *cli.Command, args []string) error {
 	return sessionsApp().Untag(cmd, args)
 }
-func runSessionsBrowse(cmd *cobra.Command, args []string) error {
+func runSessionsBrowse(cmd *cli.Command, args []string) error {
 	return sessionsApp().Browse(cmd, args)
 }
-func runSessionsExportGist(cmd *cobra.Command, args []string) error {
+func runSessionsExportGist(cmd *cli.Command, args []string) error {
 	return sessionsApp().ExportGist(cmd, args)
 }
 

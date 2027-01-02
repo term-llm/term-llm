@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	runapproval "github.com/term-llm/term-llm/internal/app/runtime/approval"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/testutil/must"
@@ -25,7 +25,7 @@ func TestChatApprovalResolverUsesMutableExplicitPolicy(t *testing.T) {
 			oldApproval, oldYolo, oldAuto := chatApproval, chatYolo, chatAutoApproval
 			t.Cleanup(func() { chatApproval, chatYolo, chatAutoApproval = oldApproval, oldYolo, oldAuto })
 			chatApproval, chatYolo, chatAutoApproval = tt.explicit, false, false
-			command := &cobra.Command{}
+			command := &cli.Command{}
 			command.Flags().String("approval", "", "")
 			if tt.explicit != "" {
 				must.NoErr(t, command.Flags().Set("approval", tt.explicit))
@@ -89,7 +89,7 @@ func TestChatApprovalResolverValidationAndConfigPrecedence(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			oldApproval, oldYolo, oldAuto := chatApproval, chatYolo, chatAutoApproval
 			t.Cleanup(func() { chatApproval, chatYolo, chatAutoApproval = oldApproval, oldYolo, oldAuto })
-			command := &cobra.Command{}
+			command := &cli.Command{}
 			command.Flags().StringVar(&chatApproval, "approval", "", "")
 			command.Flags().BoolVar(&chatYolo, "yolo", false, "")
 			command.Flags().BoolVar(&chatAutoApproval, "auto", false, "")

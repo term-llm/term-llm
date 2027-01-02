@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/ask"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/prompt"
@@ -13,7 +13,7 @@ import (
 )
 
 func TestPrepareAskInputUsesCobraInputAndKeepsSmallTextInline(t *testing.T) {
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetIn(strings.NewReader("small text"))
 	_, deps := captureAskInvocation(cmd)
 	reader, hasStdin := deps.Stdin, deps.HasStdin

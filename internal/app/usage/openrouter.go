@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/formatutil"
 	usagedata "github.com/term-llm/term-llm/internal/usage"
@@ -20,11 +20,11 @@ import (
 var fetchOpenRouterUsage = usagedata.FetchOpenRouterUsage
 var openRouterUsageNow = time.Now
 
-func usageFlagChanged(cmd *cobra.Command, name string) bool {
+func usageFlagChanged(cmd *cli.Command, name string) bool {
 	return cmd != nil && cmd.Flags().Changed(name)
 }
 
-func (o *Options) openRouterUsagePeriod(cmd *cobra.Command, now time.Time) (time.Time, time.Time, error) {
+func (o *Options) openRouterUsagePeriod(cmd *cli.Command, now time.Time) (time.Time, time.Time, error) {
 	if o.Days < 1 || o.Days > 3660 {
 		return time.Time{}, time.Time{}, fmt.Errorf("--days must be between 1 and 3660")
 	}
@@ -64,7 +64,7 @@ func (o *Options) openRouterUsagePeriod(cmd *cobra.Command, now time.Time) (time
 	return since, until, nil
 }
 
-func (o *Options) runOpenRouterUsage(cmd *cobra.Command) error {
+func (o *Options) runOpenRouterUsage(cmd *cli.Command) error {
 	if o.IncludeExternal || usageFlagChanged(cmd, "include-external") {
 		return fmt.Errorf("OpenRouter usage does not support --include-external")
 	}

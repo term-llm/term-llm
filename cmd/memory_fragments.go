@@ -3,8 +3,8 @@ package cmd
 import (
 	"time"
 
-	"github.com/spf13/cobra"
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
+	"github.com/term-llm/term-llm/internal/cli"
 	memorydb "github.com/term-llm/term-llm/internal/memory"
 )
 
@@ -25,34 +25,34 @@ var (
 	memoryFragmentsUpdateContent string
 )
 
-var memoryFragmentsCmd = &cobra.Command{
+var memoryFragmentsCmd = &cli.Command{
 	Use:   "fragments",
 	Short: "Inspect stored memory fragments",
 }
 
-var memoryFragmentsListCmd = &cobra.Command{
+var memoryFragmentsListCmd = &cli.Command{
 	Use:   "list",
 	Short: "List memory fragments",
 	RunE:  runMemoryFragmentsList,
 }
 
-var memoryFragmentsShowCmd = &cobra.Command{
+var memoryFragmentsShowCmd = &cli.Command{
 	Use:               "show <path>",
 	Short:             "Show a memory fragment by path",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runMemoryFragmentsShow,
 	ValidArgsFunction: memoryFragmentPathCompletion,
 }
 
-var memoryFragmentsSourcesCmd = &cobra.Command{
+var memoryFragmentsSourcesCmd = &cli.Command{
 	Use:               "sources <path-or-rowid>",
 	Short:             "Show session turn-range sources for a memory fragment",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              runMemoryFragmentsSources,
 	ValidArgsFunction: memoryFragmentPathCompletion,
 }
 
-var memoryFragmentsGCCmd = &cobra.Command{
+var memoryFragmentsGCCmd = &cli.Command{
 	Use:   "gc",
 	Short: "Garbage collect fragments already below the decay threshold",
 	Long: `Review or explicitly delete non-pinned fragments whose stored decay_score is
@@ -63,7 +63,7 @@ This command no longer recalculates decay scores before deleting; use
 	RunE: runMemoryFragmentsGC,
 }
 
-var memoryFragmentsSyncCmd = &cobra.Command{
+var memoryFragmentsSyncCmd = &cli.Command{
 	Use:   "sync",
 	Short: "Sync on-disk fragment .md files into the memory database",
 	Long: `Walks a directory of .md files and upserts each into the memory database.
@@ -80,24 +80,24 @@ Files already in the DB with identical content are skipped.`,
 	RunE: runMemoryFragmentsSync,
 }
 
-var memoryFragmentsAddCmd = &cobra.Command{
+var memoryFragmentsAddCmd = &cli.Command{
 	Use:   "add <path>",
 	Short: "Add a memory fragment",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runMemoryFragmentsAdd,
 }
 
-var memoryFragmentsUpdateCmd = &cobra.Command{
+var memoryFragmentsUpdateCmd = &cli.Command{
 	Use:   "update <path>",
 	Short: "Update a memory fragment",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runMemoryFragmentsUpdate,
 }
 
-var memoryFragmentsDeleteCmd = &cobra.Command{
+var memoryFragmentsDeleteCmd = &cli.Command{
 	Use:   "delete <path>",
 	Short: "Delete a memory fragment",
-	Args:  cobra.ExactArgs(1),
+	Args:  cli.ExactArgs(1),
 	RunE:  runMemoryFragmentsDelete,
 }
 
@@ -127,7 +127,7 @@ func init() {
 	// --dry-run is inherited from the root memory command's persistent flags.
 }
 
-func runMemoryFragmentsList(cmd *cobra.Command, args []string) error {
+func runMemoryFragmentsList(cmd *cli.Command, args []string) error {
 	return appmemory.FragmentsList(appmemory.FragmentsListOptions{
 		Env:        memoryEnv(),
 		Since:      memoryFragmentsSince,
@@ -136,7 +136,7 @@ func runMemoryFragmentsList(cmd *cobra.Command, args []string) error {
 	})
 }
 
-func runMemoryFragmentsShow(cmd *cobra.Command, args []string) error {
+func runMemoryFragmentsShow(cmd *cli.Command, args []string) error {
 	return appmemory.FragmentsShow(appmemory.FragmentsShowOptions{
 		Env:    memoryEnv(),
 		JSON:   memoryFragmentsShowJSON,
@@ -144,14 +144,14 @@ func runMemoryFragmentsShow(cmd *cobra.Command, args []string) error {
 	}, args)
 }
 
-func runMemoryFragmentsSources(cmd *cobra.Command, args []string) error {
+func runMemoryFragmentsSources(cmd *cli.Command, args []string) error {
 	return appmemory.FragmentsSources(appmemory.FragmentsSourcesOptions{
 		Env:  memoryEnv(),
 		JSON: memoryFragmentsSourcesJSON,
 	}, args)
 }
 
-func runMemoryFragmentsGC(cmd *cobra.Command, args []string) error {
+func runMemoryFragmentsGC(cmd *cli.Command, args []string) error {
 	return appmemory.FragmentsGC(appmemory.FragmentsGCOptions{
 		Env:          memoryEnv(),
 		HalfLife:     memoryFragmentsHalfLife,
@@ -160,14 +160,14 @@ func runMemoryFragmentsGC(cmd *cobra.Command, args []string) error {
 	})
 }
 
-func runMemoryFragmentsSync(cmd *cobra.Command, args []string) error {
+func runMemoryFragmentsSync(cmd *cli.Command, args []string) error {
 	return appmemory.FragmentsSync(appmemory.FragmentsSyncOptions{
 		Env: memoryEnv(),
 		Dir: memoryFragmentsSyncDir,
 	})
 }
 
-func runMemoryFragmentsAdd(cmd *cobra.Command, args []string) error {
+func runMemoryFragmentsAdd(cmd *cli.Command, args []string) error {
 	return appmemory.FragmentsAdd(appmemory.FragmentsAddOptions{
 		Env:     memoryEnv(),
 		Content: memoryFragmentsAddContent,
@@ -175,13 +175,13 @@ func runMemoryFragmentsAdd(cmd *cobra.Command, args []string) error {
 	}, args)
 }
 
-func runMemoryFragmentsUpdate(cmd *cobra.Command, args []string) error {
+func runMemoryFragmentsUpdate(cmd *cli.Command, args []string) error {
 	return appmemory.FragmentsUpdate(appmemory.FragmentsUpdateOptions{
 		Env:     memoryEnv(),
 		Content: memoryFragmentsUpdateContent,
 	}, args)
 }
 
-func runMemoryFragmentsDelete(cmd *cobra.Command, args []string) error {
+func runMemoryFragmentsDelete(cmd *cli.Command, args []string) error {
 	return appmemory.FragmentsDelete(appmemory.FragmentsDeleteOptions{Env: memoryEnv()}, args)
 }

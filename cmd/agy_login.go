@@ -1,15 +1,15 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/agylogin"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 func init() {
-	cmd := &cobra.Command{
-		Use: "agy-login [provider]", Short: "Sign in to a personal Antigravity profile using agy's own login flow", Args: cobra.MaximumNArgs(1),
+	cmd := &cli.Command{
+		Use: "agy-login [provider]", Short: "Sign in to a personal Antigravity profile using agy's own login flow", Args: cli.MaximumNArgs(1),
 		Annotations: map[string]string{"isolated-startup": "true"},
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cli.Command, args []string) error {
 			purge, _ := cmd.Flags().GetBool("purge-legacy-copies")
 			var profile string
 			if len(args) == 1 {

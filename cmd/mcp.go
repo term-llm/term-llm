@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/runtime/mcpstart"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/mcp"
 	"github.com/term-llm/term-llm/internal/terminalpolicy"
@@ -22,7 +22,7 @@ import (
 
 var mcpBrowseTUI bool
 
-var mcpCmd = &cobra.Command{
+var mcpCmd = &cli.Command{
 	Use:   "mcp",
 	Short: "Manage MCP (Model Context Protocol) servers",
 	Long: `Manage MCP servers for extending term-llm with external tools.
@@ -38,13 +38,13 @@ Examples:
   term-llm mcp info playwright         # show server info and tools`,
 }
 
-var mcpListCmd = &cobra.Command{
+var mcpListCmd = &cli.Command{
 	Use:   "list",
 	Short: "List configured MCP servers",
 	RunE:  mcpList,
 }
 
-var mcpBrowseCmd = &cobra.Command{
+var mcpBrowseCmd = &cli.Command{
 	Use:   "browse [search]",
 	Short: "Browse the MCP registry",
 	Long: `Search and browse the official MCP registry.
@@ -56,7 +56,7 @@ Examples:
 	RunE: mcpBrowse,
 }
 
-var mcpAddCmd = &cobra.Command{
+var mcpAddCmd = &cli.Command{
 	Use:   "add <name-or-url> | add <name> -- <command> [args...]",
 	Short: "Add an MCP server from the registry, URL, or local command",
 	Long: `Add an MCP server by searching the registry, connecting to a URL,
@@ -81,15 +81,15 @@ Examples:
 	RunE: mcpAdd,
 }
 
-var mcpRemoveCmd = &cobra.Command{
+var mcpRemoveCmd = &cli.Command{
 	Use:               "remove <name>",
 	Short:             "Remove an MCP server",
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              mcpRemove,
 	ValidArgsFunction: MCPServerArgCompletion,
 }
 
-var mcpInfoCmd = &cobra.Command{
+var mcpInfoCmd = &cli.Command{
 	Use:   "info <name>",
 	Short: "Show MCP server info and available tools",
 	Long: `Start an MCP server and show its available tools.
@@ -102,12 +102,12 @@ This will:
 
 Examples:
   term-llm mcp info playwright`,
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              mcpInfo,
 	ValidArgsFunction: MCPServerArgCompletion,
 }
 
-var mcpPathCmd = &cobra.Command{
+var mcpPathCmd = &cli.Command{
 	Use:   "path",
 	Short: "Print MCP configuration file path",
 	RunE:  mcpPath,
@@ -120,7 +120,7 @@ type mcpToolCall struct {
 
 var mcpRunTimeout time.Duration
 
-var mcpRunCmd = &cobra.Command{
+var mcpRunCmd = &cli.Command{
 	Use:   "run <server> <tool> [key=val|json] ...",
 	Short: "Run MCP tool(s) directly",
 	Long: `Run one or more MCP tools directly without going through the LLM.
@@ -141,7 +141,7 @@ Examples:
   term-llm mcp run server tool1 key=val tool2 key=val
   term-llm mcp run server tool content=@/tmp/big-file.txt
   cat data.json | term-llm mcp run server tool input=@-`,
-	Args:              cobra.MinimumNArgs(2),
+	Args:              cli.MinimumNArgs(2),
 	RunE:              mcpRun,
 	ValidArgsFunction: MCPRunArgCompletion,
 }
@@ -159,7 +159,7 @@ func init() {
 	mcpCmd.AddCommand(mcpPathCmd)
 }
 
-func mcpList(cmd *cobra.Command, args []string) error {
+func mcpList(cmd *cli.Command, args []string) error {
 	cfg, err := mcpstart.LoadCatalogue("", cmd.ErrOrStderr())
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
@@ -198,7 +198,7 @@ func mcpList(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func mcpBrowse(cmd *cobra.Command, args []string) error {
+func mcpBrowse(cmd *cli.Command, args []string) error {
 	query := ""
 	if len(args) > 0 {
 		query = args[0]
@@ -320,9 +320,9 @@ func mcpBrowse(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func validateMCPAddArgs(cmd *cobra.Command, args []string) error {
+func validateMCPAddArgs(cmd *cli.Command, args []string) error {
 	if cmd.ArgsLenAtDash() < 0 {
-		return cobra.ExactArgs(1)(cmd, args)
+		return cli.ExactArgs(1)(cmd, args)
 	}
 	if cmd.ArgsLenAtDash() != 1 || len(args) < 2 {
 		return fmt.Errorf("local command requires: mcp add <name> -- <command> [args...]")
@@ -333,7 +333,7 @@ func validateMCPAddArgs(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func mcpAdd(cmd *cobra.Command, args []string) error {
+func mcpAdd(cmd *cli.Command, args []string) error {
 	name := args[0]
 	if cmd.ArgsLenAtDash() == 1 {
 		return mcpAddCommand(cmd, name, args[1:])
@@ -349,7 +349,7 @@ func mcpAdd(cmd *cobra.Command, args []string) error {
 }
 
 // mcpAddCommand registers a stdio server without executing the command.
-func mcpAddCommand(cmd *cobra.Command, name string, command []string) error {
+func mcpAddCommand(cmd *cli.Command, name string, command []string) error {
 	if err := addMCPServer(name, mcp.ServerConfig{Command: command[0], Args: command[1:]}); err != nil {
 		return err
 	}
@@ -504,7 +504,7 @@ func addBundledServer(bundled mcp.BundledServer) error {
 	return nil
 }
 
-func mcpRemove(cmd *cobra.Command, args []string) error {
+func mcpRemove(cmd *cli.Command, args []string) error {
 	name := args[0]
 
 	if err := mcp.UpdateConfig(func(cfg *mcp.Config) error {
@@ -580,7 +580,7 @@ func formatSchemaParams(schema map[string]any, maxParams int) string {
 	return "(" + strings.Join(parts, ", ") + ")"
 }
 
-func mcpInfo(cmd *cobra.Command, args []string) error {
+func mcpInfo(cmd *cli.Command, args []string) error {
 	name := args[0]
 
 	cfg, err := mcpstart.LoadCatalogue(name, cmd.ErrOrStderr())
@@ -641,7 +641,7 @@ func mcpInfo(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func mcpPath(cmd *cobra.Command, args []string) error {
+func mcpPath(cmd *cli.Command, args []string) error {
 	path, err := mcp.DefaultConfigPath()
 	if err != nil {
 		return err
@@ -692,7 +692,7 @@ func readFileArg(path string) (string, error) {
 	return string(data), nil
 }
 
-func mcpRun(cmd *cobra.Command, args []string) error {
+func mcpRun(cmd *cli.Command, args []string) error {
 	cmd.SilenceUsage = true
 	serverName := args[0]
 

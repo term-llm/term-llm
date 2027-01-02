@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/venice"
 )
 
-func (o *Options) runMedia(cmd *cobra.Command, cfg *config.Config) error {
+func (o *Options) runMedia(cmd *cli.Command, cfg *config.Config) error {
 	provider := o.Provider
 	if provider == "" {
 		provider = cfg.DefaultProvider

@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/term-llm/term-llm/internal/app/configedit"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/llm/providers/opencompat"
@@ -19,7 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var configCmd = &cobra.Command{
+var configCmd = &cli.Command{
 	Use:   "config",
 	Short: "Manage term-llm configuration",
 	Long: `View or edit your term-llm configuration.
@@ -32,19 +32,19 @@ Examples:
 	RunE: configShow, // Default to show
 }
 
-var configEditCmd = &cobra.Command{
+var configEditCmd = &cli.Command{
 	Use:   "edit",
 	Short: "Edit configuration file in $EDITOR",
 	RunE:  configEdit,
 }
 
-var configPathCmd = &cobra.Command{
+var configPathCmd = &cli.Command{
 	Use:   "path",
 	Short: "Print configuration file path",
 	RunE:  configPath,
 }
 
-var configCompletionCmd = &cobra.Command{
+var configCompletionCmd = &cli.Command{
 	Use:   "completion [bash|zsh|fish|powershell]",
 	Short: "Generate shell completion script",
 	Long: `Generate shell completion script and print setup instructions.
@@ -55,24 +55,24 @@ Examples:
   term-llm config completion fish
   term-llm config completion powershell`,
 	ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
-	Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+	Args:      cli.MatchAll(cli.ExactArgs(1), cli.OnlyValidArgs),
 	RunE:      configCompletion,
 }
 
-var configResetCmd = &cobra.Command{
+var configResetCmd = &cli.Command{
 	Use:   "reset",
 	Short: "Reset configuration to defaults",
 	Long:  `Reset the configuration file to default values. This will overwrite any existing configuration.`,
 	RunE:  configReset,
 }
 
-var configEditMcpCmd = &cobra.Command{
+var configEditMcpCmd = &cli.Command{
 	Use:   "edit-mcp",
 	Short: "Edit MCP configuration file in $EDITOR",
 	RunE:  configEditMcp,
 }
 
-var configSetCmd = &cobra.Command{
+var configSetCmd = &cli.Command{
 	Use:   "set <key> <value>",
 	Short: "Set a configuration value",
 	Long: `Set a configuration value while preserving comments.
@@ -83,12 +83,12 @@ Examples:
   term-llm config set providers.anthropic.model claude-opus-4-6
   term-llm config set exec.suggestions 5
   term-llm config set image.provider flux`,
-	Args:              cobra.ExactArgs(2),
+	Args:              cli.ExactArgs(2),
 	RunE:              configSet,
 	ValidArgsFunction: configSetCompletion,
 }
 
-var configGetCmd = &cobra.Command{
+var configGetCmd = &cli.Command{
 	Use:   "get <key>",
 	Short: "Get a configuration value",
 	Long: `Get a configuration value.
@@ -96,7 +96,7 @@ var configGetCmd = &cobra.Command{
 Examples:
   term-llm config get default_provider
   term-llm config get providers.anthropic.model`,
-	Args:              cobra.ExactArgs(1),
+	Args:              cli.ExactArgs(1),
 	RunE:              configGet,
 	ValidArgsFunction: configGetCompletion,
 }
@@ -112,7 +112,7 @@ func init() {
 	configCmd.AddCommand(configGetCmd)
 }
 
-func configShow(cmd *cobra.Command, args []string) error {
+func configShow(cmd *cli.Command, args []string) error {
 	configPath, err := config.GetConfigPath()
 	if err != nil {
 		return fmt.Errorf("failed to get config path: %w", err)
@@ -716,7 +716,7 @@ func valueMatchesDefault(raw string, defaultVal any) bool {
 	return false
 }
 
-func configEdit(cmd *cobra.Command, args []string) error {
+func configEdit(cmd *cli.Command, args []string) error {
 	configPath, err := config.GetConfigPath()
 	if err != nil {
 		return fmt.Errorf("failed to get config path: %w", err)
@@ -740,7 +740,7 @@ func configEdit(cmd *cobra.Command, args []string) error {
 	})
 }
 
-func configEditMcp(cmd *cobra.Command, args []string) error {
+func configEditMcp(cmd *cli.Command, args []string) error {
 	mcpPath, err := mcp.DefaultConfigPath()
 	if err != nil {
 		return fmt.Errorf("failed to get MCP config path: %w", err)
@@ -776,7 +776,7 @@ func configEditMcp(cmd *cobra.Command, args []string) error {
 	return editorCmd.Run()
 }
 
-func configPath(cmd *cobra.Command, args []string) error {
+func configPath(cmd *cli.Command, args []string) error {
 	path, err := config.GetConfigPath()
 	if err != nil {
 		return err
@@ -785,7 +785,7 @@ func configPath(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func configReset(cmd *cobra.Command, args []string) error {
+func configReset(cmd *cli.Command, args []string) error {
 	configPath, err := config.GetConfigPath()
 	if err != nil {
 		return fmt.Errorf("failed to get config path: %w", err)
@@ -820,7 +820,7 @@ func init() {
 	configCompletionCmd.Flags().BoolVar(&installCompletions, "install", false, "Install completions to standard location")
 }
 
-func configCompletion(cmd *cobra.Command, args []string) error {
+func configCompletion(cmd *cli.Command, args []string) error {
 	shell := args[0]
 
 	if installCompletions {
@@ -996,7 +996,7 @@ func setYAMLValue(root *yaml.Node, path []string, value string) error {
 }
 
 // configGet gets a configuration value
-func configGet(cmd *cobra.Command, args []string) error {
+func configGet(cmd *cli.Command, args []string) error {
 	key := args[0]
 	printEffectiveApproval := func() (bool, error) {
 		cfg, loadErr := config.Load()
@@ -1087,24 +1087,24 @@ func getYAMLValue(root *yaml.Node, path []string) (string, error) {
 }
 
 // configSetCompletion provides completions for config set
-func configSetCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func configSetCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) == 0 {
 		// Complete config keys
-		return configKeyCompletions(toComplete), cobra.ShellCompDirectiveNoFileComp
+		return configKeyCompletions(toComplete), cli.ShellCompDirectiveNoFileComp
 	}
 	if len(args) == 1 {
 		// Complete values based on the key
-		return configValueCompletions(args[0], toComplete), cobra.ShellCompDirectiveNoFileComp
+		return configValueCompletions(args[0], toComplete), cli.ShellCompDirectiveNoFileComp
 	}
-	return nil, cobra.ShellCompDirectiveNoFileComp
+	return nil, cli.ShellCompDirectiveNoFileComp
 }
 
 // configGetCompletion provides completions for config get
-func configGetCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func configGetCompletion(cmd *cli.Command, args []string, toComplete string) ([]string, cli.ShellCompDirective) {
 	if len(args) == 0 {
-		return configKeyCompletions(toComplete), cobra.ShellCompDirectiveNoFileComp
+		return configKeyCompletions(toComplete), cli.ShellCompDirectiveNoFileComp
 	}
-	return nil, cobra.ShellCompDirectiveNoFileComp
+	return nil, cli.ShellCompDirectiveNoFileComp
 }
 
 // configKeyCompletions returns completions for config keys

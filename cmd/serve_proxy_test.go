@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -37,7 +37,7 @@ func TestProxyCommandIsolationAndHealth(t *testing.T) {
 				t.Setenv("TERM_LLM_PPROF", "1")
 			}
 			for _, args := range [][]string{{"proxy"}, {"proxy", "health"}} {
-				root := &cobra.Command{Use: "test"}
+				root := &cli.Command{Use: "test"}
 				root.SetContext(context.Background())
 				root.AddCommand(newServeProxyCommand())
 				root.SetArgs(args)
@@ -74,7 +74,7 @@ func TestProxyPasskeyFlagsAndExplicitTokenMode(t *testing.T) {
 		{[]string{"--state-dir", t.TempDir(), "--auth", "bearer"}, "--admin-token-file is required"},
 		{[]string{"--state-dir", t.TempDir(), "--public-url", "https://proxy.example.test/custom/"}, "without a mount path"},
 	} {
-		root := &cobra.Command{Use: "test"}
+		root := &cli.Command{Use: "test"}
 		root.SetContext(context.Background())
 		root.AddCommand(newServeProxyCommand())
 		root.SetArgs(append([]string{"proxy", "--port", "0"}, test.args...))

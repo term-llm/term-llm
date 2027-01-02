@@ -4,12 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
 func isShellCompletionRequest(arg string) bool {
-	return arg == cobra.ShellCompRequestCmd || arg == cobra.ShellCompNoDescRequestCmd
+	return arg == cli.ShellCompRequestCmd || arg == cli.ShellCompNoDescRequestCmd
 }
 
 func normalizeShellCompletionArgs(args []string) []string {
@@ -31,7 +30,7 @@ func handlePreCommandCompletion(args []string) bool {
 
 	completionArgs := args[1:]
 	toComplete := completionArgs[len(completionArgs)-1]
-	noDesc := args[0] == cobra.ShellCompNoDescRequestCmd
+	noDesc := args[0] == cli.ShellCompNoDescRequestCmd
 
 	if handlePreCommandFlagValueCompletion(completionArgs, toComplete, noDesc) {
 		return true
@@ -44,16 +43,16 @@ func handlePreCommandCompletion(args []string) bool {
 
 	if toComplete != "" && strings.HasPrefix(toComplete, "-") && !strings.Contains(toComplete, "=") {
 		completions := rootPreCommandFlagNameCompletions(toComplete, noDesc, bits)
-		printShellCompletions(completions, cobra.ShellCompDirectiveNoFileComp)
+		printShellCompletions(completions, cli.ShellCompDirectiveNoFileComp)
 		return true
 	}
 
-	// Once a pre-command flag has been entered, Cobra cannot parse the line on its
-	// own because the command has not appeared yet. Complete only commands that
-	// support all pre-command flags already present.
+	// Once a pre-command flag has been entered, standard command routing cannot
+	// resolve the subcommand yet. Complete only commands that support all
+	// pre-command flags already present.
 	if bits != 0 && !strings.HasPrefix(toComplete, "-") {
 		completions := preCommandRootCommandCompletions(toComplete, noDesc, bits)
-		printShellCompletions(completions, cobra.ShellCompDirectiveNoFileComp)
+		printShellCompletions(completions, cli.ShellCompDirectiveNoFileComp)
 		return true
 	}
 
@@ -131,9 +130,8 @@ func parsePreCommandCompletionPrefix(args []string) (CommonFlagSet, bool) {
 }
 
 func rootPreCommandFlagNameCompletions(toComplete string, noDesc bool, existingBits CommonFlagSet) []string {
-	// Cobra normally initializes these during completion execution. Since this
-	// custom path bypasses Cobra's __complete command, initialize them here so root
-	// completion remains a superset of the default root flags.
+	// Initialize default help/version flags since this pre-command path runs
+	// before normal __complete command dispatch.
 	rootCmd.InitDefaultHelpFlag()
 	rootCmd.InitDefaultVersionFlag()
 
@@ -150,7 +148,7 @@ func rootPreCommandFlagNameCompletions(toComplete string, noDesc bool, existingB
 		}
 		completions = append(completions, name+"\t"+usage)
 	}
-	addPFlag := func(flag *pflag.Flag) {
+	addPFlag := func(flag *cli.Flag) {
 		add("--"+flag.Name, flag.Usage)
 		if flag.Shorthand != "" {
 			add("-"+flag.Shorthand, flag.Usage)
@@ -179,23 +177,18 @@ func rootPreCommandFlagNameCompletions(toComplete string, noDesc bool, existingB
 	return completions
 }
 
-func preCommandFlagValueCompletions(meta commonFlagMeta, toComplete string) ([]string, cobra.ShellCompDirective) {
-	switch meta.Name {
-	case "approval":
-		return approvalFlagCompletion(rootCmd, nil, toComplete)
-	case "provider":
-		return ProviderFlagCompletion(rootCmd, nil, toComplete)
-	case "mcp":
-		return MCPFlagCompletion(rootCmd, nil, toComplete)
-	case "tools":
-		return ToolsFlagCompletion(rootCmd, nil, toComplete)
-	case "skills":
-		return SkillsFlagCompletion(rootCmd, nil, toComplete)
-	case "read-dir", "write-dir":
-		return nil, cobra.ShellCompDirectiveFilterDirs
-	default:
-		return nil, cobra.ShellCompDirectiveNoFileComp
+func preCommandFlagValueCompletions(meta commonFlagMeta, toComplete string) ([]string, cli.ShellCompDirective) {
+	flag := findCommonFlag(meta)
+	if flag == nil {
+		return nil, cli.ShellCompDirectiveNoFileComp
 	}
+	if flag.DirOnly {
+		return nil, cli.ShellCompDirectiveFilterDirs
+	}
+	if flag.CompletionFunc != nil {
+		return flag.CompletionFunc(rootCmd, nil, toComplete)
+	}
+	return nil, cli.ShellCompDirectiveNoFileComp
 }
 
 func preCommandRootCommandCompletions(toComplete string, noDesc bool, bits CommonFlagSet) []string {
@@ -239,7 +232,7 @@ func anyCommandSupports(bits CommonFlagSet) bool {
 	return false
 }
 
-func findCommonFlag(meta commonFlagMeta) *pflag.Flag {
+func findCommonFlag(meta commonFlagMeta) *cli.Flag {
 	for _, command := range rootCmd.Commands() {
 		set, ok := commandCommonFlagSets[command.Name()]
 		if !ok || !set.has(meta.Bit) {
@@ -260,7 +253,7 @@ func stripCompletionDescriptions(completions []string) []string {
 	return stripped
 }
 
-func printShellCompletions(completions []string, directive cobra.ShellCompDirective) {
+func printShellCompletions(completions []string, directive cli.ShellCompDirective) {
 	out := rootCmd.OutOrStdout()
 	for _, completion := range completions {
 		completion = strings.SplitN(completion, "\n", 2)[0]

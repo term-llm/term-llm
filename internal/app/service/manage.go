@@ -8,11 +8,11 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/userservice"
 )
 
-func (a App) manageUserService(cmd *cobra.Command, action string, args []string) (result error) {
+func (a App) manageUserService(cmd *cli.Command, action string, args []string) (result error) {
 	if jsonStatus, _ := cmd.Flags().GetBool("json"); action == "status" && jsonStatus {
 		return a.StatusJSON(cmd, args)
 	}
@@ -106,7 +106,7 @@ func (a App) openUserService(spec userservice.Spec, kind string) error {
 	return a.OpenBrowser(spec.URL)
 }
 
-func printUserServiceToken(cmd *cobra.Command, e serviceEnvironment, spec userservice.Spec, kind string) error {
+func printUserServiceToken(cmd *cli.Command, e serviceEnvironment, spec userservice.Spec, kind string) error {
 	if spec.Auth != "bearer" {
 		return fmt.Errorf("%s uses %s authentication; no managed browser bearer token", kind, spec.Auth)
 	}
@@ -118,14 +118,14 @@ func printUserServiceToken(cmd *cobra.Command, e serviceEnvironment, spec userse
 	return nil
 }
 
-func stopUserService(cmd *cobra.Command, e serviceEnvironment, kind string) error {
+func stopUserService(cmd *cli.Command, e serviceEnvironment, kind string) error {
 	if keepEnabled, _ := cmd.Flags().GetBool("keep-enabled"); keepEnabled {
 		return e.native.StopWithoutDisable(cmd.Context(), kind)
 	}
 	return e.native.Stop(cmd.Context(), kind)
 }
 
-func uninstallUserService(cmd *cobra.Command, e serviceEnvironment, kind, path string) error {
+func uninstallUserService(cmd *cli.Command, e serviceEnvironment, kind, path string) error {
 	err := e.native.Remove(cmd.Context(), kind, path)
 	if err == nil {
 		if removeErr := os.Remove(filepath.Join(e.dir(kind), "enrollment.json")); removeErr != nil && !os.IsNotExist(removeErr) {
@@ -138,7 +138,7 @@ func uninstallUserService(cmd *cobra.Command, e serviceEnvironment, kind, path s
 	return err
 }
 
-func startUserService(cmd *cobra.Command, e serviceEnvironment, spec userservice.Spec, kind, action string) error {
+func startUserService(cmd *cli.Command, e serviceEnvironment, spec userservice.Spec, kind, action string) error {
 	noEnable, _ := cmd.Flags().GetBool("no-enable")
 	if action == "restart" && !noEnable {
 		enabled, err := e.native.Enabled(cmd.Context(), kind)
@@ -188,7 +188,7 @@ func startUserService(cmd *cobra.Command, e serviceEnvironment, spec userservice
 	return nil
 }
 
-func (a App) setupUserService(cmd *cobra.Command, e serviceEnvironment, spec userservice.Spec, kind, action string) error {
+func (a App) setupUserService(cmd *cli.Command, e serviceEnvironment, spec userservice.Spec, kind, action string) error {
 	if spec.Auth != "passkey" {
 		return fmt.Errorf("%s uses %s authentication", kind, spec.Auth)
 	}
@@ -223,7 +223,7 @@ func (a App) setupUserService(cmd *cobra.Command, e serviceEnvironment, spec use
 	return nil
 }
 
-func showUserService(cmd *cobra.Command, e serviceEnvironment, kind string) error {
+func showUserService(cmd *cli.Command, e serviceEnvironment, kind string) error {
 	spec, err := userservice.Load(e.specPath(kind))
 	if os.IsNotExist(err) {
 		if _, nativeErr := os.Lstat(e.native.Path(kind)); nativeErr == nil {
@@ -276,7 +276,7 @@ func showUserService(cmd *cobra.Command, e serviceEnvironment, kind string) erro
 	return nil
 }
 
-func (a App) runUserService(cmd *cobra.Command, kind, path string) error {
+func (a App) runUserService(cmd *cli.Command, kind, path string) error {
 	if os.Getuid() == 0 {
 		return fmt.Errorf("managed services must run as a normal user, not root")
 	}

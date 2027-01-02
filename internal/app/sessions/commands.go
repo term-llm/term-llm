@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/sessiondelete"
 	"github.com/term-llm/term-llm/internal/ui"
 )
 
-func (a App) List(cmd *cobra.Command, args []string) error {
+func (a App) List(cmd *cli.Command, args []string) error {
 	// Validate status if provided
 	if a.Status != "" {
 		validStatuses := []string{"active", "complete", "error", "interrupted"}
@@ -97,7 +97,7 @@ func formatSessionTokens(input, output int) string {
 	}
 	return fmt.Sprintf("%s/%s", ui.FormatTokenCount(input), ui.FormatTokenCount(output))
 }
-func (a App) Search(cmd *cobra.Command, args []string) error {
+func (a App) Search(cmd *cli.Command, args []string) error {
 	store, err := a.openStore()
 	if err != nil {
 		return err
@@ -128,7 +128,7 @@ func (a App) Search(cmd *cobra.Command, args []string) error {
 
 	return nil
 }
-func (a App) Show(cmd *cobra.Command, args []string) error {
+func (a App) Show(cmd *cli.Command, args []string) error {
 	store, err := a.openStore()
 	if err != nil {
 		return err
@@ -223,7 +223,7 @@ func (a App) Show(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func (a App) Delete(cmd *cobra.Command, args []string) error {
+func (a App) Delete(cmd *cli.Command, args []string) error {
 	store, err := a.openStore()
 	if err != nil {
 		return err
@@ -271,7 +271,7 @@ func fallbackString(value, fallback string) string {
 	}
 	return value
 }
-func (a App) Name(cmd *cobra.Command, args []string) error {
+func (a App) Name(cmd *cli.Command, args []string) error {
 	store, err := a.openStore()
 	if err != nil {
 		return err
@@ -297,7 +297,7 @@ func (a App) Name(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func (a App) Tag(cmd *cobra.Command, args []string) error {
+func (a App) Tag(cmd *cli.Command, args []string) error {
 	store, err := a.openStore()
 	if err != nil {
 		return err
@@ -343,7 +343,7 @@ func (a App) Tag(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func (a App) Untag(cmd *cobra.Command, args []string) error {
+func (a App) Untag(cmd *cli.Command, args []string) error {
 	store, err := a.openStore()
 	if err != nil {
 		return err

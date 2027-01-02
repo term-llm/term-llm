@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -34,7 +34,7 @@ func TestServiceAutostartManagedAndIndependent(t *testing.T) {
 					}
 					return oldRun(ctx, name, args...)
 				}
-				cmd := &cobra.Command{}
+				cmd := &cli.Command{}
 				cmd.SetContext(context.Background())
 				var output bytes.Buffer
 				cmd.SetOut(&output)
@@ -70,7 +70,7 @@ func TestServiceAutostartRefusesUnsafeDefinitionsAndLock(t *testing.T) {
 				t.Fatal("unsafe operation contacted manager")
 				return nil, nil
 			}
-			if err := autostartUserService(&cobra.Command{}, e, []string{"web", "on"}); err == nil {
+			if err := autostartUserService(&cli.Command{}, e, []string{"web", "on"}); err == nil {
 				t.Fatal("unsafe autostart succeeded")
 			}
 		})
@@ -88,7 +88,7 @@ func TestServiceLifecycleControlFlagDispatch(t *testing.T) {
 				calls = append(calls, strings.Join(args, " "))
 				return nil, nil
 			}
-			cmd := &cobra.Command{}
+			cmd := &cli.Command{}
 			cmd.SetContext(context.Background())
 			if tc.flag != "" {
 				cmd.Flags().Bool(tc.flag, true, "")
@@ -130,7 +130,7 @@ func TestServiceRestartDisabledRequiresNoEnable(t *testing.T) {
 		// Cancel readiness immediately: the test concerns the enabled guard, not
 		// successful startup. The credentials list is empty to avoid secret access.
 		spec.Secrets = nil
-		cmd := &cobra.Command{}
+		cmd := &cli.Command{}
 		cmd.SetContext(context.Background())
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.Flags().Bool("no-enable", noEnable, "")

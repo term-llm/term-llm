@@ -4,7 +4,7 @@ One line per root-module package, generated from package doc comments by `make d
 
 <!-- BEGIN GENERATED: packages -->
 - `.` — builds the term-llm CLI binary; main only hands off to the cmd package.
-- `cmd` — binds the term-llm CLI's Cobra commands and flags, then calls internal/app implementations.
+- `cmd` — binds the term-llm CLI's commands and flags via internal/cli, then calls internal/app implementations.
 - `cmd/builduisource` — writes the deterministic, private readable-source archive that backs UI authoring references.
 - `cmd/complexity` — runs the repository complexity and file-size ratchets used by make complexity.
 - `cmd/gendocs` — regenerates source-backed reference sections.
@@ -33,7 +33,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/app/memory` — implements the `term-llm memory` command family.
 - `internal/app/models` — implements `term-llm models`, listing and caching provider model catalogs.
 - `internal/app/notify` — implements the `term-llm notify` command family.
-- `internal/app/process` — owns the execution and progress rendering of the `term-llm process` commands; cmd keeps only the Cobra definitions.
+- `internal/app/process` — owns the execution and progress rendering of the `term-llm process` commands; cmd keeps only the CLI definitions.
 - `internal/app/providers` — implements the providers command.
 - `internal/app/proxy` — runs a standalone configuration-driven credential proxy and private administration UI.
 - `internal/app/proxy/adminauth` — authenticates credential-proxy operators: the admin secret and its bearer header, host enrollment secrets, and invalid-secret throttling.
@@ -146,6 +146,7 @@ One line per root-module package, generated from package doc comments by `make d
 - `internal/classify/openai` — implements the classify.Backend for the OpenAI Decisions API (POST /v1/decisions).
 - `internal/classify/transport` — is the HTTP client shared by classification backends: bearer authentication, a single overall timeout, bounded retries for transient statuses, bounded response bodies, no redirects, and error messages that never contain the API key or request state.
 - `internal/classify/typesafe` — implements the classify.Backend for TypeSafe System One.
+- `internal/cli` — provides command routing, POSIX flag parsing, help rendering, and shell completion.
 - `internal/clipboard` — reads and writes system clipboard text and images, with an OSC 52 fallback.
 - `internal/cliwire` — implements the opt-in wire audit proxy for authenticated CLI-backed providers.
 - `internal/codemode` — runs bounded, fresh QuickJS cells without ambient host authority.

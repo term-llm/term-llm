@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/userservice"
 )
 
@@ -25,7 +25,7 @@ func ValidateAutostartArgs(args []string) error {
 }
 
 // Autostart changes only login autostart, never the running process.
-func (a App) Autostart(cmd *cobra.Command, args []string) error {
+func (a App) Autostart(cmd *cli.Command, args []string) error {
 	if err := ValidateAutostartArgs(args); err != nil {
 		return err
 	}
@@ -36,7 +36,7 @@ func (a App) Autostart(cmd *cobra.Command, args []string) error {
 	return autostartUserService(cmd, e, args)
 }
 
-func autostartUserService(cmd *cobra.Command, e serviceEnvironment, args []string) error {
+func autostartUserService(cmd *cli.Command, e serviceEnvironment, args []string) error {
 	kind, err := e.selectKind(args[:len(args)-1])
 	if err != nil {
 		return err
@@ -82,7 +82,7 @@ func autostartUserService(cmd *cobra.Command, e serviceEnvironment, args []strin
 	return nil
 }
 
-func startNativeUserService(cmd *cobra.Command, e serviceEnvironment, kind, action string) error {
+func startNativeUserService(cmd *cli.Command, e serviceEnvironment, kind, action string) error {
 	noEnable, _ := cmd.Flags().GetBool("no-enable")
 	// Ordinary restart requires enabled autostart (checked before credentials),
 	// but must not modify it. Only an ordinary start enables autostart.

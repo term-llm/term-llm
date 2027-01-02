@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/spf13/cobra"
 	runapproval "github.com/term-llm/term-llm/internal/app/runtime/approval"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/tools"
@@ -46,10 +46,10 @@ func reportApprovalMode(w io.Writer, enabled bool, resolved resolvedApprovalMode
 	runapproval.Report(w, enabled, resolved, mgr)
 }
 
-// approvalModeFromCommand returns only explicitly supplied CLI state. Cobra's
+// approvalModeFromCommand returns only explicitly supplied CLI state. Flag
 // Changed state is authoritative; compatibility aliases are never inferred from
 // their bound boolean values alone.
-func approvalModeFromCommand(cmd *cobra.Command, approval string, auto, yolo bool) (*tools.ApprovalMode, error) {
+func approvalModeFromCommand(cmd *cli.Command, approval string, auto, yolo bool) (*tools.ApprovalMode, error) {
 	changedApproval := cmd != nil && cmd.Flags().Changed("approval")
 	changedAuto := cmd != nil && cmd.Flags().Changed("auto")
 	changedYolo := cmd != nil && cmd.Flags().Changed("yolo")
@@ -83,10 +83,10 @@ func approvalModeFromCommand(cmd *cobra.Command, approval string, auto, yolo boo
 	return nil, nil
 }
 
-func resolveCommandApprovalMode(cmd *cobra.Command, surface approvalSurface, cfg *config.Config, persisted *session.SessionApprovalMode, approval string, auto, yolo bool) (resolvedApprovalMode, error) {
-	cli, err := approvalModeFromCommand(cmd, approval, auto, yolo)
+func resolveCommandApprovalMode(cmd *cli.Command, surface approvalSurface, cfg *config.Config, persisted *session.SessionApprovalMode, approval string, auto, yolo bool) (resolvedApprovalMode, error) {
+	cliMode, err := approvalModeFromCommand(cmd, approval, auto, yolo)
 	if err != nil {
 		return resolvedApprovalMode{}, err
 	}
-	return runapproval.Resolve(runapproval.ResolutionInput{Surface: surface, Config: cfg, CLI: cli, Session: persisted})
+	return runapproval.Resolve(runapproval.ResolutionInput{Surface: surface, Config: cfg, CLI: cliMode, Session: persisted})
 }

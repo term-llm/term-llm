@@ -2,58 +2,27 @@ package service
 
 import (
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/passkeyauth"
 	"github.com/term-llm/term-llm/internal/userservice"
 )
 
-// parseServiceLaunch uses the actual serve command flags and validators. It
-// restores every flag value so install/status never change the running CLI's
-// global serve configuration. There is no second flag schema to keep in sync.
+// parseServiceLaunch uses the actual serve command flags and validators against
+// a detached copy so install/status never mutate the running CLI's serve state.
+// There is no second flag schema to keep in sync.
 func (a App) parseServiceLaunch(kind string, args []string, withJobs bool) (userservice.Spec, error) {
 	s := userservice.Spec{Version: userservice.Version, Kind: kind, WithJobs: withJobs}
 	if kind != "web" && kind != "hub" {
 		return s, fmt.Errorf("service kind must be web or hub")
 	}
-	fs := pflag.NewFlagSet("service launch", pflag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	restores := []func(){}
-	add := func(f *pflag.Flag) {
-		if fs.Lookup(f.Name) != nil {
-			return
-		}
-		value := f.Value.String()
-		if slice, ok := f.Value.(pflag.SliceValue); ok {
-			old := append([]string(nil), slice.GetSlice()...)
-			restores = append(restores, func() { _ = slice.Replace(old) })
-		} else {
-			restores = append(restores, func() { _ = f.Value.Set(value) })
-		}
-		clone := *f
-		clone.Changed = false
-		fs.AddFlag(&clone)
-		// Parse from command defaults, never values changed by a previous command.
-		if slice, ok := f.Value.(pflag.SliceValue); ok {
-			_ = slice.Replace(nil)
-		} else {
-			_ = f.Value.Set(f.DefValue)
-		}
-	}
-	for _, flags := range a.LaunchFlags(kind) {
-		flags.VisitAll(add)
-	}
-	defer func() {
-		for i := len(restores) - 1; i >= 0; i-- {
-			restores[i]()
-		}
-	}()
+	fs, cleanup := cli.CloneDetached("service launch", a.LaunchFlags(kind)...)
+	defer cleanup()
 	if err := fs.Parse(args); err != nil {
 		return s, fmt.Errorf("invalid %s launch arguments (use 'serve %s --help' for flags): %w", kind, kind, err)
 	}
@@ -164,7 +133,7 @@ func (a App) parseServiceLaunch(kind string, args []string, withJobs bool) (user
 	return s, nil
 }
 
-func (a App) resolveLaunchAuth(kind string, fs *pflag.FlagSet, withJobs bool) (string, error) {
+func (a App) resolveLaunchAuth(kind string, fs *cli.FlagSet, withJobs bool) (string, error) {
 	mode, _ := fs.GetString("auth")
 	var err error
 	if kind == "web" {

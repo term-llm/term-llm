@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm"
 	"github.com/term-llm/term-llm/internal/music"
@@ -49,7 +49,7 @@ var (
 	musicDebug                    bool
 )
 
-var musicCmd = &cobra.Command{
+var musicCmd = &cli.Command{
 	Use:   "music <prompt>",
 	Short: "Generate music or sound effects",
 	Long: `Generate music, songs, or sound effects using Venice, ElevenLabs, Gemini Lyria, or ChatGPT Sound.
@@ -69,7 +69,7 @@ Examples:
   term-llm music "quote this first" --quote --duration 1
   echo "cinematic whoosh" | term-llm music -o - > whoosh.mp3
   term-llm music "machine readable" --json`,
-	Args: cobra.ArbitraryArgs,
+	Args: cli.ArbitraryArgs,
 	RunE: runMusic,
 }
 
@@ -110,7 +110,7 @@ func init() {
 	rootCmd.AddCommand(musicCmd)
 }
 
-func runMusic(cmd *cobra.Command, args []string) error {
+func runMusic(cmd *cli.Command, args []string) error {
 	prompt, err := resolveMusicPrompt(cmd, args)
 	if err != nil {
 		return err
@@ -213,7 +213,7 @@ func runMusic(cmd *cobra.Command, args []string) error {
 	}
 }
 
-func runVeniceMusic(cmd *cobra.Command, cfg *config.Config, req music.Request) error {
+func runVeniceMusic(cmd *cli.Command, cfg *config.Config, req music.Request) error {
 	apiKey, err := config.ResolveFirstCredential(cfg.Music.VeniceKey(), cfg.Audio.VeniceKey(), cfg.Image.VeniceKey())
 	if err != nil {
 		return fmt.Errorf("venice music credentials: %w", err)
@@ -238,7 +238,7 @@ func runVeniceMusic(cmd *cobra.Command, cfg *config.Config, req music.Request) e
 	return writeMusicResult(cmd, cfg.Music.OutputDir, "venice", req.Prompt, req.Model, req.Format, result, false)
 }
 
-func runElevenLabsMusic(cmd *cobra.Command, cfg *config.Config, req music.Request) error {
+func runElevenLabsMusic(cmd *cli.Command, cfg *config.Config, req music.Request) error {
 	apiKey, err := config.ResolveFirstCredential(cfg.Music.ElevenLabsKey(), cfg.Audio.ElevenLabsKey())
 	if err != nil {
 		return fmt.Errorf("elevenlabs music credentials: %w", err)
@@ -272,7 +272,7 @@ func runElevenLabsMusic(cmd *cobra.Command, cfg *config.Config, req music.Reques
 	return writeMusicResult(cmd, cfg.Music.OutputDir, "elevenlabs", req.Prompt, req.Model, req.Format, result, false)
 }
 
-func runGeminiMusic(cmd *cobra.Command, cfg *config.Config, name string, req music.Request) error {
+func runGeminiMusic(cmd *cli.Command, cfg *config.Config, name string, req music.Request) error {
 	req.Model = music.GeminiModel(cfg, name, req.Model)
 	if err := llm.CheckProviderModelAllowed(cfg, name, req.Model); err != nil {
 		return err
@@ -290,7 +290,7 @@ func runGeminiMusic(cmd *cobra.Command, cfg *config.Config, name string, req mus
 	return writeMusicResult(cmd, cfg.Music.OutputDir, name, req.Prompt, req.Model, req.Format, result, false)
 }
 
-func runChatGPTMusic(cmd *cobra.Command, cfg *config.Config, name string, req music.Request) error {
+func runChatGPTMusic(cmd *cli.Command, cfg *config.Config, name string, req music.Request) error {
 	if strings.TrimSpace(req.Model) != "" {
 		return fmt.Errorf("ChatGPT Sound uses a fixed Sound connector and does not accept --model")
 	}
@@ -315,7 +315,7 @@ func runChatGPTMusic(cmd *cobra.Command, cfg *config.Config, name string, req mu
 	return writeMusicResult(cmd, cfg.Music.OutputDir, name, req.Prompt, "", req.Format, result, true)
 }
 
-func resolveMusicPrompt(cmd *cobra.Command, args []string) (string, error) {
+func resolveMusicPrompt(cmd *cli.Command, args []string) (string, error) {
 	if len(args) > 0 {
 		text := strings.TrimSpace(strings.Join(args, " "))
 		if text == "" {
@@ -385,7 +385,7 @@ func readBoundedOptionalFile(path string, maxBytes int64) ([]byte, error) {
 	return data, nil
 }
 
-func writeMusicResult(cmd *cobra.Command, outputDir, providerName, prompt, model, format string, result *music.Result, checkContinuation bool) error {
+func writeMusicResult(cmd *cli.Command, outputDir, providerName, prompt, model, format string, result *music.Result, checkContinuation bool) error {
 	if result.Quote != nil {
 		if musicJSON {
 			return emitMusicJSON(cmd, musicJSONResult{Provider: providerName, Prompt: prompt, Model: model, Format: format, Quote: result.Quote})
@@ -408,7 +408,7 @@ func writeMusicResult(cmd *cobra.Command, outputDir, providerName, prompt, model
 	return emitMusicJSON(cmd, musicJSONResult{Provider: providerName, Prompt: prompt, Model: model, Format: result.Format, Output: &musicJSONOutput{Path: outputPath, MimeType: result.MimeType, Bytes: len(result.Data)}, Metadata: result.Metadata})
 }
 
-func saveContinuationBesideOutput(cmd *cobra.Command, outputPath string, checkContinuation bool, result *music.Result) {
+func saveContinuationBesideOutput(cmd *cli.Command, outputPath string, checkContinuation bool, result *music.Result) {
 	if !checkContinuation && len(result.ContinuationData) == 0 && result.ContinuationWarning == "" {
 		return
 	}
@@ -461,7 +461,7 @@ type musicJSONOutput struct {
 	Bytes    int    `json:"bytes"`
 }
 
-func emitMusicJSON(cmd *cobra.Command, result musicJSONResult) error {
+func emitMusicJSON(cmd *cli.Command, result musicJSONResult) error {
 	if !musicJSON {
 		return nil
 	}
@@ -470,7 +470,7 @@ func emitMusicJSON(cmd *cobra.Command, result musicJSONResult) error {
 	return encoder.Encode(result)
 }
 
-func musicProviderCompletion(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+func musicProviderCompletion(_ *cli.Command, _ []string, prefix string) ([]string, cli.ShellCompDirective) {
 	cfg, _ := config.LoadWithoutCredentials()
 	name, modelPrefix := config.ParseProviderModel(prefix)
 	if strings.Contains(prefix, ":") {
@@ -480,7 +480,7 @@ func musicProviderCompletion(_ *cobra.Command, _ []string, prefix string) ([]str
 				models = append(models, name+":"+model)
 			}
 		}
-		return models, cobra.ShellCompDirectiveNoFileComp
+		return models, cli.ShellCompDirectiveNoFileComp
 	}
 	names := []string{"chatgpt", "elevenlabs", "gemini", "venice"}
 	if cfg != nil {
@@ -491,7 +491,7 @@ func musicProviderCompletion(_ *cobra.Command, _ []string, prefix string) ([]str
 		}
 	}
 	sort.Strings(names)
-	return names, cobra.ShellCompDirectiveNoFileComp
+	return names, cli.ShellCompDirectiveNoFileComp
 }
 
 func musicModels(cfg *config.Config, name string) []string {
@@ -507,7 +507,7 @@ func musicModels(cfg *config.Config, name string) []string {
 	}
 }
 
-func musicCompletionSelection(cmd *cobra.Command) (*config.Config, string, string) {
+func musicCompletionSelection(cmd *cli.Command) (*config.Config, string, string) {
 	cfg, _ := config.LoadWithoutCredentials()
 	provider, _ := cmd.Flags().GetString("provider")
 	if cfg != nil {
@@ -518,12 +518,12 @@ func musicCompletionSelection(cmd *cobra.Command) (*config.Config, string, strin
 	return cfg, name, firstNonEmpty(model, inlineModel)
 }
 
-func musicModelCompletion(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+func musicModelCompletion(cmd *cli.Command, _ []string, _ string) ([]string, cli.ShellCompDirective) {
 	cfg, name, _ := musicCompletionSelection(cmd)
-	return musicModels(cfg, name), cobra.ShellCompDirectiveNoFileComp
+	return musicModels(cfg, name), cli.ShellCompDirectiveNoFileComp
 }
 
-func musicFormatCompletion(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+func musicFormatCompletion(cmd *cli.Command, _ []string, _ string) ([]string, cli.ShellCompDirective) {
 	cfg, name, model := musicCompletionSelection(cmd)
 	var formats []string
 	switch {
@@ -536,5 +536,5 @@ func musicFormatCompletion(cmd *cobra.Command, _ []string, _ string) ([]string, 
 	case name == "venice":
 		formats = music.VeniceFormats
 	}
-	return formats, cobra.ShellCompDirectiveNoFileComp
+	return formats, cli.ShellCompDirectiveNoFileComp
 }

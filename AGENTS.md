@@ -10,7 +10,7 @@
 ## Project Map
 `PACKAGES.md` lists every root-module package with non-test code and a one-line purpose, generated from package doc comments; search it to find the owning package. Every such package needs a doc comment (usually `doc.go`); run `make pkgmap` after adding, removing or rewording one. The main areas:
 
-- `main.go`, `cmd/` – CLI entry point and Cobra binding; new command logic goes in `internal/app/<command>/` (see `cmd/AGENTS.md`)
+- `main.go`, `cmd/` – CLI entry point and `internal/cli` binding; new command logic goes in `internal/app/<command>/` (see `cmd/AGENTS.md`)
 - `internal/app/serve/` – serve host: startup/HTTP/Hub, shared runner, session inputs, child lifecycle, jobs, live runtime
 - `internal/config/`, `internal/llm/` – config/provider resolution; provider implementations, engine, compaction, and mocks (`llm/factory.go` constructs providers)
 - `internal/tools/`, `internal/edit/` – tool registry/permissions and file editing

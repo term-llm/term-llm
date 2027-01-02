@@ -1,7 +1,7 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/config"
 	sharepkg "github.com/term-llm/term-llm/internal/share"
 )
@@ -11,6 +11,6 @@ var newSessionSharePublisher = func(cfg config.ShareConfig) (sharepkg.Publisher,
 	return sharepkg.NewPublisher(cfg)
 }
 
-func runSessionsShare(cmd *cobra.Command, args []string) error {
+func runSessionsShare(cmd *cli.Command, args []string) error {
 	return sessionsApp().Share(cmd, args)
 }

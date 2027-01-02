@@ -15,8 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/filelock"
 	"github.com/term-llm/term-llm/internal/passkeyauth"
 	"github.com/term-llm/term-llm/internal/userservice"
@@ -26,12 +25,12 @@ import (
 // Hooks are the cmd-owned behaviours the service launcher shares with serve.
 type Hooks struct {
 	// LaunchFlags returns the flag sets that define the serve <kind> command.
-	LaunchFlags                 func(kind string) []*pflag.FlagSet
+	LaunchFlags                 func(kind string) []*cli.FlagSet
 	ResolveWebAuthMode          func(authSet bool, mode string, noAuthSet, noAuth bool) (string, error)
 	ResolveHubAuthMode          func(mode string) (string, error)
 	ValidateBind                func(host string, port int, auth bool) error
 	IsLoopbackHost              func(host string) bool
-	ValidateSessionFlags        func(*pflag.FlagSet, string) error
+	ValidateSessionFlags        func(*cli.FlagSet, string) error
 	ValidateWebPasskeyTransport func(hubURL string, register bool, connect string, cors []string) error
 	NormalizeBasePath           func(string) (string, error)
 	NormalizeHubBasePath        func(string) (string, error)
@@ -62,22 +61,22 @@ type App struct{ Hooks }
 // InstallOptions are the values bound to the install command's flags.
 
 // Install installs or reconciles one managed service.
-func (a App) Install(cmd *cobra.Command, kind string, args []string, opts InstallOptions) error {
+func (a App) Install(cmd *cli.Command, kind string, args []string, opts InstallOptions) error {
 	return a.installUserService(cmd, kind, args, opts)
 }
 
 // Manage runs a lifecycle action (status, open, start, ...).
-func (a App) Manage(cmd *cobra.Command, action string, args []string) error {
+func (a App) Manage(cmd *cli.Command, action string, args []string) error {
 	return a.manageUserService(cmd, action, args)
 }
 
 // Run replaces this process with the supervised serve command.
-func (a App) Run(cmd *cobra.Command, kind, specFile string) error {
+func (a App) Run(cmd *cli.Command, kind, specFile string) error {
 	return a.runUserService(cmd, kind, specFile)
 }
 
 // Logs shows native service logs.
-func Logs(cmd *cobra.Command, args []string, follow bool) error {
+func Logs(cmd *cli.Command, args []string, follow bool) error {
 	env, err := newServiceEnvironment()
 	if err != nil {
 		return err
@@ -154,7 +153,7 @@ func (e serviceEnvironment) lock(kind string) (func() error, error) {
 	return filelock.TryLock(filepath.Join(e.dir(kind), "install.lock"))
 }
 
-func (a App) installUserService(cmd *cobra.Command, kind string, args []string, opts InstallOptions) error {
+func (a App) installUserService(cmd *cli.Command, kind string, args []string, opts InstallOptions) error {
 	e, err := newServiceEnvironment()
 	if err != nil {
 		return err
@@ -162,7 +161,7 @@ func (a App) installUserService(cmd *cobra.Command, kind string, args []string, 
 	return a.installInEnvironment(cmd, e, kind, args, opts)
 }
 
-func (a App) installInEnvironment(cmd *cobra.Command, e serviceEnvironment, kind string, args []string, opts InstallOptions) error {
+func (a App) installInEnvironment(cmd *cli.Command, e serviceEnvironment, kind string, args []string, opts InstallOptions) error {
 	if opts.RegisterOnly && e.native.OS != "darwin" {
 		return fmt.Errorf("--register-only requires macOS/launchd")
 	}
@@ -258,7 +257,7 @@ func installNativeDefinition(e serviceEnvironment, spec userservice.Spec, path s
 	return e.native.Install(spec, path)
 }
 
-func (a App) prepareServiceInstall(cmd *cobra.Command, e serviceEnvironment, kind string, spec *userservice.Spec, opts InstallOptions) (map[string]string, string, error) {
+func (a App) prepareServiceInstall(cmd *cli.Command, e serviceEnvironment, kind string, spec *userservice.Spec, opts InstallOptions) (map[string]string, string, error) {
 	count, err := countServiceInstallCredentials(*spec)
 	if err != nil {
 		return nil, "", err
@@ -377,7 +376,7 @@ func defaultServiceAuthFile(spec *userservice.Spec, kind string) {
 	}
 }
 
-func printServiceDryRun(cmd *cobra.Command, e serviceEnvironment, kind string, spec userservice.Spec, path string, registerOnly bool) error {
+func printServiceDryRun(cmd *cli.Command, e serviceEnvironment, kind string, spec userservice.Spec, path string, registerOnly bool) error {
 	data, err := e.native.Render(spec, path)
 	if err != nil {
 		return err
@@ -389,7 +388,7 @@ func printServiceDryRun(cmd *cobra.Command, e serviceEnvironment, kind string, s
 	return nil
 }
 
-func shouldProbeServiceInstallPort(cmd *cobra.Command, e serviceEnvironment, kind string, spec, old userservice.Spec, oldErr error, opts InstallOptions) bool {
+func shouldProbeServiceInstallPort(cmd *cli.Command, e serviceEnvironment, kind string, spec, old userservice.Spec, oldErr error, opts InstallOptions) bool {
 	return !opts.NoStart && (oldErr != nil || old.Host != spec.Host || old.Port != spec.Port || !e.native.Running(cmd.Context(), kind))
 }
 
@@ -400,7 +399,7 @@ func countServiceInstallCredentials(spec userservice.Spec) (int, error) {
 	return 0, nil
 }
 
-func (a App) collectServiceSecrets(cmd *cobra.Command, e serviceEnvironment, kind string, spec userservice.Spec, opts InstallOptions) (map[string]string, map[string]bool, error) {
+func (a App) collectServiceSecrets(cmd *cli.Command, e serviceEnvironment, kind string, spec userservice.Spec, opts InstallOptions) (map[string]string, map[string]bool, error) {
 	imported := map[string]string{}
 	if opts.SecretsFile != "" {
 		var err error
@@ -448,7 +447,7 @@ func (a App) collectServiceSecrets(cmd *cobra.Command, e serviceEnvironment, kin
 	return imported, names, nil
 }
 
-func storeServiceSecrets(cmd *cobra.Command, e serviceEnvironment, kind string, spec *userservice.Spec, imported map[string]string, names map[string]bool) error {
+func storeServiceSecrets(cmd *cli.Command, e serviceEnvironment, kind string, spec *userservice.Spec, imported map[string]string, names map[string]bool) error {
 	for name, value := range imported {
 		if err := e.credentials(kind).Put(cmd.Context(), name, value); err != nil {
 			return err
@@ -474,7 +473,7 @@ func storeServiceSecrets(cmd *cobra.Command, e serviceEnvironment, kind string, 
 	return nil
 }
 
-func (a App) reportServiceNotStarted(cmd *cobra.Command, spec userservice.Spec, kind, code string, registerOnly bool) {
+func (a App) reportServiceNotStarted(cmd *cli.Command, spec userservice.Spec, kind, code string, registerOnly bool) {
 	if registerOnly {
 		fmt.Fprintf(cmd.OutOrStdout(), "Not started. Autostart: off. To start once: term-llm service start %s --no-enable\n", kind)
 	} else {
@@ -491,7 +490,7 @@ func serviceInstallNeedsRestart(oldErr error, old, spec userservice.Spec, import
 	return definitionReplaced || (oldErr == nil && (!reflect.DeepEqual(old, spec) || len(imported) > 0 || code != ""))
 }
 
-func (a App) reportServiceInstalled(cmd *cobra.Command, e serviceEnvironment, spec userservice.Spec, kind, code string, opts InstallOptions) {
+func (a App) reportServiceInstalled(cmd *cli.Command, e serviceEnvironment, spec userservice.Spec, kind, code string, opts InstallOptions) {
 	fmt.Fprintf(cmd.OutOrStdout(), "Running: %s\nAutostart: at login\n", spec.URL)
 	if e.native.OS == "linux" {
 		fmt.Fprintln(cmd.OutOrStdout(), `For availability after logout/before login, optionally run: sudo loginctl enable-linger "$USER"`)
@@ -517,11 +516,11 @@ func (a App) reportServiceInstalled(cmd *cobra.Command, e serviceEnvironment, sp
 		}
 	}
 }
-func serviceInteractive(cmd *cobra.Command) bool {
+func serviceInteractive(cmd *cli.Command) bool {
 	f, ok := cmd.InOrStdin().(*os.File)
 	return ok && term.IsTerminal(int(f.Fd()))
 }
-func promptServiceSecret(cmd *cobra.Command, name string) (string, error) {
+func promptServiceSecret(cmd *cli.Command, name string) (string, error) {
 	if !serviceInteractive(cmd) {
 		return "", fmt.Errorf("%s needs interactive masked input or --secrets-file", name)
 	}
@@ -624,7 +623,7 @@ func (e serviceEnvironment) newEnrollment(s userservice.Spec, recovery bool, cou
 	}
 	return display, userservice.WritePrivate(filepath.Join(e.dir(s.Kind), "enrollment.json"), data)
 }
-func (a App) printServiceEnrollment(cmd *cobra.Command, s userservice.Spec, code string, recovery bool) {
+func (a App) printServiceEnrollment(cmd *cli.Command, s userservice.Spec, code string, recovery bool) {
 	explicit, _ := cmd.Flags().GetBool("print-setup-code")
 	if !a.OutputIsTerminal(cmd.OutOrStdout()) && !explicit {
 		action := "setup"

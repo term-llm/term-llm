@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/userservice"
 )
 
@@ -57,7 +57,7 @@ type serviceStatusEntry struct {
 // StatusJSON emits one versioned object, including service errors as data.
 // Unlike mutating management, inspection is also safe as root or on platforms
 // without a native manager: these conditions are reported, not fatal exits.
-func (a App) StatusJSON(cmd *cobra.Command, args []string) error {
+func (a App) StatusJSON(cmd *cli.Command, args []string) error {
 	if len(args) > 1 || (len(args) == 1 && !userservice.ValidKind(args[0])) {
 		return fmt.Errorf("use status [web|hub] --json")
 	}

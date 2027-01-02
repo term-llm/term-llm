@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
@@ -29,7 +29,7 @@ func TestServeWidgetsAreOptOut(t *testing.T) {
 }
 
 func TestDeprecatedEnableWidgetsWarning(t *testing.T) {
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.Flags().Bool("enable-widgets", false, "")
 	var stderr bytes.Buffer
 	cmd.SetErr(&stderr)

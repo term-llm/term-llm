@@ -11,14 +11,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/testutil/must"
 )
 
 func TestResolveAudioTextFromArgs(t *testing.T) {
-	text, err := resolveAudioText(&cobra.Command{}, []string{"hello", "world"})
+	text, err := resolveAudioText(&cli.Command{}, []string{"hello", "world"})
 	must.NoErr(t, err, "resolveAudioText")
 	if text != "hello world" {
 		t.Fatalf("text = %q, want hello world", text)
@@ -46,7 +46,7 @@ func TestEmitAudioJSON(t *testing.T) {
 	defer func() { audioJSON = oldJSON }()
 
 	var out bytes.Buffer
-	cmd := &cobra.Command{}
+	cmd := &cli.Command{}
 	cmd.SetOut(&out)
 
 	must.NoErr(t, emitAudioJSON(cmd, audioJSONResult{

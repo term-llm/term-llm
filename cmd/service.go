@@ -3,17 +3,16 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"github.com/term-llm/term-llm/internal/app/reload"
 	appserve "github.com/term-llm/term-llm/internal/app/serve"
 	apphub "github.com/term-llm/term-llm/internal/app/serve/hub"
 	appserver "github.com/term-llm/term-llm/internal/app/serve/server"
 	"github.com/term-llm/term-llm/internal/app/service"
+	"github.com/term-llm/term-llm/internal/cli"
 	"github.com/term-llm/term-llm/internal/userservice"
 )
 
-var serviceCmd = &cobra.Command{Use: "service", Short: "Install and manage per-user Web and Hub services", Long: `Manage one Web service and one Hub service through systemd (Linux) or launchd
+var serviceCmd = &cli.Command{Use: "service", Short: "Install and manage per-user Web and Hub services", Long: `Manage one Web service and one Hub service through systemd (Linux) or launchd
 (macOS). New installs default to loopback and passkey authentication. Server
 arguments after -- use the existing serve web/hub flags. No sudo is required.
 
@@ -24,14 +23,14 @@ Examples:
   term-llm service install web --with-jobs -- --auth bearer
   term-llm service install hub -- --public-url https://hub.example.com/hub/
   term-llm service status
-  term-llm service open web`, PersistentPreRunE: func(*cobra.Command, []string) error { return nil }, PersistentPostRunE: func(*cobra.Command, []string) error { return nil }}
+  term-llm service open web`, SkipProfiling: true}
 
 func init() {
 	rootCmd.AddCommand(serviceCmd)
 	var noStart, registerOnly, dryRun, yes, refreshEnv bool
 	var binary, directory, secretsFile string
 	var secretNames []string
-	install := &cobra.Command{Use: "install [web|hub] [-- serve flags]", Short: "Install or reconcile a service (defaults to web)", RunE: func(cmd *cobra.Command, args []string) error {
+	install := &cli.Command{Use: "install [web|hub] [-- serve flags]", Short: "Install or reconcile a service (defaults to web)", RunE: func(cmd *cli.Command, args []string) error {
 		kind := "web"
 		var launch []string
 		before := args
@@ -64,7 +63,7 @@ func init() {
 	serviceCmd.AddCommand(install)
 	for _, action := range []string{"status", "open", "start", "stop", "restart", "uninstall", "setup", "recover", "token"} {
 		action := action
-		c := &cobra.Command{Use: action + " [web|hub]", Short: service.ActionDescription(action), Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error { return serviceApp.Manage(cmd, action, args) }}
+		c := &cli.Command{Use: action + " [web|hub]", Short: service.ActionDescription(action), Args: cli.MaximumNArgs(1), RunE: func(cmd *cli.Command, args []string) error { return serviceApp.Manage(cmd, action, args) }}
 		if action == "status" {
 			c.Flags().Bool("json", false, "Emit the versioned machine-readable service status")
 		}
@@ -80,25 +79,25 @@ func init() {
 		}
 		serviceCmd.AddCommand(c)
 	}
-	autostart := &cobra.Command{Use: "autostart [web|hub] on|off|status", Short: service.ActionDescription("autostart"), Args: func(_ *cobra.Command, args []string) error { return service.ValidateAutostartArgs(args) }, RunE: func(cmd *cobra.Command, args []string) error {
+	autostart := &cli.Command{Use: "autostart [web|hub] on|off|status", Short: service.ActionDescription("autostart"), Args: func(_ *cli.Command, args []string) error { return service.ValidateAutostartArgs(args) }, RunE: func(cmd *cli.Command, args []string) error {
 		return serviceApp.Autostart(cmd, args)
 	}}
 	serviceCmd.AddCommand(autostart)
 	var follow bool
-	logs := &cobra.Command{Use: "logs [web|hub]", Short: "Show native service logs", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	logs := &cli.Command{Use: "logs [web|hub]", Short: "Show native service logs", Args: cli.MaximumNArgs(1), RunE: func(cmd *cli.Command, args []string) error {
 		return service.Logs(cmd, args, follow)
 	}}
 	logs.Flags().BoolVarP(&follow, "follow", "f", false, "Follow new log entries")
 	serviceCmd.AddCommand(logs)
 	var specFile string
-	runner := &cobra.Command{Use: "run <web|hub>", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error { return serviceApp.Run(cmd, args[0], specFile) }}
+	runner := &cli.Command{Use: "run <web|hub>", Hidden: true, Args: cli.ExactArgs(1), RunE: func(cmd *cli.Command, args []string) error { return serviceApp.Run(cmd, args[0], specFile) }}
 	runner.Flags().StringVar(&specFile, "spec", "", "Private launch specification")
 	serviceCmd.AddCommand(runner)
 }
 
 // serviceJobsChoice returns nil when --with-jobs was omitted, so a reinstall
 // keeps the recorded choice.
-func serviceJobsChoice(cmd *cobra.Command) *bool {
+func serviceJobsChoice(cmd *cli.Command) *bool {
 	if !cmd.Flags().Changed("with-jobs") {
 		return nil
 	}
@@ -108,12 +107,12 @@ func serviceJobsChoice(cmd *cobra.Command) *bool {
 
 // serviceApp binds the service application to serve's flags and validators.
 var serviceApp = service.App{Hooks: service.Hooks{
-	LaunchFlags: func(kind string) []*pflag.FlagSet {
+	LaunchFlags: func(kind string) []*cli.FlagSet {
 		command := serveCmd
 		if kind == "hub" {
 			command = serveHubCmd
 		}
-		return []*pflag.FlagSet{command.Flags(), command.InheritedFlags(), rootCmd.PersistentFlags()}
+		return []*cli.FlagSet{command.Flags(), command.InheritedFlags(), rootCmd.PersistentFlags()}
 	},
 	ResolveWebAuthMode:          appserve.ResolveAuthMode,
 	ResolveHubAuthMode:          apphub.ResolveAuthMode,

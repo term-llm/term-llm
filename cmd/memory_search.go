@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"github.com/spf13/cobra"
 	appmemory "github.com/term-llm/term-llm/internal/app/memory"
+	"github.com/term-llm/term-llm/internal/cli"
 	memorydb "github.com/term-llm/term-llm/internal/memory"
 )
 
@@ -18,10 +18,10 @@ var (
 	memorySearchTouch             bool
 )
 
-var memorySearchCmd = &cobra.Command{
+var memorySearchCmd = &cli.Command{
 	Use:   "search <query>",
 	Short: "Search memory fragments (hybrid BM25 + vector)",
-	Args:  cobra.MinimumNArgs(1),
+	Args:  cli.MinimumNArgs(1),
 	RunE:  runMemorySearch,
 }
 
@@ -40,7 +40,7 @@ func init() {
 	memorySearchCmd.RegisterFlagCompletionFunc("embed-provider", EmbedProviderFlagCompletion)
 }
 
-func runMemorySearch(cmd *cobra.Command, args []string) error {
+func runMemorySearch(cmd *cli.Command, args []string) error {
 	return appmemory.Search(appmemory.SearchOptions{
 		Env:               memoryEnv(),
 		Limit:             memorySearchLimit,

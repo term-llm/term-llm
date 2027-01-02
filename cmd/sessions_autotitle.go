@@ -3,10 +3,10 @@ package cmd
 import (
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/term-llm/term-llm/internal/cli"
 )
 
-var sessionsAutotitleCmd = &cobra.Command{
+var sessionsAutotitleCmd = &cli.Command{
 	Use:   "autotitle",
 	Short: "Generate candidate titles for recent sessions",
 	Long: `Generate short and long candidate titles for recent sessions using the configured fast model.
@@ -32,6 +32,6 @@ func init() {
 	sessionsCmd.AddCommand(sessionsAutotitleCmd)
 }
 
-func runSessionsAutotitle(cmd *cobra.Command, args []string) error {
+func runSessionsAutotitle(cmd *cli.Command, args []string) error {
 	return sessionsApp().Autotitle(cmd, args)
 }
