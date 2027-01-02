@@ -37,6 +37,8 @@ type Switch struct {
 	resumed   bool
 	lost      bool
 	nested    []core.ModelSwapMarker // changes during the turn, in order
+	save      func(context.Context) (applied bool, err error)
+	midTurn   bool // save is running, while others may change the session
 }
 
 // pendingContext is what the target runs on until the switch is committed. The
@@ -313,6 +315,17 @@ func (s *Switch) ContextPending() bool {
 	return s.pending != nil
 }
 
+// BriefingPending reports whether the pending context is a handover briefing,
+// which goes before the turn's input.
+func (s *Switch) BriefingPending() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pending != nil && s.pending.afterID == 0
+}
+
 // EndPendingContext notes that the stored context caught up with the turn's.
 func (s *Switch) EndPendingContext() {
 	if s == nil {
@@ -361,7 +374,7 @@ func (s *Switch) commit(sess *session.Session, withEstimate bool, rows []session
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	commit := &session.SwitchCommit{Session: sess, WithContextEstimate: withEstimate, KeepRedo: s.idle}
+	commit := &session.SwitchCommit{Session: sess, ModelOnly: s.midTurn, WithContextEstimate: withEstimate, KeepRedo: s.idle}
 	if s.pending == nil {
 		return commit, nil
 	}

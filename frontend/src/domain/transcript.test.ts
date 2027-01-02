@@ -2294,6 +2294,161 @@ describe('transcript domain', () => {
     ]);
   });
 
+  describe('a compaction that is not saved until its model switch commits', () => {
+    const group = (id: string): Message => ({
+      id: `group-${id}`,
+      role: 'tool-group',
+      content: '',
+      created: 5,
+      responseId: 'r2',
+      toolGroupClosed: true,
+      tools: [{ id, name: 'shell', status: 'done' }],
+    });
+    const thought = (id: string): Message => ({
+      id,
+      role: 'reasoning',
+      content: 'plan the work',
+      reasoningKind: 'summary',
+      created: 4,
+      responseId: 'r2',
+    });
+    const earlier: Message[] = [
+      {
+        id: 'earlier-tools',
+        role: 'tool-group',
+        content: '',
+        created: 1,
+        responseId: 'r1',
+        tools: [{ id: 'earlier', name: 'shell', status: 'done' }],
+      },
+      { id: 'question', role: 'user', content: 'keep going', created: 2, clientMessageId: 'c1' },
+      {
+        id: 'saved-switch',
+        role: 'model-swap',
+        content: 'switch',
+        boundaryId: 'r2:model-swap',
+        created: 3,
+      },
+    ];
+    // The server omits compaction_seq while the summary is only staged.
+    const live: Message[] = [
+      { ...earlier[2], id: 'live-switch', responseId: 'r2' },
+      {
+        id: 'live-compaction',
+        role: 'compaction-boundary',
+        content: 'Context compacted',
+        created: 3,
+        responseId: 'r2',
+        pending: true,
+        compactionSeq: -1,
+      },
+    ];
+    const ids = (durable: Message[], projected: Message[]) =>
+      mergeDurableProjection(durable, projected).map((message) => message.id);
+
+    it('stays above the work saved after it', () => {
+      const saved = [...earlier, group('one'), group('two')];
+      const projected = [...live, group('one'), group('two'), group('three')];
+      expect(ids(saved, projected)).toEqual([
+        'earlier-tools',
+        'question',
+        'saved-switch',
+        'live-compaction',
+        'group-one',
+        'group-two',
+        'group-three',
+      ]);
+    });
+
+    it('stays above a saved thought that followed it', () => {
+      const saved = [...earlier, thought('saved-thought'), group('one')];
+      const projected = [...live, thought('live-thought'), group('one')];
+      expect(ids(saved, projected)).toEqual([
+        'earlier-tools',
+        'question',
+        'saved-switch',
+        'live-compaction',
+        'saved-thought',
+        'group-one',
+      ]);
+    });
+
+    const summary: Message = {
+      id: 'saved-summary',
+      role: 'compaction',
+      content: 'Context compacted',
+      created: 6,
+      serverSeq: 20,
+    };
+
+    it('gives way to its summary before a further switch', () => {
+      const further: Message = {
+        id: 'saved-further',
+        role: 'model-swap',
+        content: 'switch',
+        boundaryId: 'r2:model-switch:1',
+        created: 7,
+      };
+      const projected = [
+        ...live,
+        { ...further, id: 'live-further', responseId: 'r2' },
+        group('one'),
+      ];
+      expect(ids([...earlier, summary, further, group('one')], projected)).toEqual([
+        'earlier-tools',
+        'question',
+        'saved-switch',
+        'saved-summary',
+        'saved-further',
+        'group-one',
+      ]);
+    });
+
+    it('gives way to its summary when a saved thought was not seen live', () => {
+      const saved = [...earlier, summary, thought('saved-thought'), group('one')];
+      expect(ids(saved, [...live, group('one')])).toEqual([
+        'earlier-tools',
+        'question',
+        'saved-switch',
+        'saved-summary',
+        'saved-thought',
+        'group-one',
+      ]);
+    });
+
+    it('gives way to its summary when the switch before it is not loaded', () => {
+      expect(ids([summary, group('one')], [...live, group('one')])).toEqual([
+        'live-switch',
+        'saved-summary',
+        'group-one',
+      ]);
+    });
+
+    it('gives way to its summary before a text reply', () => {
+      const reply = (id: string): Message => ({
+        id,
+        role: 'assistant',
+        content: 'the answer',
+        created: 8,
+        responseId: 'r2',
+        assistantSegmentOrdinal: 0,
+      });
+      expect(
+        ids([...earlier, summary, reply('saved-reply')], [...live, reply('live-reply')]),
+      ).toEqual(['earlier-tools', 'question', 'saved-switch', 'saved-summary', 'saved-reply']);
+    });
+
+    it('gives way to its summary once that is saved', () => {
+      expect(ids([...earlier, summary, group('one')], [...live, group('one')])).toEqual([
+        'earlier-tools',
+        'question',
+        'saved-switch',
+        'saved-summary',
+        'group-one',
+      ]);
+    });
+  });
+
   it('does not move an unrelated durable compaction into a pending live boundary', () => {
     const durable: Message[] = [
       { id: 'question', role: 'user', content: 'question', created: 1 },

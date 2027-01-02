@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/servepath"
 	"github.com/term-llm/term-llm/internal/linkeddevices"
 	"github.com/term-llm/term-llm/internal/session"
 	"github.com/term-llm/term-llm/internal/worktree"
@@ -146,42 +146,9 @@ func managedWorktreeForRoot(root, dir string) (*worktree.Worktree, error) {
 	return wt, nil
 }
 
-func canonicalizeWorktreeBoundary(path string) (string, error) {
-	if strings.TrimSpace(path) == "" {
-		return "", fmt.Errorf("empty worktree path")
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err == nil {
-		return filepath.Clean(resolved), nil
-	}
-	if os.IsNotExist(err) {
-		return filepath.Clean(abs), nil
-	}
-	return "", err
-}
+func canonicalizeWorktreeBoundary(path string) (string, error) { return servepath.Canonical(path) }
 
-func sameServePath(a, b string) bool {
-	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
-		return strings.TrimSpace(a) == "" && strings.TrimSpace(b) == ""
-	}
-	aa, errA := canonicalizeWorktreeBoundary(a)
-	bb, errB := canonicalizeWorktreeBoundary(b)
-	if errA != nil || errB != nil {
-		cleanA, cleanB := filepath.Clean(a), filepath.Clean(b)
-		if runtime.GOOS == "windows" {
-			return strings.EqualFold(cleanA, cleanB)
-		}
-		return cleanA == cleanB
-	}
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(aa, bb)
-	}
-	return aa == bb
-}
+func sameServePath(a, b string) bool { return servepath.Same(a, b) }
 
 func markLegacyWorktreeRoute(w http.ResponseWriter) {
 	w.Header().Set("Deprecation", "true")

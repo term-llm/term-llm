@@ -104,11 +104,16 @@ func checkModelSwapContextWindow(t *testing.T, path string) {
 	candidate, provider := makeRuntime("opus")
 	provider.AddTurn(mockprovider.MockTurn{Text: "reply", Context: &target})
 	candidate.turnCompletedCB = func(ctx context.Context, _ int, _ []core.Message, _ core.TurnMetrics) error {
-		// The candidate already reported tokens, but the committed row still
-		// belongs to the source until the swap's outcome is known.
+		// The stored reply committed the switch, and the reading with it. Without
+		// that commit the row still belongs to the source, whatever the candidate
+		// reported.
+		model, reading := "opus", target
+		if path == "rollback" || path == "storage error" {
+			model, reading = "sonnet", source
+		}
 		got, err := store.Get(ctx, meta.ID)
-		if err != nil || got == nil || got.Model != "sonnet" || got.LastTotalTokens != source.UsedTokens || got.LastContextWindow != source.Window {
-			t.Errorf("before swap commit: got %+v, err %v; want source reading", got, err)
+		if err != nil || got == nil || got.Model != model || got.LastTotalTokens != reading.UsedTokens || got.LastContextWindow != reading.Window {
+			t.Errorf("after the stored reply: got %+v, err %v; want %s %+v", got, err, model, reading)
 		}
 		return nil
 	}

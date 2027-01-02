@@ -17,6 +17,7 @@ func (p *serveRunPersistence) assistantSnapshot(ctx context.Context, turnIndex i
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.upsertAssistantLocked(ctx, assistant, false)
+	p.commitAnsweredSwitchLocked(ctx, assistant)
 	if p.rt.assistantSnapshotCB != nil {
 		return p.rt.assistantSnapshotCB(ctx, turnIndex, assistant)
 	}
@@ -32,6 +33,7 @@ func (p *serveRunPersistence) responseCompleted(ctx context.Context, turnIndex i
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.upsertAssistantLocked(ctx, assistant, true)
+	p.commitAnsweredSwitchLocked(ctx, assistant)
 	if p.rt.responseCompletedCB != nil {
 		return p.rt.responseCompletedCB(ctx, turnIndex, assistant, metrics)
 	}
@@ -61,6 +63,7 @@ func (p *serveRunPersistence) commitCompletedTurn(ctx context.Context, turnIndex
 	appendStart := 0
 	if len(messages) > 0 && messages[0].Role == core.RoleAssistant {
 		p.upsertAssistantLocked(ctx, messages[0], !p.pendingAssistantTextPersisted)
+		p.commitAnsweredSwitchLocked(ctx, messages[0])
 		appendStart = 1
 	}
 	if appendStart < len(messages) {

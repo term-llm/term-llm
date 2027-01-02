@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -64,31 +65,30 @@ func (p *serveRunPersistence) writeSnapshot(ctx context.Context, messages []core
 // with the input into effect.
 func (p *serveRunPersistence) writeInput(ctx context.Context, write func(context.Context) bool) bool {
 	commit := p.switchCommit
-	if !write(session.WithSwitchCommit(ctx, commit)) {
+	if !write(session.WithSwitchCommit(ctx, commit)) || !p.adoptCommit(ctx, commit) {
 		return false
 	}
-	if commit != nil {
-		if !commit.Applied() && p.rt.store.Update(ctx, commit.Session) != nil {
-			return false
-		}
-		p.switchCommit, p.rt.sessionMeta = nil, commit.Session
+	p.switchCommit = nil
+	return true
+}
+
+// adoptCommit follows a commit that was just stored. A store that could not
+// apply it along with the transcript saves the session now.
+func (p *serveRunPersistence) adoptCommit(ctx context.Context, commit *session.SwitchCommit) bool {
+	if commit == nil {
+		return true
 	}
+	if !commit.Applied() && p.rt.store.Update(ctx, commit.Session) != nil {
+		return false
+	}
+	p.rt.sessionMeta = commit.Session
 	return true
 }
 
 // appendSwitchLocked stores a marker and, in the same transaction, the session
 // metadata that puts the switch into effect.
 func (p *serveRunPersistence) appendSwitchLocked(ctx context.Context, msg core.Message, commit *session.SwitchCommit) bool {
-	if p.rt.appendMessagesDetailed(session.WithSwitchCommit(ctx, commit), p.sessionID, []core.Message{msg}, p.turnIndex).Written == 0 {
-		return false
-	}
-	if commit != nil {
-		if !commit.Applied() && p.rt.store.Update(ctx, commit.Session) != nil {
-			return false
-		}
-		p.rt.sessionMeta = commit.Session
-	}
-	return true
+	return p.rt.appendMessagesDetailed(session.WithSwitchCommit(ctx, commit), p.sessionID, []core.Message{msg}, p.turnIndex).Written > 0 && p.adoptCommit(ctx, commit)
 }
 
 // resumeHandover reports whether the attempt before a handover already stored
@@ -223,7 +223,9 @@ func (p *serveRunPersistence) persistRuntimeSwitch(cbCtx context.Context, change
 			return errors.New("model switch boundary was not durably persisted")
 		}
 		if commit.Applied() && commit.Opening != nil {
-			p.commitOpeningLocked(cbCtx, opening, commit, run)
+			briefed := opening.BriefingPending()
+			opening.Resolve(core.ModelSwapSucceeded, cmp.Or(opening.Marker().Strategy, "naive"))
+			p.showCommittedSwitchLocked(cbCtx, opening, len(commit.Context) > 0, briefed)
 		}
 		p.lastAppendedIdx++
 	} else if p.rt.runtimeSwitchCB != nil {
@@ -232,9 +234,6 @@ func (p *serveRunPersistence) persistRuntimeSwitch(cbCtx context.Context, change
 		}
 	}
 	p.rt.applyHandover(change)
-	if opening != nil && opening.Committed() {
-		p.rt.swapCandidate.Store(false)
-	}
 	p.rt.stats.mu.Lock()
 	p.rt.stats.billingModel = change.Model
 	p.rt.stats.mu.Unlock()
@@ -246,18 +245,42 @@ func (p *serveRunPersistence) persistRuntimeSwitch(cbCtx context.Context, change
 	return nil
 }
 
-// The fenced append has settled the manual switch too. Mirror that outcome
-// in future snapshots, including a briefing whose input was already stored.
-func (p *serveRunPersistence) commitOpeningLocked(ctx context.Context, opening *modelswap.Switch, commit *session.SwitchCommit, run *responseRun) {
-	msg := tagResponseRunMessage(ctx, commit.Opening.ToLLMMessage(), -1)
-	outer, _ := core.ParseModelSwapMarker(msg)
-	opening.Resolve(outer.Status, outer.Strategy)
-	opening.EndPendingContext()
-	if len(commit.Context) > 0 {
+// commitAnsweredSwitchLocked puts the switch into effect together with the
+// target's first stored answer, rather than at the end of a turn that may take
+// hours. Should that fail, the next stored answer or the end of the turn retries.
+func (p *serveRunPersistence) commitAnsweredSwitchLocked(ctx context.Context, answer core.Message) {
+	sw := modelswap.FromContext(ctx, p.sessionID)
+	if p.pendingAssistantMsgID == 0 || p.assistantSnapshotDirty || p.assistantSnapshotNeedsReconcile || !modelswap.Answers(answer) {
+		return
+	}
+	briefed := sw.BriefingPending()
+	committed, opened, err := sw.CommitAnswer(ctx)
+	if err != nil {
+		log.Printf("[serve] commit model switch for %s: %v", p.sessionID, err)
+	}
+	if !committed {
+		return
+	}
+	p.showCommittedSwitchLocked(ctx, sw, opened, briefed)
+	p.publishStatefulSnapshotLocked()
+}
+
+// showCommittedSwitchLocked publishes a switch stored during the turn and mirrors
+// it in future snapshots, including a briefing whose input was already stored. opened says
+// that its pending context now starts the active one.
+func (p *serveRunPersistence) showCommittedSwitchLocked(ctx context.Context, sw *modelswap.Switch, opened, briefed bool) {
+	msg, run := tagResponseRunMessage(ctx, sw.Message(""), -1), responseRunFromContext(ctx)
+	sw.EndPendingContext()
+	p.rt.swapCandidate.Store(false)
+	run.publishModelSwitch(sw)
+	if opened {
+		// A stop that arrives now must not leave the runtime with the old boundary.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
 		run.invalidateDurableBoundary()
 		p.rt.refreshSessionMetaAfterSnapshot(ctx, p.sessionID, nil)
 	}
-	if commit.BeforeID != 0 {
+	if briefed {
 		p.inputMessages = append(slices.Clip(p.inputMessages), msg)
 	} else {
 		p.inputMessages = modelswap.ReplaceMarker(p.inputMessages, msg)
@@ -309,19 +332,24 @@ func (r *responseRun) publishModelSwitch(sw *modelswap.Switch) {
 }
 
 // saveModelSwitch stores sw's outcome in its marker. With sess, that puts the
-// switch into effect.
-func (s *serveServer) saveModelSwitch(ctx context.Context, sessionID string, sw *modelswap.Switch, sess *session.Session, withEstimate bool) (applied bool, err error) {
+// switch into effect. If a failure is going to be retried, it does not count
+// against the durability of the run.
+func (s *serveServer) saveModelSwitch(ctx context.Context, sessionID string, sw *modelswap.Switch, sess *session.Session, withEstimate, retried bool) (applied bool, err error) {
 	msg := tagResponseRunMessage(ctx, sw.Message(responseRunFromContext(ctx).responseID()), -1)
 	if s.store == nil || sessionID == "" {
 		return false, nil // the marker lives only in the runtime's history
 	}
 	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	var saveErr error
 	_, err = runResponseRunPersistence(ctx, []core.Message{msg}, func(fence session.ResponseRunFence) (rev int64, err error) {
-		rev, applied, err = sw.Save(session.WithResponseRunFence(dbCtx, fence), s.store, msg, sess, withEstimate)
-		return rev, err
+		rev, applied, saveErr = sw.Save(session.WithResponseRunFence(dbCtx, fence), s.store, msg, sess, withEstimate)
+		if retried {
+			return rev, nil
+		}
+		return rev, saveErr
 	})
-	return applied, err
+	return applied, cmp.Or(err, saveErr)
 }
 
 // settleModelSwitch gives a switch that did not take effect its outcome, and the
@@ -345,7 +373,7 @@ func (s *serveServer) settleModelSwitch(ctx context.Context, sessionID string, s
 // reportModelSwitch stores and publishes the state of a switch that has not
 // taken effect.
 func (s *serveServer) reportModelSwitch(ctx context.Context, sessionID string, sw *modelswap.Switch, candidate *serveRuntime) {
-	if _, err := s.saveModelSwitch(ctx, sessionID, sw, nil, false); err != nil {
+	if _, err := s.saveModelSwitch(ctx, sessionID, sw, nil, false, false); err != nil {
 		log.Printf("[serve] settle model switch for %s: %v", sessionID, err)
 	}
 	showModelSwitch(ctx, candidate, sw.Marker(), sw.Event(""))

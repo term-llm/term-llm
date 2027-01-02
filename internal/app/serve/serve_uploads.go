@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/term-llm/term-llm/internal/app/serve/servepath"
 	"github.com/term-llm/term-llm/internal/app/uploads"
 )
 
@@ -43,7 +44,7 @@ func (s *serveServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 	// the request must name a direct child of the uploads dir whose own entry is
 	// a regular file: Lstat on the requested name rather than the resolved target
 	// is what stops a symlink from standing in for another file.
-	canonicalDir, err := canonicalizeServeDirForWrite(uploadsDir)
+	canonicalDir, err := servepath.CanonicalizeDirForWrite(uploadsDir)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -87,7 +88,7 @@ func (s *serveServer) uploadFileURL(filePath string) string {
 	if uploadsDir == "" {
 		return ""
 	}
-	canonicalDir, err := canonicalizeServeDirForWrite(uploadsDir)
+	canonicalDir, err := servepath.CanonicalizeDirForWrite(uploadsDir)
 	if err != nil {
 		return ""
 	}

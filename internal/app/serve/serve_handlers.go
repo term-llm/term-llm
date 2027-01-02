@@ -318,21 +318,7 @@ func canonicalizeServeExistingPath(p string) (string, error) {
 	return servepath.CanonicalizeExistingPath(p)
 }
 
-func canonicalizeServeDirForWrite(dir string) (string, error) {
-	return servepath.CanonicalizeDirForWrite(dir)
-}
-
-func pathWithinDirForOS(path, dir, goos string) bool {
-	path, dir = filepath.Clean(path), filepath.Clean(dir)
-	if goos == "windows" {
-		path, dir = strings.ToLower(path), strings.ToLower(dir)
-	}
-	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
-}
-
-func pathWithinDir(path, dir string) bool {
-	return pathWithinDirForOS(path, dir, runtime.GOOS)
-}
+func pathWithinDir(path, dir string) bool { return servepath.Within(path, dir, runtime.GOOS) }
 
 func (s *serveServer) handleImage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -417,7 +403,7 @@ func (s *serveServer) ensureFileServeable(filePath string) (string, bool) {
 		return "", false
 	}
 
-	absDir, err := canonicalizeServeDirForWrite(filesDir)
+	absDir, err := servepath.CanonicalizeDirForWrite(filesDir)
 	if err != nil {
 		log.Printf("[serve] ensureFileServeable: resolve dir %s: %v", filesDir, err)
 		return "", false
@@ -434,17 +420,17 @@ func (s *serveServer) ensureFileServeable(filePath string) (string, bool) {
 
 	approvedSourceDirs := []string{absDir}
 	if imageOutputDir := s.imageOutputDir(); imageOutputDir != "" {
-		if absImageOutputDir, err := canonicalizeServeDirForWrite(imageOutputDir); err == nil {
+		if absImageOutputDir, err := servepath.CanonicalizeDirForWrite(imageOutputDir); err == nil {
 			approvedSourceDirs = append(approvedSourceDirs, absImageOutputDir)
 		}
 	}
 	if uploadsDir := serveUploadsDir(); uploadsDir != "" {
-		if absUploads, err := canonicalizeServeDirForWrite(uploadsDir); err == nil {
+		if absUploads, err := servepath.CanonicalizeDirForWrite(uploadsDir); err == nil {
 			approvedSourceDirs = append(approvedSourceDirs, absUploads)
 		}
 	}
 	for _, wd := range s.cfg.writeDirs {
-		if absWriteDir, err := canonicalizeServeDirForWrite(wd); err == nil {
+		if absWriteDir, err := servepath.CanonicalizeDirForWrite(wd); err == nil {
 			approvedSourceDirs = append(approvedSourceDirs, absWriteDir)
 		}
 	}
@@ -541,7 +527,7 @@ func (s *serveServer) ensureFileServeable(filePath string) (string, bool) {
 func (s *serveServer) ensureImageServeable(imgPath string) (string, bool) {
 	outputDir := s.imageOutputDir()
 
-	absDir, err := canonicalizeServeDirForWrite(outputDir)
+	absDir, err := servepath.CanonicalizeDirForWrite(outputDir)
 	if err != nil {
 		log.Printf("[serve] ensureImageServeable: resolve dir %s: %v", outputDir, err)
 		return "", false
@@ -558,12 +544,12 @@ func (s *serveServer) ensureImageServeable(imgPath string) (string, bool) {
 
 	approvedSourceDirs := []string{absDir}
 	if uploadsDir := serveUploadsDir(); uploadsDir != "" {
-		if absUploads, err := canonicalizeServeDirForWrite(uploadsDir); err == nil {
+		if absUploads, err := servepath.CanonicalizeDirForWrite(uploadsDir); err == nil {
 			approvedSourceDirs = append(approvedSourceDirs, absUploads)
 		}
 	}
 	for _, wd := range s.cfg.writeDirs {
-		if absWriteDir, err := canonicalizeServeDirForWrite(wd); err == nil {
+		if absWriteDir, err := servepath.CanonicalizeDirForWrite(wd); err == nil {
 			approvedSourceDirs = append(approvedSourceDirs, absWriteDir)
 		}
 	}
@@ -882,7 +868,7 @@ func imageExtensionForMediaType(contentType string) string {
 
 func (s *serveServer) materializeInlineSessionImage(mediaType, base64Data string) (string, bool) {
 	outputDir := s.imageOutputDir()
-	absDir, err := canonicalizeServeDirForWrite(outputDir)
+	absDir, err := servepath.CanonicalizeDirForWrite(outputDir)
 	if err != nil {
 		log.Printf("[serve] materializeInlineSessionImage: resolve dir %s: %v", outputDir, err)
 		return "", false

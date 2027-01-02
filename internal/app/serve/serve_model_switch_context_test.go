@@ -539,7 +539,7 @@ func retryToolResults(rows []session.Message) int {
 	return count
 }
 
-func TestOrphanedHandoverKeepsPreviousContextAndRecordedToolRound(t *testing.T) {
+func TestOrphanedHandoverKeepsCommittedContextAndRecordedToolRound(t *testing.T) {
 	f := newSwapFixture(t, 0, handoverSource)
 	tool := &serveRuntimeTestTool{}
 	tools := engine.NewToolRegistry()
@@ -553,7 +553,7 @@ func TestOrphanedHandoverKeepsPreviousContextAndRecordedToolRound(t *testing.T) 
 	startSwitchTurn(t, f, []core.Message{core.UserText("switch and start")}, core.Request{Tools: []core.ToolSpec{tool.Spec()}, MaxTurns: 3}, startResponseRunOptions{uiSession: true})
 	awaitSwitchSignal(t, gate.entered, "target call after durable tool round")
 	before, pending := storedSwitches(t, f.store, f.sessionID)
-	if len(pending) != 1 || pending[0].Status != core.ModelSwapStarted || visibleSwitchTextCount(before, "partial retry answer") != 1 || retryToolResults(before) != 1 {
+	if len(pending) != 1 || pending[0].Status != core.ModelSwapSucceeded || visibleSwitchTextCount(before, "partial retry answer") != 1 || retryToolResults(before) != 1 {
 		t.Fatalf("handover did not store the retry tool round before the lease loss: markers=%+v rows=%+v", pending, before)
 	}
 	expireSwitchLease(t, f)
@@ -568,11 +568,11 @@ func TestOrphanedHandoverKeepsPreviousContextAndRecordedToolRound(t *testing.T) 
 	active, err := session.LoadActiveMessages(t.Context(), f.store, meta)
 	must.NoErr(t, err)
 	after, markers := storedSwitches(t, f.store, f.sessionID)
-	if len(orphans) != 1 || len(again) != 0 || meta.Model != "old-model" || session.HasCompactionBoundary(meta) || len(markers) != 1 || markers[0].Status != core.ModelSwapInterrupted || markers[0].Strategy != "handover" || markers[0].BoundaryID != pending[0].BoundaryID {
+	if len(orphans) != 1 || len(again) != 0 || meta.Model != "new-model" || !session.HasCompactionBoundary(meta) || len(markers) != 1 || markers[0].Status != core.ModelSwapSucceeded || markers[0].Strategy != "handover" || markers[0].BoundaryID != pending[0].BoundaryID {
 		t.Fatalf("orphan recovery changed active model/context or lost the marker: model=%q boundary=%d markers=%+v recovered=%d/%d", meta.Model, meta.CompactionSeq, markers, len(orphans), len(again))
 	}
-	if !sessionMessagesContainText(active, "original question") || !sessionMessagesContainText(active, "original answer") || sessionMessagesContainText(active, "handover doc") {
-		t.Fatalf("recovered model did not retain the original context: %+v", active)
+	if sessionMessagesContainText(active, "original question") || !sessionMessagesContainText(active, "handover doc") || retryToolResults(active) != 1 {
+		t.Fatalf("recovered session lost the target's context: %+v", active)
 	}
 	if len(before) != len(after) || visibleSwitchTextCount(after, "partial retry answer") != 1 || retryToolResults(after) != 1 {
 		t.Fatalf("orphan recovery lost or duplicated the retry output: %d → %d rows, tool results=%d", len(before), len(after), retryToolResults(after))
@@ -638,7 +638,7 @@ func (t observedHandoverTool) Execute(ctx context.Context, args json.RawMessage)
 	return t.serveRuntimeTestTool.Execute(ctx, args)
 }
 
-func TestUnstoredHandoverToolResultFailsTheSwitch(t *testing.T) {
+func TestUnstoredToolResultKeepsCommittedHandover(t *testing.T) {
 	f := newSwapFixture(t, 0, handoverSource)
 	db := openSwitchTestDB(t, f.store)
 	must.NoErr(t, must.ErrOf(db.Exec(`CREATE TRIGGER refuse_handover_tool_result BEFORE INSERT ON messages WHEN NEW.role='tool' BEGIN SELECT RAISE(ABORT,'injected handover tool result write failure'); END`)))
@@ -656,7 +656,7 @@ func TestUnstoredHandoverToolResultFailsTheSwitch(t *testing.T) {
 	must.NoErr(t, err)
 	rows, markers := storedSwitches(t, f.store, f.sessionID)
 	awaitSwitchSignal(t, tool.executed, "handover retry tool execution")
-	if status := f.run.snapshot()["status"]; status != "failed" || meta.Model != "old-model" || session.HasCompactionBoundary(meta) || len(markers) != 1 || markers[0].Strategy != "handover" || markers[0].Status != core.ModelSwapFailed || retryToolResults(rows) != 0 {
+	if status := f.run.snapshot()["status"]; status != "failed" || meta.Model != "new-model" || !session.HasCompactionBoundary(meta) || len(markers) != 1 || markers[0].Strategy != "handover" || markers[0].Status != core.ModelSwapSucceeded || retryToolResults(rows) != 0 {
 		t.Fatalf("handover with failed retry output write: status=%v model=%q boundary=%d markers=%+v rows=%+v", status, meta.Model, meta.CompactionSeq, markers, rows)
 	}
 }

@@ -93,11 +93,12 @@ func TestFailedRunPreservesDurableToolRounds(t *testing.T) {
 			must.NoErr(t, err)
 			assertDurableMessagePrefix(t, durable, stored)
 			if mode == "failed effort swap" {
-				if !previous.ensurePersistedSession(ctx, sess.ID, nil) {
-					t.Fatal("could not hydrate restored runtime")
+				// The first stored tool round committed the switch.
+				if active, ok := manager.Get(sess.ID); !ok || active != candidate {
+					t.Fatal("failure after stored tool rounds dropped the target runtime")
 				}
-				if len(previous.history) != len(stored) {
-					t.Fatalf("restored runtime has %d messages, durable store has %d", len(previous.history), len(stored))
+				if len(candidate.history) != len(stored) {
+					t.Fatalf("target runtime has %d messages, durable store has %d", len(candidate.history), len(stored))
 				}
 			}
 		})

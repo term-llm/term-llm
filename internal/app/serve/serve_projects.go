@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/term-llm/term-llm/internal/app/serve/servepath"
 	projectpkg "github.com/term-llm/term-llm/internal/project"
 	"github.com/term-llm/term-llm/internal/session"
 )
@@ -511,7 +512,7 @@ func (s *serveServer) projectBrowseDirectoryAllowed(path string, projects []sess
 		}
 	}
 	for _, root := range roots {
-		if pathWithinDirForOS(path, root, runtime.GOOS) {
+		if servepath.Within(path, root, runtime.GOOS) {
 			return true
 		}
 	}

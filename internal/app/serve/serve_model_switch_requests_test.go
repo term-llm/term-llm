@@ -98,13 +98,13 @@ func TestMessagesReplayUsesCommittedChatModelAndKeepsSwitch(t *testing.T) {
 
 func TestModelSwitchSettlementPreservesEffectiveNestedEffort(t *testing.T) {
 	for _, tc := range []struct {
-		name, effort       string
-		handover, rollback bool
+		name, effort   string
+		handover, fail bool
 	}{
 		{name: "applied-high", effort: "high"},
 		{name: "applied-default"},
-		{name: "rolled-back-naive", effort: "high", rollback: true},
-		{name: "rolled-back-handover", effort: "high", handover: true, rollback: true},
+		{name: "failed-naive", effort: "high", fail: true},
+		{name: "failed-handover", effort: "high", handover: true, fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSwapFixture(t, 0, handoverSource)
@@ -112,7 +112,7 @@ func TestModelSwitchSettlementPreservesEffectiveNestedEffort(t *testing.T) {
 			tools := engine.NewToolRegistry()
 			tools.Register(tool)
 			mock := mockprovider.NewMockProvider("new").AddToolCall("tool-1", tool.Spec().Name, nil)
-			if tc.rollback {
+			if tc.fail {
 				mock.AddError(errors.New("403 forbidden"))
 			} else {
 				mock.AddTextResponse("answer")
@@ -125,8 +125,7 @@ func TestModelSwitchSettlementPreservesEffectiveNestedEffort(t *testing.T) {
 			f.candidate.provider, f.candidate.engine = provider, engine.NewEngine(provider, tools)
 			startSwitchTurn(t, f, []core.Message{core.UserText("switch model and use tool")}, core.Request{ReasoningEffort: "medium", Tools: []core.ToolSpec{tool.Spec()}, MaxTurns: 3}, startResponseRunOptions{uiSession: true})
 			awaitSwitchSignal(t, gate.entered, "first target call")
-			var outcomeEffort string
-			var sawOutcome bool
+			var outcomes int // a second one would undo a model picked since the first
 			f.run.mu.Lock()
 			next := f.run.coarseEvent
 			f.run.coarseEvent = func(event string, payload map[string]any) {
@@ -134,7 +133,7 @@ func TestModelSwitchSettlementPreservesEffectiveNestedEffort(t *testing.T) {
 					next(event, payload)
 				}
 				if event == "response.model_switch" && payload["swap_status"] == core.ModelSwapSucceeded && payload["boundary_id"] == f.run.id+":model-swap" {
-					sawOutcome, outcomeEffort = true, f.run.reasoningEffort
+					outcomes++
 				}
 			}
 			f.run.mu.Unlock()
@@ -154,16 +153,16 @@ func TestModelSwitchSettlementPreservesEffectiveNestedEffort(t *testing.T) {
 			if len(markers) != 2 || markers[1].ToEffort != tc.effort {
 				t.Fatalf("opening and nested markers = %+v", markers)
 			}
-			if tc.rollback {
+			if tc.fail { // after the tool round, which committed the switch
 				wantStrategy := "naive"
 				if tc.handover {
 					wantStrategy = "handover"
 				}
-				if snap["status"] != "failed" || meta.Model != "old-model" || meta.ReasoningEffort != "" || markers[0].Strategy != wantStrategy || markers[0].Status != core.ModelSwapFailed || markers[1].Status == core.ModelSwapSucceeded {
-					t.Fatalf("failed %s left an applied nested effort: model=%q effort=%q markers=%+v recovery=%+v", wantStrategy, meta.Model, meta.ReasoningEffort, markers, snap)
+				if snap["status"] != "failed" || meta.Model != "new-model" || meta.ReasoningEffort != tc.effort || markers[0].Strategy != wantStrategy || markers[0].Status != core.ModelSwapSucceeded || markers[1].Status != core.ModelSwapSucceeded {
+					t.Fatalf("failure after committed %s switch lost it or the nested effort: model=%q effort=%q markers=%+v recovery=%+v", wantStrategy, meta.Model, meta.ReasoningEffort, markers, snap)
 				}
-			} else if snap["status"] != "completed" || meta.ReasoningEffort != tc.effort || snap["reasoning_effort"] != tc.effort || !sawOutcome || outcomeEffort != tc.effort {
-				t.Fatalf("switch settlement rewound nested effort %q: stored=%q recovery=%v at outcome=%q", tc.effort, meta.ReasoningEffort, snap["reasoning_effort"], outcomeEffort)
+			} else if snap["status"] != "completed" || meta.ReasoningEffort != tc.effort || snap["reasoning_effort"] != tc.effort || outcomes != 1 {
+				t.Fatalf("switch settlement rewound nested effort %q: stored=%q recovery=%v outcomes=%d", tc.effort, meta.ReasoningEffort, snap["reasoning_effort"], outcomes)
 			}
 		})
 	}

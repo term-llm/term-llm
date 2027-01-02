@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/term-llm/term-llm/internal/app/serve/servepath"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
@@ -166,10 +167,10 @@ func TestCanonicalProjectStoragePathUsesWindowsCaseIdentity(t *testing.T) {
 	if got := canonicalProjectStoragePath("/Srv/Repo", "linux"); got != filepath.Clean("/Srv/Repo") {
 		t.Fatalf("Unix canonical form changed case: %q", got)
 	}
-	if !pathWithinDirForOS("/ROOT/Managed/Child", "/root/managed", "windows") {
+	if !servepath.Within("/ROOT/Managed/Child", "/root/managed", "windows") {
 		t.Fatal("Windows containment did not use case-insensitive identity")
 	}
-	if pathWithinDirForOS("/root/managed-other", "/root/managed", "windows") {
+	if servepath.Within("/root/managed-other", "/root/managed", "windows") {
 		t.Fatal("Windows containment ignored a path-component boundary")
 	}
 }

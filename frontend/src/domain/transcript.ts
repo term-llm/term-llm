@@ -1690,7 +1690,7 @@ export function mergeDurableProjection(durable: Message[], projected: Message[])
     const anchor = durableAnchorFor(message);
     if (anchor) lastSavedAnchor.set(responseId, anchor);
   }
-  const savedThoughts = new Set<Message>();
+  const savedThoughts = new Map<Message, Message>();
   const nextSavedAnchor = new Map<string, Message>();
   for (let index = projected.length - 1; index >= 0; index -= 1) {
     const message = projected[index];
@@ -1702,18 +1702,17 @@ export function mergeDurableProjection(durable: Message[], projected: Message[])
       const end = following
         ? (durablePositions.get(following) ?? durableRows.length)
         : durableRows.length;
-      if (
+      const savedThought =
         message.content.trim() &&
-        durableThoughts.some(
+        durableThoughts.find(
           (saved) =>
             saved.responseId === message.responseId &&
             durablePositions.get(saved)! > start &&
             durablePositions.get(saved)! < end &&
             saved.reasoningKind === message.reasoningKind &&
             saved.content.includes(message.content.trim()),
-        )
-      )
-        savedThoughts.add(message);
+        );
+      if (savedThought) savedThoughts.set(message, savedThought);
       continue;
     }
     const anchor = durableAnchorFor(message);
@@ -1739,13 +1738,14 @@ export function mergeDurableProjection(durable: Message[], projected: Message[])
     return !savedThoughts.has(message);
   });
   const insertBefore = new Map<Message, Message>();
-  const followingAnchor = (marker: Message): Message | undefined => {
+  const followingAnchor = (marker: Message, compaction = false): Message | undefined => {
     const start = projectedPositions.get(marker);
     if (start == null) return undefined;
     for (let index = start + 1; index < projected.length; index += 1) {
       const candidate = projected[index];
-      if (candidate.role === 'model-swap') break;
-      const anchor = durableAnchorFor(candidate);
+      if (candidate.role === 'model-swap' && !compaction) break;
+      const anchor =
+        durableAnchorFor(candidate) || (compaction ? savedThoughts.get(candidate) : undefined);
       if (anchor) return anchor;
     }
     return undefined;
@@ -1769,13 +1769,30 @@ export function mergeDurableProjection(durable: Message[], projected: Message[])
       // This boundary's summary is not loaded, but rows saved after it may be.
       // Its saved position puts it, and pending rows before it, ahead of those.
       const sequence = compactionSequence(message);
-      nextBoundary =
-        sequence == null
-          ? undefined
-          : sequencedDurableRows.find(
-              (entry) =>
-                entry.sequence >= sequence && !adoptedDurableCompactions.has(entry.message),
-            )?.message;
+      if (sequence != null)
+        nextBoundary = sequencedDurableRows.find(
+          (entry) => entry.sequence >= sequence && !adoptedDurableCompactions.has(entry.message),
+        )?.message;
+      else {
+        // A compaction made during a model switch has no saved position until the
+        // switch commits. Stream order places it meanwhile; its summary is then
+        // saved between the rows around it here.
+        nextBoundary = followingAnchor(message, true);
+        const previous = previousAnchors.get(message);
+        const end = nextBoundary ? durablePositions.get(nextBoundary)! : durableRows.length;
+        // The row before it may not be loaded. Then only trust an adjacent
+        // summary, as others can belong to earlier turns.
+        const start = previous ? durablePositions.get(previous)! + 1 : end - 1;
+        const summary = durableRows
+          .slice(Math.max(0, nextBoundary || previous ? start : end), end)
+          .filter((row) => row.role === 'compaction' && !adoptedDurableCompactions.has(row))
+          .at(-1);
+        if (summary) {
+          adoptedCompactions.set(message, summary);
+          adoptedDurableCompactions.add(summary);
+          nextBoundary = summary;
+        }
+      }
       if (nextBoundary) insertBefore.set(message, nextBoundary);
     } else if (nextBoundary) insertBefore.set(message, nextBoundary);
     else if (message.role !== 'assistant' && message.role !== 'tool-group') {
