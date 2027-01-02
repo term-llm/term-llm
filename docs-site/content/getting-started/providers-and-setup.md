@@ -87,10 +87,10 @@ Local inference does not automatically make every feature local. Search, MCP too
 On an interactive Terminal first run, term-llm can guide you through provider setup. You can also set your default in `$XDG_CONFIG_HOME/term-llm/config.yaml` (normally `~/.config/term-llm/config.yaml`). For example:
 
 ```yaml {title="config.yaml"}
-default_provider: zen
+default_provider: openrouter
 ```
 
-Merge that setting into an existing configuration rather than replacing the whole file. Substitute `anthropic`, `chatgpt`, or another configured provider if you chose a different option.
+Merge that setting into an existing configuration rather than replacing the whole file. If you set up a different provider, replace `openrouter` with its name.
 
 After saving a default, you can omit `--provider`:
 
@@ -105,10 +105,10 @@ term-llm serve web
 
 ```bash
 term-llm providers --configured
-term-llm models --provider zen
+term-llm models --provider openrouter
 ```
 
-Replace `zen` with your chosen provider. If a request fails:
+If you set up a different provider, replace `openrouter` with its name. If a request fails:
 
 - **Authentication error:** verify the provider name, key, or subscription login.
 - **Model unavailable:** list the current catalog and choose an available model.
