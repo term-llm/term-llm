@@ -399,44 +399,38 @@ func (m *Model) cmdExport(args []string) (tea.Model, tea.Cmd) {
 	includeRawReasoning := internalreasoning.ExportRaw(exportReasoningCfg)
 	rawReasoningOmitted := strings.EqualFold(strings.TrimSpace(exportReasoningCfg.Export), config.ReasoningExportRaw) && !exportReasoningCfg.Raw
 	for _, msg := range visibleHistoryMessages(m.messages) {
-		// Role header
 		if msg.Role == core.RoleUser {
-			b.WriteString("## ❯\n\n")
-		} else {
-			b.WriteString("## 🤖 Assistant")
-			if msg.DurationMs > 0 {
-				b.WriteString(fmt.Sprintf(" *(%.1fs)*", float64(msg.DurationMs)/1000))
-			}
-			b.WriteString("\n\n")
-		}
-
-		// Content - for user messages, extract just the text (not file contents).
-		if msg.Role == core.RoleUser {
-			content := llm.StripEmbeddedFileText(msg.TextContent)
-			b.WriteString(content)
-			b.WriteString("\n---\n\n")
+			// Extract just the text, not file contents.
+			b.WriteString("## ❯\n\n" + llm.StripEmbeddedFileText(msg.TextContent) + "\n---\n\n")
 			continue
 		}
-		if msg.Role == core.RoleAssistant {
-			for _, part := range msg.Parts {
-				if part.Type != core.PartText {
-					continue
-				}
-				b.WriteString(export.RenderReasoning(part, export.Options{
-					IncludeReasoningSummaries: includeReasoningSummaries,
-					IncludeRawReasoning:       includeRawReasoning,
-				}))
-				if part.Text != "" {
-					b.WriteString(part.Text)
-					b.WriteString("\n\n")
-				}
+		if msg.Role != core.RoleAssistant {
+			continue // Tool results, events and instructions are not exported.
+		}
+		var content strings.Builder
+		for _, part := range msg.Parts {
+			if part.Type != core.PartText {
+				continue
 			}
-			if len(msg.Parts) == 0 && msg.TextContent != "" {
-				b.WriteString(msg.TextContent)
-				b.WriteString("\n\n")
+			content.WriteString(export.RenderReasoning(part, export.Options{
+				IncludeReasoningSummaries: includeReasoningSummaries,
+				IncludeRawReasoning:       includeRawReasoning,
+			}))
+			if part.Text != "" {
+				content.WriteString(part.Text + "\n\n")
 			}
 		}
-		b.WriteString("---\n\n")
+		if len(msg.Parts) == 0 && msg.TextContent != "" {
+			content.WriteString(msg.TextContent + "\n\n")
+		}
+		if content.Len() == 0 {
+			continue // For example, a reply that only calls tools.
+		}
+		b.WriteString("## 🤖 Assistant")
+		if msg.DurationMs > 0 {
+			b.WriteString(fmt.Sprintf(" *(%.1fs)*", float64(msg.DurationMs)/1000))
+		}
+		b.WriteString("\n\n" + content.String() + "---\n\n")
 	}
 
 	// Write to file

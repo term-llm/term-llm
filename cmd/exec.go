@@ -71,7 +71,7 @@ Examples:
   term-llm exec "find go files" --auto-pick    # auto-execute best
   term-llm exec "install latest node" -s       # with web search
   term-llm exec "compress folder" -n 5         # show max 5 options
-  term-llm exec "disk usage" -p                # print only, don't execute
+  term-llm exec "disk usage" --print-only      # print only, don't execute
   term-llm exec -f log.txt "find errors"       # with file context
   term-llm exec -f clipboard "explain this"    # from clipboard
   git diff | term-llm exec "commit message"    # from stdin`,

@@ -504,10 +504,11 @@ func runLoopIteration(ctx context.Context, engine *engine.Engine, req core.Reque
 	}
 	defer stream.Close()
 
-	var textContent strings.Builder
+	var text appruntime.RunnerOutput
 	var toolsUsed []string
 	mediaByReference := make(map[string]core.MediaArtifact)
 	var mediaOutput ui.MediaMarkdownStream
+	var attemptPrinted bool
 
 	for {
 		event, err := stream.Recv()
@@ -519,10 +520,19 @@ func runLoopIteration(ctx context.Context, engine *engine.Engine, req core.Reque
 			return "", err
 		}
 
+		text.Event(event)
 		switch event.Type {
 		case core.EventTextDelta:
-			textContent.WriteString(event.Text)
 			fmt.Fprint(stdout, mediaOutput.Write(event.Text, mediaByReference))
+			attemptPrinted = attemptPrinted || event.Text != ""
+
+		case core.EventAttemptDiscard:
+			// Streamed text can't be taken back, so start the retry on its own line.
+			mediaOutput = ui.MediaMarkdownStream{} // drop a half-finished media link
+			if attemptPrinted {
+				fmt.Fprintln(stdout)
+			}
+			attemptPrinted = false
 
 		case core.EventToolExecStart:
 			if event.ToolName != "" {
@@ -569,8 +579,7 @@ func runLoopIteration(ctx context.Context, engine *engine.Engine, req core.Reque
 
 	fmt.Fprint(stdout, mediaOutput.Finish(mediaByReference))
 	// Build summary for history
-	summary := buildIterationSummary(textContent.String(), toolsUsed)
-	return summary, nil
+	return buildIterationSummary(text.Response(), toolsUsed), nil
 }
 
 // buildIterationSummary creates a concise summary for history injection

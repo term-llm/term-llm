@@ -162,8 +162,7 @@ var jobsRunEventsCmd = &cli.Command{
 }
 
 func init() {
-	jobsCmd.PersistentFlags().StringVar(&jobsServerURL, "server", envOr("TERM_LLM_JOBS_SERVER", "http://127.0.0.1:8080"), "Jobs API server base URL")
-	jobsCmd.PersistentFlags().StringVar(&jobsToken, "token", envOr("TERM_LLM_JOBS_TOKEN", ""), "Bearer token for jobs API")
+	addJobsConnectionFlags(jobsCmd)
 	jobsCmd.PersistentFlags().DurationVar(&jobsTimeout, "timeout", 15*time.Second, "HTTP timeout")
 	jobsCmd.PersistentFlags().BoolVar(&jobsJSON, "json", false, "Print JSON output")
 
@@ -201,6 +200,13 @@ func init() {
 	jobsRunCmd.AddCommand(jobsRunEventsCmd)
 
 	rootCmd.AddCommand(jobsCmd)
+}
+
+func addJobsConnectionFlags(cmd *cli.Command) {
+	cmd.PersistentFlags().StringVar(&jobsServerURL, "server", envOr("TERM_LLM_JOBS_SERVER", "http://127.0.0.1:8080"), "Jobs API server base URL")
+	cmd.PersistentFlags().StringVar(&jobsToken, "token", "", "Bearer token for jobs API")
+	// Not the flag's default, which help would print.
+	jobsToken = envOr("TERM_LLM_JOBS_TOKEN", "")
 }
 
 type jobsClient struct {
