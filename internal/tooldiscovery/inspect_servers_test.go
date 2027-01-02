@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -186,6 +187,18 @@ func TestInspectServersMCPFixture(t *testing.T) {
 	}
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "inspect-server-fixture", Version: "1"}, nil)
 	if mode == "tools" {
+		// The SDK subscribes asynchronously. Removing the tool before the
+		// subscription is registered would lose the list-changed notification.
+		subscribed := make(chan struct{})
+		markSubscribed := sync.OnceFunc(func() { close(subscribed) })
+		server.AddSendingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+			return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+				if method == "notifications/subscriptions/acknowledged" {
+					markSubscribed()
+				}
+				return next(ctx, method, req)
+			}
+		})
 		var lists atomic.Int32
 		server.AddReceivingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
 			return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
@@ -195,7 +208,12 @@ func TestInspectServersMCPFixture(t *testing.T) {
 				return next(ctx, method, req)
 			}
 		})
-		sdkmcp.AddTool(server, &sdkmcp.Tool{Name: "trigger_refresh"}, func(context.Context, *sdkmcp.CallToolRequest, struct{}) (*sdkmcp.CallToolResult, any, error) {
+		sdkmcp.AddTool(server, &sdkmcp.Tool{Name: "trigger_refresh"}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, _ struct{}) (*sdkmcp.CallToolResult, any, error) {
+			select {
+			case <-subscribed:
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
 			server.RemoveTools("trigger_refresh")
 			return &sdkmcp.CallToolResult{}, nil, nil
 		})
