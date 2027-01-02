@@ -82,7 +82,7 @@ func embeddedFileFenceLanguage(filename, mediaType string) string {
 		return "xml"
 	case ".html", ".htm":
 		return "html"
-	case ".go", ".js", ".jsx", ".ts", ".tsx", ".py", ".rb", ".rs", ".java", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".sh", ".bash", ".zsh", ".fish", ".sql", ".css", ".scss", ".toml", ".ini", ".conf":
+	case ".go", ".js", ".jsx", ".ts", ".tsx", ".py", ".rb", ".rs", ".blood", ".java", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".sh", ".bash", ".zsh", ".fish", ".sql", ".css", ".scss", ".toml", ".ini", ".conf":
 		return strings.TrimPrefix(strings.ToLower(path.Ext(strings.ReplaceAll(filename, "\\", "/"))), ".")
 	}
 	switch filemime.NormalizeMediaType(mediaType) {

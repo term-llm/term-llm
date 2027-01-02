@@ -158,7 +158,7 @@ func safePassiveDownloadName(download, mediaType, ext string) string {
 	}
 	if strings.HasPrefix(mediaType, "text/") {
 		switch suffix {
-		case ".txt", ".md", ".markdown", ".go", ".ts", ".tsx", ".json", ".yaml", ".yml", ".toml", ".css", ".sql", ".rs", ".c", ".h", ".cpp", ".csv", ".log", ".diff", ".patch":
+		case ".txt", ".md", ".markdown", ".go", ".ts", ".tsx", ".json", ".yaml", ".yml", ".toml", ".css", ".sql", ".rs", ".blood", ".c", ".h", ".cpp", ".csv", ".log", ".diff", ".patch":
 			return name
 		}
 	}

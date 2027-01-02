@@ -251,7 +251,7 @@ func rawLooksLikeText(raw []byte) bool {
 func isTextExtension(filename string) bool {
 	switch strings.ToLower(filepath.Ext(filename)) {
 	case ".txt", ".text", ".md", ".markdown", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml", ".xml", ".html", ".htm",
-		".go", ".js", ".jsx", ".ts", ".tsx", ".py", ".rb", ".rs", ".java", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".sh", ".bash", ".zsh", ".fish", ".sql", ".css", ".scss", ".toml", ".ini", ".conf", ".log":
+		".go", ".js", ".jsx", ".ts", ".tsx", ".py", ".rb", ".rs", ".blood", ".java", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".sh", ".bash", ".zsh", ".fish", ".sql", ".css", ".scss", ".toml", ".ini", ".conf", ".log":
 		return true
 	default:
 		return false

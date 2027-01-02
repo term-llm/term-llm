@@ -388,10 +388,7 @@ func (r *cmdRunner) prepare(ctx context.Context, req runpkg.Request, sink runpkg
 		extensionBuilder:    agent != nil && agent.Name == "extension-builder" && agent.Source == agents.SourceBuiltin,
 		platform:            templatePlatform(req.Platform),
 	}
-	wireAgentModelAdmission(r.baseCfg, toolMgr, spawnRunner, func() (modelpolicy.Policy, runpkg.ParentModel) {
-		current := runtime.selection()
-		return runtime.modelPolicy, runpkg.ParentModel{Provider: current.Key, Model: current.Model}
-	})
+	wireAgentModelAdmission(r.baseCfg, toolMgr, spawnRunner, runtime.parentModelState)
 	r.bindRunnerSink(runtime, &req, agent, sink)
 	if err := r.bindRunnerSession(ctx, runtime, &req, store); err != nil {
 		return nil, err

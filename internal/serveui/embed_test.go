@@ -22,7 +22,7 @@ func TestGeneratedBundleAssets(t *testing.T) {
 	for _, name := range []string{
 		"dist/app.js", "dist/app.css", "dist/hub.js", "dist/hub.css", "dist/proxy.js", "dist/proxy.css", "dist/chunks/vendor.js",
 		"dist/chunks/rich-highlight.js", "dist/chunks/rich-katex.js",
-		"dist/chunks/highlight.js", "dist/chunks/highlight-cpp.js", "dist/chunks/highlight-terraform.js", "dist/chunks/katex.js", "dist/chunks/katex.css", "dist/chunks/mcp-operations.js",
+		"dist/chunks/highlight.js", "dist/chunks/highlight-cpp.js", "dist/chunks/highlight-terraform.js", "dist/chunks/highlight-blood.js", "dist/chunks/katex.js", "dist/chunks/katex.css", "dist/chunks/mcp-operations.js",
 		"dist/chunks/MarkdownFilePreview.js", "dist/chunks/markdown-preview-store.js",
 		"dist/chunks/ShellOverlay.js", "dist/chunks/markdown-document.js", "dist/chunks/file-text.js",
 		"dist/assets/MarkdownFilePreview.css", "dist/assets/ShellOverlay.css", "dist/assets/ghostty-vt.wasm",

@@ -234,6 +234,7 @@ var extensionCanonicalMediaTypes = map[string]string{
 	".asm":        "text/x-asm",
 	".bash":       "text/x-bash",
 	".bat":        "text/plain",
+	".blood":      "text/plain",
 	".c":          "text/x-c",
 	".cc":         "text/x-c++",
 	".cjs":        "application/javascript",

@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/term-llm/term-llm/internal/app/serve/modelswap"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
+	"github.com/term-llm/term-llm/internal/modelpolicy"
+	runpkg "github.com/term-llm/term-llm/internal/run"
 	"github.com/term-llm/term-llm/internal/session"
 )
 
@@ -132,6 +135,30 @@ func (rt *serveRuntime) selection() modelswap.Runtime {
 		return *selected
 	}
 	return modelswap.Runtime{Provider: rt.provider, Key: rt.providerKey, Model: rt.defaultModel}
+}
+
+func (rt *serveRuntime) activeInterruptModel() string {
+	rt.interruptMu.Lock()
+	defer rt.interruptMu.Unlock()
+	if rt.activeInterrupt != nil {
+		return strings.TrimSpace(rt.activeInterrupt.model)
+	}
+	return ""
+}
+
+func (rt *serveRuntime) parentModelState() (modelpolicy.Policy, runpkg.ParentModel) {
+	if rt == nil {
+		return modelpolicy.Policy{}, runpkg.ParentModel{}
+	}
+	active, hasHandover := rt.activeInterruptModel(), rt.handover.Load() != nil
+	var metaProvider, metaModel string
+	if active == "" && !hasHandover && rt.mu.TryLock() {
+		if rt.sessionMeta != nil {
+			metaProvider, metaModel = rt.sessionMeta.ProviderKey, rt.sessionMeta.Model
+		}
+		rt.mu.Unlock()
+	}
+	return rt.modelPolicy, rt.selection().ParentModel(active, metaProvider, metaModel, hasHandover)
 }
 
 func (rt *serveRuntime) applyHandover(change engine.RuntimeSwitch) {

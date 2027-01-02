@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/term-llm/term-llm/internal/agents"
+	appruntime "github.com/term-llm/term-llm/internal/app/runtime"
+	"github.com/term-llm/term-llm/internal/app/serve/modelswap"
 	"github.com/term-llm/term-llm/internal/config"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
@@ -46,6 +48,104 @@ func TestSkillChildRunnerRecoversPersistedParentWhenRuntimeUnavailable(t *testin
 	}
 	if _, err := s.serveSkillChildRunner(context.Background(), "missing-session", nil); err == nil {
 		t.Fatal("missing parent was launched unrestricted")
+	}
+}
+
+func TestSkillChildRunnerResolvesLiveRuntimeModelFromSessionMetaAndStore(t *testing.T) {
+	cfg, _ := modelAllowlistFixture(t, "debug:allowed")
+	store := sessiontest.New(t)
+	sess := &session.Session{ID: session.NewID(), Provider: "debug", ProviderKey: "debug", Model: "picked-model"}
+	must.NoErr(t, store.Create(context.Background(), sess))
+	s := &serveServer{cfgRef: cfg, store: store}
+
+	t.Run("sessionMeta overrides empty defaultModel", func(t *testing.T) {
+		rt := &serveRuntime{providerKey: "debug", defaultModel: "", sessionMeta: sess}
+		child, err := s.serveSkillChildRunner(context.Background(), sess.ID, rt)
+		must.NoErr(t, err)
+		runner := child.(*SpawnAgentRunner)
+		defer ShutdownSpawnAgentRunner(runner)
+		state := runner.modelPolicyState()
+		if state.Provider != "debug" || state.Model != "picked-model" {
+			t.Fatalf("parent state = %+v, want debug:picked-model", state)
+		}
+	})
+
+	t.Run("store fallback when runtime has empty defaultModel and nil sessionMeta", func(t *testing.T) {
+		rt := &serveRuntime{providerKey: "debug", defaultModel: ""}
+		child, err := s.serveSkillChildRunner(context.Background(), sess.ID, rt)
+		must.NoErr(t, err)
+		runner := child.(*SpawnAgentRunner)
+		defer ShutdownSpawnAgentRunner(runner)
+		state := runner.modelPolicyState()
+		if state.Provider != "debug" || state.Model != "picked-model" {
+			t.Fatalf("parent state = %+v, want debug:picked-model", state)
+		}
+	})
+
+	t.Run("active turn model resolves without blocking on rt.mu", func(t *testing.T) {
+		rt := &serveRuntime{
+			providerKey:     "debug",
+			defaultModel:    "",
+			activeInterrupt: &runtimeInterruptState{model: "turn-model"},
+		}
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		_, got := rt.parentModelState()
+		if got.Provider != "debug" || got.Model != "turn-model" {
+			t.Fatalf("parentModelState() = %+v, want debug:turn-model", got)
+		}
+	})
+
+	t.Run("handover overrides sessionMeta", func(t *testing.T) {
+		rt := &serveRuntime{providerKey: "debug", defaultModel: "old-model", sessionMeta: sess}
+		rt.handover.Store(&modelswap.Runtime{Key: "other", Model: "handover-model"})
+		_, got := rt.parentModelState()
+		if got.Provider != "other" || got.Model != "handover-model" {
+			t.Fatalf("parentModelState() = %+v, want other:handover-model", got)
+		}
+	})
+}
+
+// agy-bin sessions store no model because the CLI picks its own default.
+func TestSkillChildRunnerAcceptsProviderManagedDefaultModel(t *testing.T) {
+	cfg := &config.Config{DefaultProvider: "chatgpt", Providers: map[string]config.ProviderConfig{"chatgpt": {Model: "gpt-main"}}}
+	store := sessiontest.New(t)
+	sess := &session.Session{ID: session.NewID(), Provider: "agy CLI ACP (credential proxy)", ProviderKey: "agy-bin"}
+	must.NoErr(t, store.Create(context.Background(), sess))
+	s := &serveServer{cfgRef: cfg, store: store}
+	handedOver := &serveRuntime{providerKey: "chatgpt", defaultModel: "gpt-main"}
+	handedOver.handover.Store(&modelswap.Runtime{Key: "agy-bin"})
+	for name, rt := range map[string]*serveRuntime{
+		"durable":  nil,
+		"live":     {providerKey: "agy-bin", sessionMeta: sess},
+		"handover": handedOver,
+	} {
+		t.Run(name, func(t *testing.T) {
+			child, err := s.serveSkillChildRunner(context.Background(), sess.ID, rt)
+			must.NoErr(t, err)
+			runner := child.(*SpawnAgentRunner)
+			defer ShutdownSpawnAgentRunner(runner)
+			state := runner.modelPolicyState()
+			if state.Provider != "agy-bin" || state.Model != "" {
+				t.Fatalf("parent state = %+v, want agy-bin with its default model", state)
+			}
+			parent := runpkg.ParentModel{Provider: state.Provider, Model: state.Model}
+			selected, _, err := appruntime.SelectRunModel(t.Context(), cloneConfigForServeJob(cfg), appruntime.ModelSelectionInput{Agent: &agents.Agent{Name: "inherits"}, Parent: parent})
+			must.NoErr(t, err)
+			if selected.Provider != "agy-bin" || selected.Model != "" {
+				t.Fatalf("inheriting child = %+v, want agy-bin", selected)
+			}
+			selected, _, err = appruntime.SelectRunModel(t.Context(), cloneConfigForServeJob(cfg), appruntime.ModelSelectionInput{Agent: &agents.Agent{Name: "commit-message", Provider: "chatgpt", Model: "gpt-small"}, Parent: parent})
+			must.NoErr(t, err)
+			if selected.Provider != "chatgpt" || selected.Model != "gpt-small" {
+				t.Fatalf("pinned child = %+v, want chatgpt:gpt-small", selected)
+			}
+			recovery := runpkg.Request{ChildKind: runpkg.ChildRunCommitRecovery}
+			applyChildParentModel(&recovery, state)
+			if recovery.Provider != "agy-bin:" {
+				t.Fatalf("recovery provider = %q, want the parent's", recovery.Provider)
+			}
+		})
 	}
 }
 

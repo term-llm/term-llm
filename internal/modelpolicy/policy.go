@@ -2,6 +2,7 @@
 package modelpolicy
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -92,7 +93,17 @@ func (e *DeniedError) Error() string {
 }
 
 // ParentModel captures the live model identity supplied at child admission.
+// Model is empty when the provider manages its own default, as agy-bin does.
 type ParentModel struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
+}
+
+// Or fills missing fields from fallback. It never pairs a provider with a model
+// that belongs to a different provider.
+func (p ParentModel) Or(fallback ParentModel) ParentModel {
+	if p.Provider != "" && p.Provider != fallback.Provider {
+		return p
+	}
+	return ParentModel{Provider: fallback.Provider, Model: cmp.Or(p.Model, fallback.Model)}
 }

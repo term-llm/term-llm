@@ -318,10 +318,11 @@ describe('markdown security and streaming', () => {
       'vbnet',
       'coffeescript',
       'diff',
+      'blood',
     ];
-    expect(languages).toHaveLength(63);
+    expect(languages).toHaveLength(64);
     const onDemand = languages.filter((language) => !languageReady(language));
-    expect(onDemand).toHaveLength(58);
+    expect(onDemand).toHaveLength(59);
     await Promise.all(languages.map(loadLanguage));
     expect(languages.filter((language) => !highlight.getLanguage(language))).toEqual([]);
     expect(highlight.getLanguage('toml')).toBeTruthy();

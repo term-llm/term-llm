@@ -499,37 +499,19 @@ func (s *serveServer) serveSkillChildRunner(ctx context.Context, sessionID strin
 	}
 	runner.liveCfg.Set(&s.liveCfg)
 	runner.SetRuntimeInputs(s.sessionStore, s.memoryPaths)
-	state := ParentModelState{}
-	if runtime != nil {
-		current := runtime.selection()
-		state = ParentModelState{Policy: runtime.modelPolicy, Provider: current.Key, Model: current.Model}
-	} else {
-		if s.store == nil {
-			return nil, fmt.Errorf("parent session store is unavailable")
-		}
-		sess, err := s.store.Get(ctx, sessionID)
-		if err != nil {
-			return nil, fmt.Errorf("load parent session for child: %w", err)
-		}
-		if sess == nil {
-			return nil, fmt.Errorf("parent session %q is unavailable", sessionID)
-		}
-		policy, err := s.sessionModelPolicy(sess)
-		if err != nil {
-			return nil, err
-		}
-		state = ParentModelState{Policy: policy, Provider: appruntime.ResolveSessionProviderKey(s.currentConfig(), sess), Model: sess.Model}
+	livePolicy, liveModel := runtime.parentModelState()
+	policy, resolved, err := appruntime.ResolveParentModel(ctx, s.currentConfig(), s.store, sessionID, runtime != nil, livePolicy, liveModel, s.sessionModelPolicy)
+	if err != nil {
+		return nil, err
 	}
-	if state.Provider == "" || state.Model == "" {
-		return nil, fmt.Errorf("parent session %q has no model identity", sessionID)
-	}
-	parent := state
+	parent := ParentModelState{Policy: policy, Provider: resolved.Provider, Model: resolved.Model}
 	runner.SetModelPolicySource(func() ParentModelState {
-		if runtime != nil {
-			current := runtime.selection()
-			return ParentModelState{Policy: runtime.modelPolicy, Provider: current.Key, Model: current.Model}
+		if runtime == nil {
+			return parent
 		}
-		return parent
+		livePolicy, current := runtime.parentModelState()
+		current = current.Or(resolved)
+		return ParentModelState{Policy: livePolicy, Provider: current.Provider, Model: current.Model}
 	})
 	if runtime != nil && runtime.toolMgr != nil {
 		runner.SetBaseDirFunc(runtime.toolMgr.BaseDir)

@@ -98,6 +98,7 @@ const FORMATS: FileFormat[] = [
       '.jsx',
       '.py',
       '.rs',
+      '.blood',
       '.java',
       '.c',
       '.h',

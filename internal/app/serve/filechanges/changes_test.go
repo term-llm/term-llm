@@ -27,6 +27,8 @@ func TestFileChangeLanguage(t *testing.T) {
 		"query.gql":         "graphql",
 		"Cargo.toml":        "toml",
 		"infra/main.tf":     "terraform",
+		"src/app.blood":     "blood",
+		"package.blood":     "blood",
 		"component.vue":     "xml",
 		"migration.sql":     "sql",
 		"unknown.xyz":       "xyz",

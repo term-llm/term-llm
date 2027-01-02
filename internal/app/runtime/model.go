@@ -84,3 +84,52 @@ func ModelPolicyForSession(sess *session.Session, agent *agents.Agent) modelpoli
 	}
 	return policy
 }
+
+// ResolveParentModel resolves a child runner's parent model policy and identity
+// from a live runtime when available, falling back to the persisted session row
+// when the runtime is absent or does not name both its provider and model.
+func ResolveParentModel(
+	ctx context.Context,
+	cfg *config.Config,
+	store session.Store,
+	sessionID string,
+	hasRuntime bool,
+	livePolicy modelpolicy.Policy,
+	live runpkg.ParentModel,
+	sessionPolicy func(*session.Session) (modelpolicy.Policy, error),
+) (modelpolicy.Policy, runpkg.ParentModel, error) {
+	policy, parent := livePolicy, runpkg.ParentModel{
+		Provider: strings.TrimSpace(live.Provider),
+		Model:    strings.TrimSpace(live.Model),
+	}
+	if !hasRuntime || parent.Provider == "" || parent.Model == "" {
+		if store == nil {
+			if !hasRuntime {
+				return modelpolicy.Policy{}, runpkg.ParentModel{}, fmt.Errorf("parent session store is unavailable")
+			}
+		} else {
+			sess, err := store.Get(ctx, sessionID)
+			if err != nil {
+				return modelpolicy.Policy{}, runpkg.ParentModel{}, fmt.Errorf("load parent session for child: %w", err)
+			}
+			if sess == nil {
+				if !hasRuntime {
+					return modelpolicy.Policy{}, runpkg.ParentModel{}, fmt.Errorf("parent session %q is unavailable", sessionID)
+				}
+			} else {
+				if !hasRuntime {
+					policy, err = sessionPolicy(sess)
+					if err != nil {
+						return modelpolicy.Policy{}, runpkg.ParentModel{}, err
+					}
+				}
+				parent = parent.Or(runpkg.ParentModel{Provider: ResolveSessionProviderKey(cfg, sess), Model: strings.TrimSpace(sess.Model)})
+			}
+		}
+	}
+	// An empty model is valid: the provider chooses its own default.
+	if parent.Provider == "" {
+		return modelpolicy.Policy{}, runpkg.ParentModel{}, fmt.Errorf("parent session %q has no provider identity", sessionID)
+	}
+	return policy, parent, nil
+}

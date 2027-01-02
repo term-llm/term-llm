@@ -133,6 +133,7 @@ const ON_DEMAND_LANGUAGES: [names: string, load: OnDemandLanguage['load']][] = [
     'terraform tf hcl',
     () => import('@taga3s/highlightjs-terraform').then(({ definer }) => ({ default: definer })),
   ],
+  ['blood', () => import('./highlightjs-blood')],
 ];
 
 // A Map, because fence labels are model output: "constructor" is not a language.

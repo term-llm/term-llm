@@ -162,6 +162,8 @@ func extToLang(ext string) string {
 		return "tsx"
 	case ".rs":
 		return "rust"
+	case ".blood":
+		return "blood"
 	case ".rb":
 		return "ruby"
 	case ".java":

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -104,14 +105,5 @@ func activeExecutingModel(rt *serveRuntime) string {
 	if rt == nil {
 		return ""
 	}
-	rt.interruptMu.Lock()
-	model := ""
-	if rt.activeInterrupt != nil {
-		model = strings.TrimSpace(rt.activeInterrupt.model)
-	}
-	rt.interruptMu.Unlock()
-	if model != "" {
-		return model
-	}
-	return strings.TrimSpace(rt.selection().Model)
+	return cmp.Or(rt.activeInterruptModel(), strings.TrimSpace(rt.selection().Model))
 }

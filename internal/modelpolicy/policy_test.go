@@ -51,3 +51,17 @@ func TestPersistentRequiresBareModelAcrossAgentRules(t *testing.T) {
 		must.NoErr(t, allow.CheckPersistent(nil, "child", provider, base+"-low"))
 	}
 }
+
+func TestParentModelOrKeepsProviderAndModelTogether(t *testing.T) {
+	stored := ParentModel{Provider: "chatgpt", Model: "gpt-main"}
+	for _, tc := range []struct{ live, want ParentModel }{
+		{ParentModel{}, stored},
+		{ParentModel{Provider: "chatgpt"}, stored},
+		{ParentModel{Provider: "chatgpt", Model: "gpt-small"}, ParentModel{Provider: "chatgpt", Model: "gpt-small"}},
+		{ParentModel{Provider: "agy-bin"}, ParentModel{Provider: "agy-bin"}},
+	} {
+		if got := tc.live.Or(stored); got != tc.want {
+			t.Errorf("%+v.Or(stored) = %+v, want %+v", tc.live, got, tc.want)
+		}
+	}
+}

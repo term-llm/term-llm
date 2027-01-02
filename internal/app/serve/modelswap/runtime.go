@@ -9,6 +9,7 @@ import (
 	"github.com/term-llm/term-llm/internal/app/serve/wire"
 	"github.com/term-llm/term-llm/internal/llm/core"
 	"github.com/term-llm/term-llm/internal/llm/engine"
+	runpkg "github.com/term-llm/term-llm/internal/run"
 	"github.com/term-llm/term-llm/internal/session"
 )
 
@@ -34,6 +35,19 @@ func (r Runtime) SessionModel() string {
 		return model
 	}
 	return "unknown"
+}
+
+// ParentModel resolves the effective provider/model identity from a runtime's
+// selection, active turn model, and idle session metadata.
+func (r Runtime) ParentModel(activeModel, metaProvider, metaModel string, hasHandover bool) runpkg.ParentModel {
+	provider, model := strings.TrimSpace(r.Key), strings.TrimSpace(r.Model)
+	if active := strings.TrimSpace(activeModel); active != "" {
+		model = active
+	} else if !hasHandover {
+		model = cmp.Or(strings.TrimSpace(metaModel), model)
+		provider = cmp.Or(provider, strings.TrimSpace(metaProvider))
+	}
+	return runpkg.ParentModel{Provider: provider, Model: model}
 }
 
 // RuntimeMarker applies the same model and effort split to the live and

@@ -18,7 +18,7 @@ import (
 
 func applyChildParentModel(req *runpkg.Request, state ParentModelState) {
 	req.ParentModel = runpkg.ParentModel{Provider: state.Provider, Model: state.Model}
-	if req.ChildKind == runpkg.ChildRunCommitRecovery && state.Provider != "" && state.Model != "" {
+	if req.ChildKind == runpkg.ChildRunCommitRecovery && state.Provider != "" {
 		// A registry preference may give developer a model of its own. Recovery
 		// uses the parent's identity, still subject to inherited model policy.
 		req.Provider = state.Provider + ":" + state.Model
